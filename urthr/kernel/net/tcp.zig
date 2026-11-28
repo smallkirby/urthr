@@ -314,13 +314,20 @@ fn inputImpl(
     }
     switch (sock.state) {
         .syn_received, .established, .close_wait => {
-            if (sock.snd.una < seg.ack and seg.ack <= sock.snd.nxt) {
-                sock.snd.una = seg.ack;
-                sock.rtclean();
+            if (sock.snd.una <= seg.ack and seg.ack <= sock.snd.nxt) {
+                if (sock.snd.una < seg.ack) {
+                    sock.snd.una = seg.ack;
+                    sock.rtclean();
+                    wakeup = true; // wake up senders waiting for the ACK
+                }
 
+                // Update the send window.
                 if (sock.snd.wl1 < seg.seq or (sock.snd.wl1 == seg.seq and sock.snd.wl2 <= seg.ack)) {
                     sock.snd.wl1 = seg.seq;
                     sock.snd.wl2 = seg.ack;
+                    if (sock.snd.wnd != seg.wnd) {
+                        wakeup = true; // wake up senders waiting for the window
+                    }
                     sock.snd.wnd = seg.wnd;
                 }
             } else if (seg.ack < sock.snd.una) {
@@ -754,7 +761,8 @@ pub fn send(desc: usize, data: []const u8, nonblock: bool) net.Error!usize {
                     return net.Error.Unavailable;
                 }
 
-                cap = sock.snd.wnd - (sock.snd.nxt - sock.snd.una);
+                const unprocessed = sock.snd.nxt - sock.snd.una;
+                cap = if (sock.snd.wnd > unprocessed) sock.snd.wnd - unprocessed else 0;
 
                 if (cap == 0) {
                     if (nonblock) {
@@ -827,7 +835,16 @@ pub fn receive(desc: usize, buf: []u8, nonblock: bool) net.Error![]u8 {
     const len = @min(buf.len, remain);
     @memcpy(buf[0..len], sock.buf[0..len]);
     @memmove(sock.buf[0 .. sock.buf.len - len], sock.buf[len..]);
+    const wnd_before = sock.rcv.wnd;
     sock.rcv.wnd += @intCast(len);
+
+    // Announce the window update to the sender.
+    if (sock.state == .established) {
+        const threshold: u16 = @min(sock.mss, @as(u16, @intCast(sock.buf.len / 2)));
+        if (wnd_before < threshold and sock.rcv.wnd >= threshold) {
+            output(sock, .ackn, &.{}) catch {};
+        }
+    }
 
     return buf[0..len];
 }
@@ -942,7 +959,7 @@ fn pollWritable(desc: usize) bool {
     defer sock.unlock();
 
     return switch (sock.state) {
-        .established => sock.snd.wnd - (sock.snd.nxt - sock.snd.una) > 0,
+        .established => sock.snd.wnd > sock.snd.nxt - sock.snd.una,
         else => false,
     };
 }
