@@ -186,6 +186,11 @@ fn inputImpl(
             if (flags.ack) {
                 // Drop a segment with invalid ACK number.
                 if (seg.ack <= sock.iss or seg.ack > sock.snd.nxt) {
+                    // Never answer a reset with a reset.
+                    if (flags.rst) {
+                        return;
+                    }
+
                     return outputSegment(
                         local,
                         remote,
@@ -199,6 +204,16 @@ fn inputImpl(
                 if (sock.snd.una <= seg.ack and seg.ack <= sock.snd.nxt) {
                     valid_ack = true;
                 }
+            }
+
+            if (flags.rst) {
+                // The connection request is refused.
+                if (valid_ack) {
+                    sock.rtpurge(); // stop retransmitting the SYN
+                    sock.update(.closed);
+                    wakeup = true; // wake up any waiters
+                }
+                return;
             }
 
             if (flags.syn) {
@@ -647,7 +662,7 @@ fn waitSockEstablished(sock: *Socket) net.Error!void {
         switch (sock.state) {
             .syn_sent, .syn_received => sock.cv.wait(&sock._lock),
             .established, .close_wait => return,
-            .free => return net.Error.Unavailable,
+            .closed, .free => return net.Error.Unavailable,
             else => {
                 log.err("connection failed: unexpected state: {t}", .{sock.state});
                 sock.update(.closed);

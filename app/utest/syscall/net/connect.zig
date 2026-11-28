@@ -26,6 +26,36 @@ test "syscall: connect" {
     try testing.expectEqual(.SUCCESS, linux.errno(ret));
 }
 
+test "connecting to a port nobody listens on is refused immediately" {
+    try utest.skipIfNetUnsupported();
+
+    const fd = linux.socket(
+        linux.AF.INET,
+        linux.SOCK.STREAM,
+        0,
+    );
+    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    defer _ = linux.close(@intCast(fd));
+
+    const addr: linux.sockaddr.in = .{
+        .port = std.mem.nativeToBig(u16, 41100),
+        .addr = std.mem.nativeToBig(u32, 0x7F000001), // loopback
+    };
+
+    var start: linux.timespec = undefined;
+    var end: linux.timespec = undefined;
+    _ = linux.clock_gettime(.MONOTONIC, &start);
+    const ret = linux.connect(
+        @intCast(fd),
+        @ptrCast(&addr),
+        @sizeOf(linux.sockaddr.in),
+    );
+    _ = linux.clock_gettime(.MONOTONIC, &end);
+
+    try testing.expectEqual(.CONNREFUSED, linux.errno(ret));
+    try testing.expect(end.sec - start.sec < 2);
+}
+
 test "with a short addrlen fails with EINVAL" {
     const fd = linux.socket(
         linux.AF.INET,
