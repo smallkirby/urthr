@@ -22,8 +22,15 @@ pub const Backend = struct {
     write: *const fn (desc: usize, buf: []const u8, dest: ?Endpoint, nonblock: bool) fs.Error!usize,
     /// Return the current I/O readiness of the socket identified by `desc`.
     poll: *const fn (desc: usize) fs.PollEvents,
-    /// Release the socket identified by `desc`.
+    /// Close the connection of the socket identified by `desc`.
+    ///
+    /// The descriptor remains valid until explicitly released.
     close: *const fn (desc: usize) void,
+    /// Drop the reference to the socket identified by `desc` held by the file.
+    ///
+    /// Implementation can perform any necessary cleanup and destroy resources.
+    /// Called only once when the file is destroyed.
+    release: *const fn (desc: usize) void,
     /// Connect the socket identified by `desc` to the given remote endpoint.
     connect: *const fn (desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void,
     /// Bind the socket identified by `desc` to the given local endpoint.
@@ -166,6 +173,7 @@ pub fn accept(file: *fs.File) fs.Error!*fs.File {
     const desc = try ctx.backend.accept(ctx.desc, nonblock);
     return fs.createSocket(ctx.backend, desc) catch |err| {
         ctx.backend.close(desc);
+        ctx.backend.release(desc);
         return err;
     };
 }
@@ -305,6 +313,7 @@ fn fWrite(file: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
 fn fClose(context: *anyopaque, allocator: Allocator) void {
     const ctx: *FileCtx = @ptrCast(@alignCast(context));
     closeOnce(ctx);
+    ctx.backend.release(ctx.desc);
     allocator.destroy(ctx);
 }
 

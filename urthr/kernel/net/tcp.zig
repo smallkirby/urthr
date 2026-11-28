@@ -99,6 +99,7 @@ fn inputImpl(
             );
         }
     };
+    defer sock_table.put(sock);
 
     var wakeup = false; // wake up the socket at end
     var notify: ?*Socket = null; // listener socket to be woken up at end
@@ -110,13 +111,15 @@ fn inputImpl(
         sock.unlock();
 
         if (notify) |listener| {
+            defer sock_table.put(listener);
             listener.lock(); // to prevent lost wakeup for accept()
             defer listener.unlock();
             if (listener.state == .listen) listener.wake();
         }
     }
 
-    if (!sock.matches(local, remote)) {
+    // The socket might have been released while waiting for the lock.
+    if (sock.state == .free) {
         return;
     }
 
@@ -146,6 +149,8 @@ fn inputImpl(
                 const child = sock_table.allocate() catch {
                     return;
                 };
+                sock_table.hold(child);
+                defer sock_table.put(child);
                 child.lock();
                 defer child.unlock();
 
@@ -276,7 +281,7 @@ fn inputImpl(
             if (sock.snd.una <= seg.ack and seg.ack <= sock.snd.nxt) {
                 sock.update(.established);
                 wakeup = true;
-                notify = sock.listener;
+                notify = sock_table.holdListener(sock);
             } else {
                 return outputSegment(
                     local,
@@ -498,7 +503,8 @@ pub fn run() urd.task.Error!void {
 /// Open a TCP socket.
 pub fn open() net.Error!usize {
     const sock = try sock_table.allocate();
-    return sock_table.indexOf(sock);
+    sock_table.hold(sock);
+    return sock_table.descOf(sock);
 }
 
 /// Bind a TCP socket to the given local endpoint.
@@ -519,7 +525,7 @@ pub fn bind(desc: usize, local: Endpoint) net.Error!void {
         lc.port = selectDynamicPort();
     }
 
-    if (sock_table.select(lc, .empty) != null) {
+    if (sock_table.isUsed(lc, .empty, null)) {
         return net.Error.Unavailable;
     }
 
@@ -568,7 +574,7 @@ pub fn accept(desc: usize, nonblock: bool) net.Error!usize {
             return net.Error.Unavailable;
         }
         if (sock_table.takeAcceptable(sock)) |child| {
-            return sock_table.indexOf(child);
+            return sock_table.descOf(child);
         }
         if (nonblock) {
             return net.Error.WouldBlock;
@@ -604,11 +610,9 @@ pub fn connect(desc: usize, remote: Endpoint) net.Error!void {
     }
 
     // Check if the local endpoint is already used by another socket.
-    if (sock_table.select(sock.local, remote)) |s| {
-        if (sock_table.indexOf(s) != desc) {
-            log.err("connect: address already in use: {f}:{d}", .{ sock.local.ip, sock.local.port });
-            return net.Error.Unavailable;
-        }
+    if (sock_table.isUsed(sock.local, remote, sock)) {
+        log.err("connect: address already in use: {f}:{d}", .{ sock.local.ip, sock.local.port });
+        return net.Error.Unavailable;
     }
 
     sock.remote = remote;
@@ -664,7 +668,8 @@ pub fn close(desc: usize) void {
 
     switch (sock.state) {
         .free => {
-            return log.warn("close: socket already closed", .{});
+            // Already released, for example by a reset from the peer.
+            return;
         },
         .closed, .syn_sent => {
             sock.update(.closed);
@@ -673,10 +678,12 @@ pub fn close(desc: usize) void {
             sock.update(.closed);
             // Close all children sockets.
             while (sock_table.takeUnaccepted(sock)) |child| {
+                defer sock_table.put(child);
+
                 child.lock();
                 defer child.unlock();
 
-                if (!child.orphaned or child.state == .free) {
+                if (child.state == .free) {
                     continue;
                 }
 
@@ -828,7 +835,10 @@ fn selectDynamicPort() Port {
         else
             next_dynamic_port + 1;
 
-        if (sock_table.select(.{ .ip = .any, .port = port }, .empty) == null) {
+        if (!sock_table.isUsed(.{
+            .ip = .any,
+            .port = port,
+        }, .empty, null)) {
             return port;
         }
     } else @panic("TCP dynamic port exhaustion");
@@ -843,6 +853,7 @@ pub const socket_backend = fs.SocketFs.Backend{
     .write = sockWrite,
     .poll = sockPoll,
     .close = sockClose,
+    .release = sockRelease,
     .connect = sockConnect,
     .bind = sockBind,
     .listen = sockListen,
@@ -961,6 +972,11 @@ fn sockClose(desc: usize) void {
     close(desc);
 }
 
+/// Drop the reference to a TCP socket held by the file.
+fn sockRelease(desc: usize) void {
+    sock_table.put(sock_table.get(desc));
+}
+
 /// Connect a TCP socket to the given remote endpoint.
 fn sockConnect(desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void {
     connect(
@@ -989,53 +1005,139 @@ var sock_table = SocketTable{};
 const SocketTable = struct {
     const Self = @This();
 
-    /// Socket table.
-    sockets: [max_sockets]Socket = @splat(std.mem.zeroInit(Socket, .{
-        .state = State.free,
-        .local = Endpoint.empty,
-        .remote = Endpoint.empty,
-    })),
+    /// All sockets.
+    ///
+    /// Released sockets stay here unless its reference count reaches zero.
+    list: Socket.List = .{},
+    /// ID of the next socket for debug purpose.
+    next_id: usize = 0,
 
     /// Lock to protect a socket table.
     lock: SpinLock = .{},
 
     /// Maximum number of sockets to be open at the same time.
-    const max_sockets = 64;
-
+    const max_sockets = 1024;
     /// Size of the receive buffer for each socket in bytes.
     const buf_size = 65335;
 
-    /// Find a free socket to open.
+    /// Allocate a socket.
     fn allocate(self: *Self) net.Error!*Socket {
+        const allocator = urd.mem.bin;
+
+        const sock = try allocator.create(Socket);
+        errdefer allocator.destroy(sock);
+        const buf = try allocator.alloc(u8, buf_size);
+        errdefer allocator.free(buf);
+
+        sock.* = std.mem.zeroInit(Socket, .{
+            .state = .closed,
+            .buf = buf,
+            .refs = 1,
+        });
+
         for (0..2) |attempt| {
             {
                 const ie = self.lock.lockDisableIrq();
                 defer self.lock.unlockRestoreIrq(ie);
 
-                for (&self.sockets) |*s| {
-                    if (s.state == .free) {
-                        s.reinit(std.mem.zeroInit(Socket, .{
-                            .state = .closed,
-                            .buf = try urd.mem.bin.alloc(u8, buf_size),
-                        }));
+                if (self.list.len < max_sockets) {
+                    sock.id = self.next_id;
+                    self.next_id += 1;
+                    self.list.append(sock);
 
-                        return s;
-                    }
+                    return sock;
                 }
             }
 
-            // No free socket found. Reap sockets and retry once.
+            // The table is full. Reap sockets and retry once.
             if (attempt == 0) self.reap();
         }
 
         return net.Error.OutOfMemory;
     }
 
+    /// Get a reference to the socket.
+    pub fn hold(self: *Self, sock: *Socket) void {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+        sock.refs += 1;
+    }
+
+    /// Get a listener of the socket if it exists and increment the reference count to it.
+    pub fn holdListener(self: *Self, sock: *const Socket) ?*Socket {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+
+        const listener = sock.listener orelse return null;
+        listener.refs += 1;
+        return listener;
+    }
+
+    /// Drop a reference to the socket.
+    ///
+    /// The socket is destroyed when no one refers to it.
+    pub fn put(self: *Self, sock: *Socket) void {
+        const destroy = blk: {
+            const ie = self.lock.lockDisableIrq();
+            defer self.lock.unlockRestoreIrq(ie);
+            break :blk self.putLocked(sock);
+        };
+
+        if (destroy) {
+            urd.mem.bin.destroy(sock);
+        }
+    }
+
+    /// Drop a reference to the socket.
+    ///
+    /// Returns true if no one refers to the socket and the caller must destroy it.
+    fn putLocked(self: *Self, sock: *Socket) bool {
+        rtt.expect(self.lock.isLocked());
+        rtt.expect(sock.refs > 0);
+
+        sock.refs -= 1;
+        if (sock.refs != 0) {
+            return false;
+        }
+
+        rtt.expect(sock.state == .free);
+        self.list.remove(sock);
+
+        return true;
+    }
+
+    /// Get the next socket in the table.
+    ///
+    /// A reference to the returned socket is held,
+    /// and the reference to `prev` is dropped.
+    pub fn next(self: *Self, prev: ?*Socket) ?*Socket {
+        var result: ?*Socket = null;
+        var destroy = false;
+
+        {
+            const ie = self.lock.lockDisableIrq();
+            defer self.lock.unlockRestoreIrq(ie);
+
+            const sock = if (prev) |p| p.list_head.next else self.list.first;
+            if (sock) |s| {
+                s.refs += 1;
+                result = s;
+            }
+            if (prev) |p| {
+                destroy = self.putLocked(p);
+            }
+        }
+
+        if (destroy) {
+            urd.mem.bin.destroy(prev.?);
+        }
+        return result;
+    }
+
     /// Release sockets that have been gracefully closed.
     fn reap(self: *Self) void {
-        rtt.expect(!self.lock.isLocked());
-
-        for (&self.sockets) |*s| {
+        var cur = self.next(null);
+        while (cur) |s| : (cur = self.next(s)) {
             if (!s.orphaned) continue;
 
             s.lock();
@@ -1049,9 +1151,12 @@ const SocketTable = struct {
 
     /// Release a socket.
     ///
-    /// If threads are waiting for the socket, wake them up.
+    /// Drops the reference by one.
+    /// Socket slot is not freed until the last reference is dropped.
     fn release(self: *Self, socket: *Socket) void {
         rtt.expect(socket._lock.isLocked());
+        rtt.expect(socket.state != .free);
+
         const allocator = urd.mem.bin;
 
         // Notify the waiting threads if any to unblock them.
@@ -1062,38 +1167,74 @@ const SocketTable = struct {
 
         // Free the receive buffer.
         allocator.free(socket.buf);
+        socket.buf = &.{};
+        socket.rcv.wnd = 0;
 
         // Invalidate the socket.
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
-        socket.reinit(std.mem.zeroInit(Socket, .{
-            .state = .free,
-        }));
+
+        socket.state = .free;
+        socket.listener = null;
+        socket.orphaned = false;
+        socket.qlen = 0;
+
+        // Caller must hold at least one reference.
+        rtt.expect(socket.refs > 1);
+        socket.refs -= 1;
     }
 
     /// Get a socket by its descriptor.
-    fn get(self: *Self, desc: usize) *Socket {
-        rtt.expect(desc < max_sockets);
-        return &self.sockets[desc];
+    fn get(_: *Self, desc: usize) *Socket {
+        return @ptrFromInt(desc);
+    }
+
+    /// Get the descriptor of a socket.
+    fn descOf(_: *Self, sock: *const Socket) usize {
+        return @intFromPtr(sock);
     }
 
     /// Select a socket matching the given local and remote endpoints.
+    ///
+    /// A reference to the returned socket is held.
     fn select(self: *Self, local: Endpoint, remote: Endpoint) ?*Socket {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
         var cand: ?*Socket = null;
-        for (&self.sockets) |*s| {
+        var it = self.list.iter();
+        while (it.next()) |s| {
             if (!s.matches(local, remote)) {
                 continue;
             }
 
             if (s.state != .listen) {
+                s.refs += 1;
                 return s;
             } else {
                 cand = s;
             }
-        } else return cand;
+        }
+
+        if (cand) |s| {
+            s.refs += 1;
+        }
+        return cand;
+    }
+
+    /// Check if the endpoints are used by a socket other than `except`.
+    fn isUsed(self: *Self, local: Endpoint, remote: Endpoint, except: ?*const Socket) bool {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+
+        var it = self.list.iter();
+        while (it.next()) |s| {
+            if (s != except and s.matches(local, remote)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// Count the number of children sockets that are waiting to be accepted.
@@ -1102,7 +1243,8 @@ const SocketTable = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         var count: usize = 0;
-        for (&self.sockets) |*s| {
+        var it = self.list.iter();
+        while (it.next()) |s| {
             if (s.listener == listener) count += 1;
         }
         return count;
@@ -1113,20 +1255,25 @@ const SocketTable = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        for (&self.sockets) |*s| {
+        var it = self.list.iter();
+        while (it.next()) |s| {
             if (s.listener == listener and s.isAcceptable()) return true;
         }
         return false;
     }
 
     /// Take an established connection off the accept queue of the listening socket.
+    ///
+    /// A reference to the returned socket is held for the caller.
     fn takeAcceptable(self: *Self, listener: *Socket) ?*Socket {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        for (&self.sockets) |*s| {
+        var it = self.list.iter();
+        while (it.next()) |s| {
             if (s.listener == listener and s.isAcceptable()) {
                 s.listener = null;
+                s.refs += 1;
                 return s;
             }
         }
@@ -1136,25 +1283,21 @@ const SocketTable = struct {
     /// Take any connection off the accept queue of the listening socket, regardless of its state.
     ///
     /// The taken socket is marked as orphaned.
+    /// A reference to the returned socket is held for the caller.
     fn takeUnaccepted(self: *Self, listener: *Socket) ?*Socket {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        for (&self.sockets) |*s| {
+        var it = self.list.iter();
+        while (it.next()) |s| {
             if (s.listener == listener and s.state != .free) {
                 s.listener = null;
                 s.orphaned = true;
+                s.refs += 1;
                 return s;
             }
         }
         return null;
-    }
-
-    /// Get the index of the given socket in the table.
-    fn indexOf(self: *Self, socket: *const Socket) usize {
-        const index = (@intFromPtr(socket) - @intFromPtr(&self.sockets)) / @sizeOf(Socket);
-        rtt.expect(index < self.sockets.len);
-        return index;
     }
 };
 
@@ -1179,6 +1322,9 @@ fn rng() std.Random {
 }
 
 const Socket = struct {
+    /// List type of sockets.
+    const List = common.typing.InlineDoublyLinkedList(Socket, "list_head");
+
     /// Connection state.
     state: State,
     /// Local endpoint.
@@ -1200,6 +1346,8 @@ const Socket = struct {
     /// Receive buffer.
     buf: []u8,
 
+    /// Socket ID unique among all sockets for debug purpose.
+    id: usize = 0,
     /// Maximum number of connections waiting to be accepted.
     ///
     /// Valid only when this socket is listening.
@@ -1211,7 +1359,13 @@ const Socket = struct {
     orphaned: bool = false,
     /// Timestamp of when the socket entered the FIN-WAIT-2 or TIME-WAIT state.
     shutdown_since: urd.time.Ktimestamp = 0,
+    /// Number of references to this socket.
+    ///
+    /// The socket is destroyed when this reaches zero.
+    refs: u32 = 0,
 
+    /// Head of the list of the socket table.
+    list_head: List.Head = .{},
     /// Retransmission queue.
     rq: std.DoublyLinkedList,
     /// Wait queue.
@@ -1223,17 +1377,6 @@ const Socket = struct {
     pub fn wake(self: *Socket) void {
         rtt.expect(self.state != .free);
         self.cv.broadcast();
-    }
-
-    /// Reinitialize the socket except for the fields which might be in use by other threads.
-    ///
-    /// TODO: in the first place, must not use the slot that might be referenced.
-    fn reinit(self: *Socket, value: Socket) void {
-        inline for (@typeInfo(Socket).@"struct".field_names) |name| {
-            if (comptime !std.mem.eql(u8, name, "_lock") and !std.mem.eql(u8, name, "cv")) {
-                @field(self, name) = @field(value, name);
-            }
-        }
     }
 
     /// Check if a segment from the remote to the local endpoint is destined to this socket.
@@ -1338,7 +1481,7 @@ const Socket = struct {
     }
 
     pub fn update(self: *Socket, state: State) void {
-        trace("socket#{d} state change: {t} -> {t}", .{ sock_table.indexOf(self), self.state, state });
+        trace("socket#{d} state change: {t} -> {t}", .{ self.id, self.state, state });
         switch (state) {
             .fin_wait2, .time_wait => {
                 self.shutdown_since = urd.time.getCurrentTimestamp();
@@ -1378,19 +1521,27 @@ const RetransmitEntry = struct {
     _node: std.DoublyLinkedList.Node = .{},
 };
 
-/// Worker thread that periodically checks the retransmission queue of the sockets.
+/// Worker thread that periodically checks the sockets.
+///
+/// Sockets closed by the application are released when the connection has been gracefully terminated.
+/// The retransmission queue of the other sockets is checked.
 fn timerWorker() void {
     while (true) {
         urd.time.sleepUs(retransmit_interval_us);
 
-        for (&sock_table.sockets) |*sock| {
-            if (sock.state == .free or sock.state == .time_wait) continue;
-
+        var cur = sock_table.next(null);
+        while (cur) |sock| : (cur = sock_table.next(sock)) {
+            if (sock.state == .free) continue;
             sock.lock();
             defer sock.unlock();
 
-            if (sock.state == .free or sock.state == .time_wait) continue;
-            retransmit(sock);
+            if (sock.state == .free) continue;
+
+            if (sock.isReapable()) {
+                sock_table.release(sock);
+            } else if (sock.state != .time_wait) {
+                retransmit(sock);
+            }
         }
     }
 }

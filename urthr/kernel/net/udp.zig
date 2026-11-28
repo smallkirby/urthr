@@ -246,6 +246,7 @@ pub const socket_backend = fs.SocketFs.Backend{
     .write = sockWrite,
     .poll = sockPoll,
     .close = sockClose,
+    .release = sockRelease,
     .connect = sockConnect,
     .bind = sockBind,
     .listen = sockListen,
@@ -300,6 +301,9 @@ fn sockPoll(desc: usize) fs.PollEvents {
 fn sockClose(desc: usize) void {
     close(desc);
 }
+
+/// UDP sockets are released by close.
+fn sockRelease(_: usize) void {}
 
 /// Connect a UDP socket to the given remote endpoint.
 fn sockConnect(desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void {

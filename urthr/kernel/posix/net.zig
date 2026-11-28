@@ -23,11 +23,6 @@ fn socketInet(typ: SockType) ReturnType {
         .dgram => urd.net.udp.open,
         else => return .err(.inval),
     };
-    const close: *const fn (usize) void = switch (typ.kind) {
-        .stream => urd.net.tcp.close,
-        .dgram => urd.net.udp.close,
-        else => unreachable,
-    };
     const backend = switch (typ.kind) {
         .stream => &urd.net.tcp.socket_backend,
         .dgram => &urd.net.udp.socket_backend,
@@ -36,7 +31,8 @@ fn socketInet(typ: SockType) ReturnType {
 
     const desc = open() catch return .err(.nomem);
     const file = urd.fs.createSocket(backend, desc) catch {
-        close(desc);
+        backend.close(desc);
+        backend.release(desc);
         return .err(.nomem);
     };
     defer file.unref();
