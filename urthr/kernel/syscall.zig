@@ -64,6 +64,7 @@ const entries = switch (builtin.cpu.arch) {
     .new("set_tid_address",     96,     posix.task.sysSetTidAddress),
     .new("futex",               98,     posix.sync.sysFutex),
     .new("nanosleep",           101,    posix.time.sysNanoSleep),
+    .new("setitimer",           103,    posix.time.sysSetItimer),
     .new("clock_gettime",       113,    posix.time.sysClockGetTime),
     .new("clock_nanosleep",     115,    posix.time.sysClockNanoSleep),
     .new("sched_setaffinity",   122,    posix.sched.sysSchedSetAffinity),

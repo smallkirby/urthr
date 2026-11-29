@@ -1,6 +1,4 @@
 test "delivers SIGALRM once after ITIMER_REAL expires" {
-    if (comptime !builtin.cpu.arch.isX86()) return error.SkipZigTest;
-
     installAlarmHandler();
     defer restoreAlarmHandler();
     defer disarm();
@@ -20,8 +18,6 @@ test "delivers SIGALRM once after ITIMER_REAL expires" {
 }
 
 test "repeats at it_interval when set" {
-    if (comptime !builtin.cpu.arch.isX86()) return error.SkipZigTest;
-
     installAlarmHandler();
     defer restoreAlarmHandler();
     defer disarm();
@@ -43,8 +39,6 @@ test "repeats at it_interval when set" {
 }
 
 test "a zero it_value disarms the timer" {
-    if (comptime !builtin.cpu.arch.isX86()) return error.SkipZigTest;
-
     installAlarmHandler();
     defer restoreAlarmHandler();
 
@@ -72,8 +66,6 @@ test "a zero it_value disarms the timer" {
 }
 
 test "returns the previous setting in old_value" {
-    if (comptime !builtin.cpu.arch.isX86()) return error.SkipZigTest;
-
     defer disarm();
 
     const first: time.Itimerval = .{
@@ -94,8 +86,6 @@ test "returns the previous setting in old_value" {
 }
 
 test "fails with ENOSYS for ITIMER_VIRTUAL and ITIMER_PROF" {
-    if (comptime !builtin.cpu.arch.isX86()) return error.SkipZigTest;
-
     const value: time.Itimerval = .{
         .it_interval = .{ .sec = 0, .usec = 0 },
         .it_value = .{ .sec = 0, .usec = 0 },
@@ -164,7 +154,6 @@ fn sleepMs(ms: u64) !void {
 // =============================================================
 
 const std = @import("std");
-const builtin = @import("builtin");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
