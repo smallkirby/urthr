@@ -32,6 +32,39 @@ test "fails with EINTR and reports the remaining time when signaled" {
     });
 }
 
+test "not restarted even signaled with handler with SA_RESTART" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            handler_called = false;
+
+            const sa: linux.Sigaction = .{
+                .handler = .{ .handler = markSignaled },
+                .mask = linux.sigemptyset(),
+                .flags = linux.SA.RESTART,
+            };
+            try testing.expectEqual(.SUCCESS, linux.errno(
+                linux.sigaction(.USR1, &sa, null),
+            ));
+
+            const parent = linux.getpid();
+            const sender = linux.fork();
+            if (sender == 0) {
+                utest.sleepMs(50);
+                _ = linux.kill(parent, .USR1);
+                linux.exit_group(0);
+            }
+
+            const req: linux.timespec = .{ .sec = 5, .nsec = 0 };
+            try testing.expectEqual(.INTR, linux.errno(
+                linux.nanosleep(&req, null),
+            ));
+
+            try testing.expect(handler_called);
+            try utest.expectWaitChild(@intCast(sender), 0);
+        }
+    });
+}
+
 test "not interrupted by an ignored signal" {
     try utest.runChild(struct {
         pub fn lambda() !void {

@@ -29,7 +29,7 @@ pub fn sysFutex(uaddr: *u32, op: FutexOp, val: i32, timeout: ?*align(1) const Ti
             return switch (result) {
                 .woken => .success(0),
                 .timeout => .err(.timedout),
-                .interrupted => .err(.intr),
+                .interrupted => .err(if (utimeout == null) .restartsys else .intr),
             };
         },
 

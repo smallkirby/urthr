@@ -217,6 +217,52 @@ test "FUTEX_WAIT fails with EINTR when signaled" {
     });
 }
 
+test "FUTEX_WAIT without timeout is restarted after a handler with SA_RESTART" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            const sa: linux.Sigaction = .{
+                .handler = .{ .handler = emptyAction },
+                .mask = linux.sigemptyset(),
+                .flags = linux.SA.RESTART,
+            };
+            try testing.expectEqual(.SUCCESS, linux.errno(
+                linux.sigaction(.USR1, &sa, null),
+            ));
+
+            Restart.tid = linux.gettid();
+            _ = try utest.task.spawnThread(Restart.signalAndWake, 0);
+
+            // Interrupted by child, but automatically restarted.
+            const ret = linux.futex_4arg(&Restart.word.raw, .{
+                .cmd = .WAIT,
+                .private = false,
+            }, 0, null);
+            try testing.expectEqual(.SUCCESS, linux.errno(ret));
+            try testing.expectEqual(1, Restart.word.load(.acquire));
+        }
+    });
+}
+
+const Restart = struct {
+    var word = std.atomic.Value(u32).init(0);
+    var tid: linux.pid_t = 0;
+
+    /// Signals the waiter, and then wakes it up.
+    fn signalAndWake(_: usize) callconv(.c) u8 {
+        utest.sleepMs(50); // give time for waiter to wait on the futex
+        _ = linux.tgkill(linux.getpid(), tid, .USR1);
+        utest.sleepMs(50); // give time for waiter to handle the signal
+
+        word.store(1, .release);
+        _ = linux.futex_3arg(&word.raw, .{
+            .cmd = .WAKE,
+            .private = false,
+        }, 1);
+
+        return 0;
+    }
+};
+
 // =============================================================
 // Imports
 // =============================================================

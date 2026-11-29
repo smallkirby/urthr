@@ -194,6 +194,42 @@ test "write blocked on a full pipe fails with EINTR when signaled" {
     });
 }
 
+test "read is restarted after a handler with SA_RESTART" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            var fds: [2]i32 = undefined;
+            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+
+            const sa: linux.Sigaction = .{
+                .handler = .{ .handler = markSignaled },
+                .mask = linux.sigemptyset(),
+                .flags = linux.SA.RESTART,
+            };
+            try testing.expectEqual(.SUCCESS, linux.errno(
+                linux.sigaction(.USR1, &sa, null),
+            ));
+
+            const parent = linux.getpid();
+            const sender = linux.fork();
+            if (sender == 0) {
+                utest.sleepMs(50);
+                _ = linux.kill(parent, .USR1);
+                utest.sleepMs(50);
+                _ = linux.write(fds[1], "x", 1);
+                linux.exit_group(0);
+            }
+
+            // Interrupted by child, but restarted automatically.
+            var buf: [1]u8 = undefined;
+            try testing.expectEqual(1, linux.read(fds[0], &buf, buf.len));
+            try testing.expectEqual('x', buf[0]);
+            try testing.expect(handler_called);
+
+            try utest.expectWaitChild(@intCast(sender), 0);
+        }
+    });
+}
+
 test "process blocked in read can be terminated by SIGTERM" {
     var fds: [2]i32 = undefined;
     try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
@@ -220,7 +256,14 @@ test "process blocked in read can be terminated by SIGTERM" {
 // Helpers
 // =============================================================
 
+/// Whether signal handler is called.
+var handler_called = false;
+
 fn onUsr1(_: linux.SIG) callconv(.c) void {}
+
+fn markSignaled(_: linux.SIG) callconv(.c) void {
+    handler_called = true;
+}
 
 /// Set the SIGUSR1 handler and spawn a child that sends the signal to the caller.
 ///

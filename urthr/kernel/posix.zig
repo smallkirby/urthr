@@ -141,6 +141,11 @@ pub const ErrorEnum = enum(i64) {
     timedout = -110,
     /// Connection refused.
     econnrefused = -111,
+
+    /// Interrupted and the system call can be restarted.
+    ///
+    /// This errno is not exposed to userland.
+    restartsys = -512,
 };
 
 // =============================================================

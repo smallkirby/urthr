@@ -48,7 +48,7 @@ pub const Error = error{
     InvalidArgument,
     /// Operation would block and the file is in non-blocking mode.
     WouldBlock,
-    /// A blocking operation was interrupted.
+    /// A blocking operation was interrupted, and can be restarted since no operation is performed.
     Interrupted,
     /// Connection refused.
     ///

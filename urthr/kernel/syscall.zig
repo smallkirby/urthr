@@ -387,7 +387,12 @@ fn invoke(nr: u64, arg1: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64, arg6: 
         return @backingInt(ErrorEnum.nosys);
     };
 
-    return ret.int();
+    const value = ret.int();
+    if (value == @backingInt(ErrorEnum.restartsys)) {
+        urd.task.signal.setRestart(nr, arg1);
+    }
+
+    return value;
 }
 
 /// syscall: ping

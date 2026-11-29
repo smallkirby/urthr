@@ -28,7 +28,7 @@ pub const UserPath = struct {
 pub fn maperror(err: anyerror) ReturnType {
     return .err(switch (err) {
         Error.WouldBlock => .again,
-        Error.Interrupted => .intr,
+        Error.Interrupted => .restartsys,
         Error.BrokenPipe => .pipe,
         Error.NotDirectory => .notdir,
         Error.NotFile => .isdir,

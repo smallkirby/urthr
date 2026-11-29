@@ -68,6 +68,9 @@ pub const Action = struct {
     /// SA_* flags.
     flags: u32 = 0,
 
+    /// SA_RESTART: restart the interrupted system call after the handler returns.
+    const flag_sa_restart: u32 = 0x1000_0000;
+
     /// Use default action for the given signal number.
     const sig_default: usize = 0;
     /// Ignore the given signal number.
@@ -143,7 +146,25 @@ pub const State = struct {
     fault: usize = 0,
     /// Mask to restore once the next pending signal is processed.
     saved_mask: ?Mask = null,
+    /// Interrupted system call that can be restarted.
+    restart: ?Syscall = null,
 };
+
+/// Information needed to restart an interrupted system call.
+const Syscall = struct {
+    /// System call number.
+    nr: u64,
+    /// First argument.
+    arg0: u64,
+};
+
+/// Record the interrupted system call of the current thread.
+pub fn setRestart(nr: u64, arg0: u64) void {
+    sched.getCurrent().sigstate.restart = .{
+        .nr = nr,
+        .arg0 = arg0,
+    };
+}
 
 /// Deliver all pending unblocked signals to the current thread.
 pub fn deliver(ctx: *Context) void {
@@ -157,6 +178,9 @@ pub fn deliver(ctx: *Context) void {
     if (th.group.dyingStatus()) |status| {
         task.exit(status);
     }
+
+    var restart = th.sigstate.restart;
+    th.sigstate.restart = null;
 
     while (true) {
         const deliverable = th.sigstate.pending & ~th.sigstate.blocked;
@@ -184,6 +208,16 @@ pub fn deliver(ctx: *Context) void {
             continue;
         }
 
+        // Fix up the interrupted system call before the context is saved.
+        if (restart) |syscall| {
+            if (action.flags & Action.flag_sa_restart != 0) {
+                rewindSyscall(ctx, syscall);
+            } else {
+                failSyscall(ctx);
+            }
+            restart = null;
+        }
+
         // Construct sigframe for user-space handler.
         setupSigFrame(
             ctx,
@@ -198,6 +232,41 @@ pub fn deliver(ctx: *Context) void {
 
         // Remaining signals delivered on next return from kernel.
         break;
+    }
+
+    // Restart if no handler has been invoked.
+    if (restart) |syscall| {
+        rewindSyscall(ctx, syscall);
+    }
+}
+
+/// Modify the user context to execute the system call again.
+fn rewindSyscall(ctx: *Context, syscall: Syscall) void {
+    switch (builtin.cpu.arch) {
+        .aarch64 => {
+            ctx.x0 = syscall.arg0; // overwritten by the return value
+            ctx.pc -= 4; // SVC
+        },
+        .x86_64 => {
+            ctx.rax = syscall.nr; // overwritten by the return value
+            ctx.rip -= 2; // SYSCALL
+        },
+        .riscv64 => {
+            ctx.a0 = syscall.arg0; // overwritten by the return value
+            ctx.sepc -= 4; // ECALL
+        },
+        else => @compileError("Unsupported architecture."),
+    }
+}
+
+/// Make the interrupted system call return EINTR.
+fn failSyscall(ctx: *Context) void {
+    const value: u64 = @bitCast(@as(i64, @backingInt(urd.posix.ErrorEnum.intr)));
+    switch (builtin.cpu.arch) {
+        .aarch64 => ctx.x0 = value,
+        .x86_64 => ctx.rax = value,
+        .riscv64 => ctx.a0 = value,
+        else => @compileError("Unsupported architecture."),
     }
 }
 
