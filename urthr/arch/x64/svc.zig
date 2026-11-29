@@ -143,6 +143,14 @@ export fn syscallEntry() callconv(.naked) noreturn {
         \\call svc
         \\cli
         \\
+        // Return using SYSRETQ when interrupted while processing SVC.
+        \\movq %[rcx:c](%%rsp), %%rax
+        \\cmpq %%rax, %[rip:c](%%rsp)
+        \\jne isrReturn
+        \\movq %[r11:c](%%rsp), %%rax
+        \\cmpq %%rax, %[rflags:c](%%rsp)
+        \\jne isrReturn
+        \\
         // Restore CPU context.
         \\popq %%r15
         \\popq %%r14
@@ -173,6 +181,10 @@ export fn syscallEntry() callconv(.naked) noreturn {
         : [user_ss] "n" (@as(u16, @bitCast(gdt.SegSel{ .rpl = 3, .index = .user_ds }))),
           [user_cs] "n" (@as(u16, @bitCast(gdt.SegSel{ .rpl = 3, .index = .user_cs }))),
           [kernel_ds] "n" (@as(u16, @bitCast(gdt.SegSel{ .rpl = 0, .index = .kernel_ds }))),
+          [rcx] "n" (@offsetOf(Context, "rcx")),
+          [rip] "n" (@offsetOf(Context, "rip")),
+          [r11] "n" (@offsetOf(Context, "r11")),
+          [rflags] "n" (@offsetOf(Context, "rflags")),
     );
 }
 
