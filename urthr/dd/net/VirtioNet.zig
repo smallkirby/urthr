@@ -122,7 +122,7 @@ pub fn new(dev: virtio.Device, dma: DmaAllocator, allocator: Allocator) Error!*n
         .ctx = @ptrCast(self),
         .vtable = vtable,
         .flags = .{ .up = false, .need_arp = true },
-        .mtu = mtu_all,
+        .mtu = mtu,
         .dev_type = .ether,
         .addr = undefined,
         .addr_len = MacAddr.length,

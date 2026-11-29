@@ -72,7 +72,7 @@ pub fn new(base: usize, mac: MacAddr, allocator: Allocator, dma: DmaAllocator) A
         .ctx = @ptrCast(self),
         .vtable = vtable,
         .flags = .{ .up = false, .need_arp = true },
-        .mtu = mtu_all,
+        .mtu = mtu,
         .dev_type = .ether,
         .addr = undefined,
         .addr_len = MacAddr.length,
