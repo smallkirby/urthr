@@ -203,6 +203,11 @@ pub fn createPipe(self: *Self) fs.Error!PipePair {
     return .{ .read = read_file, .write = write_file };
 }
 
+/// Whether the file is an end of a pipe.
+pub fn isPipe(file: *const fs.File) bool {
+    return file.ops.close == &fClose;
+}
+
 // =============================================================
 // Inode vtable
 // =============================================================

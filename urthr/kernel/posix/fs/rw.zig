@@ -135,6 +135,10 @@ pub fn sysSendfile(out_fd: i32, in_fd: i32, offset: ?*align(1) i64, count: usize
     if (offset != null and !in_file.seekable) {
         return .err(.spipe);
     }
+    // Pipe is not supported for sendfile.
+    if (fs.PipeFs.isPipe(in_file)) {
+        return .err(.inval);
+    }
 
     // Load the current position for the input file.
     var pos = loadPos(offset, in_file.offset) catch |err| {
@@ -194,7 +198,7 @@ pub fn sysCopyFileRange(
     if (file_in.getType() == .directory or file_out.getType() == .directory) {
         return .err(.isdir);
     }
-    if (file_in.getType() != .regular or file_out.getType() != .regular) {
+    if (file_in.getType() != .regular or file_out.getType() != .regular or fs.PipeFs.isPipe(file_in)) {
         return .err(.inval);
     }
 

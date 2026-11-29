@@ -85,6 +85,21 @@ test "with a out_fd opened in read-only mode fails with EBADF" {
     try testing.expectEqual(.BADF, linux.errno(ret));
 }
 
+test "sendfile with a pipe as in_fd fails with EINVAL" {
+    var fds: [2]i32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    defer _ = linux.close(fds[0]);
+    defer _ = linux.close(fds[1]);
+    try testing.expectEqual(4, linux.write(fds[1], "data", 4));
+
+    const out_fd = createDst();
+    defer _ = linux.close(out_fd);
+    defer deleteFile(dst_name);
+
+    const ret = linux.sendfile(out_fd, fds[0], null, 4);
+    try testing.expectEqual(.INVAL, linux.errno(ret));
+}
+
 // =============================================================
 // copy_file_range
 
