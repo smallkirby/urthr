@@ -39,6 +39,13 @@ test "terminates another process by pid" {
     try utest.expectWaitChildSignaled(child_pid, .TERM);
 }
 
+test "init is not terminated by a signal" {
+    const init_pid = 1;
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.kill(init_pid, .TERM),
+    ));
+}
+
 test "can send signal#0 to its own group" {
     const ret = linux.kill(0, @fromBackingInt(@intCast(0)));
     try testing.expectEqual(.SUCCESS, linux.errno(ret));

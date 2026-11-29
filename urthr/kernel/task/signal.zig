@@ -46,6 +46,14 @@ pub const Signal = enum(SigInt) {
     ttou = 22,
 
     _,
+
+    /// Whether the signal reports a fault of the thread.
+    fn isFault(self: Signal) bool {
+        return switch (self) {
+            .ill, .trap, .bus, .fpe, .segv => true,
+            else => false,
+        };
+    }
 };
 comptime {
     for (std.enums.values(Signal)) |sig| {
@@ -199,8 +207,8 @@ pub fn deliver(ctx: *Context) void {
             th.sigstate.saved_mask = null;
         }
 
-        // Ignore if the handler is set to ignore.
-        if (action.handler == Action.sig_ignore) continue;
+        // Ignore if the handler has no effect.
+        if (isIgnored(th, signo)) continue;
 
         // Default action if the handler is set to default.
         if (action.handler == Action.sig_default) {
@@ -388,15 +396,24 @@ pub fn shouldInterrupt(th: *const Thread) bool {
     while (deliverable != 0) : (deliverable &= deliverable - 1) {
         const bit: u6 = @intCast(@ctz(deliverable));
         const signo: Signal = @fromBackingInt(@intCast(@as(SigInt, bit) + 1));
-        const handler = th.sigstate.handlers.actions[bit].handler;
 
-        const ignored =
-            handler == Action.sig_ignore or
-            (handler == Action.sig_default and getDefaultHandler(signo) == &defaultIgnore);
-        if (!ignored) return true;
+        if (!isIgnored(th, signo)) {
+            return true;
+        }
     }
 
     return false;
+}
+
+/// Whether the signal has no effect on the thread.
+fn isIgnored(th: *const Thread, signo: Signal) bool {
+    const handler = th.sigstate.handlers.actions[@backingInt(signo) - 1].handler;
+    if (handler == Action.sig_ignore) return true;
+    if (handler != Action.sig_default) return false;
+    if (getDefaultHandler(signo) == &defaultIgnore) return true;
+
+    // Init is protected from the signals it doesn't handle.
+    return th.group.getTgid() == 1 and !signo.isFault();
 }
 
 /// Push a pending signal to the current thread.
