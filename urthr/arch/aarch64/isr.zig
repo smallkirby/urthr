@@ -441,7 +441,7 @@ pub fn getInterruptedInfo() ?InterruptedInfo {
     return .{
         .pc = ctx.pc,
         .fp = ctx.x29,
-        .user = (ctx.pstate & 0xF) == 0,
+        .user = ctx.isFromUserMode(),
     };
 }
 
@@ -493,6 +493,12 @@ pub const Context = extern struct {
     pstate: u64,
     sp_el0: u64,
     tpidr_el0: u64,
+
+    /// Check if the exception was taken from user mode.
+    pub fn isFromUserMode(self: Context) bool {
+        const spsr: regs.Spsr = @bitCast(self.pstate);
+        return spsr.m_elsp == .el0;
+    }
 };
 
 // =============================================================

@@ -881,11 +881,11 @@ const FpContext = switch (builtin.cpu.arch) {
 fn isDeliverable(_: SigInt, ctx: *const Context) bool {
     switch (builtin.cpu.arch) {
         .aarch64 => {
-            return ctx.sp_el0 != 0; // only deliver when returning to EL0
+            return ctx.isFromUserMode(); // only deliver when returning to EL0
         },
 
         .x86_64 => {
-            return ctx.rsp != 0; // only deliver when returning to Ring-3.
+            return ctx.isFromUserMode(); // only deliver when returning to Ring-3.
         },
 
         .riscv64 => {
