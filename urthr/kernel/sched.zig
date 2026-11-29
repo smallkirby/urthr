@@ -202,11 +202,17 @@ pub fn shouldReschedule() bool {
 ///
 /// This does not mask IRQs.
 pub fn preemptDisable() void {
+    const ie = arch.intr.maskAll();
+    defer arch.intr.setMask(ie);
+
     pcpu.ptr(&preempt_disable_count).* += 1;
 }
 
 /// Re-enable context switching on this core.
 pub fn preemptEnable() void {
+    const ie = arch.intr.maskAll();
+    defer arch.intr.setMask(ie);
+
     const count = pcpu.ptr(&preempt_disable_count);
     rtt.expect(count.* > 0);
     count.* -= 1;

@@ -147,6 +147,7 @@ pub fn setThreadPointer(tp: usize) void {
 ///
 /// Does not return.
 pub fn enterUserland(pc: usize, sp: usize, kstack: usize) noreturn {
+    _ = arch.intr.maskAll();
     gdt.setKernelStack(kstack);
     enterUserlandAsm(pc, sp, kstack);
 }
@@ -175,6 +176,7 @@ const Allocator = std.mem.Allocator;
 const common = @import("common");
 const rtt = common.rtt;
 const am = @import("asm.zig");
+const arch = @import("arch.zig");
 const fpu = @import("fpu.zig");
 const gdt = @import("gdt.zig");
 const isr = @import("isr.zig");

@@ -78,6 +78,8 @@ pub inline fn ptr(comptime pointer: anytype) @TypeOf(pointer) {
 
 /// Get the value of the per-CPU variable.
 pub inline fn get(comptime pointer: anytype) @typeInfo(@TypeOf(pointer)).pointer.child {
+    const ie = arch.intr.maskAll();
+    defer arch.intr.setMask(ie);
     return ptr(pointer).*;
 }
 
