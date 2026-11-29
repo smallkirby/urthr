@@ -234,6 +234,13 @@ pub fn leave(self: *Self, th: *Thread) bool {
     return self._members.isEmpty();
 }
 
+/// Whether this group has any live member.
+pub fn hasLiveMembers(self: *Self) bool {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+    return !self._members.isEmpty();
+}
+
 /// Find a live member of this group with the given TID.
 pub fn findMember(self: *Self, tid: thread.Id) ?*Thread {
     const ie = self._lock.lockDisableIrq();

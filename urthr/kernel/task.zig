@@ -583,7 +583,10 @@ fn becomeZombie(th: *Thread) void {
     // Notify the parent group that a child has exited.
     if (th.parent) |p| {
         p.child_exit_cv.signal();
-        signal.pushTo(p.getLeader(), .child);
+        // The leader of an exited parent might have been exited already.
+        if (p.hasLiveMembers()) {
+            signal.pushTo(p.getLeader(), .child);
+        }
     }
 }
 
