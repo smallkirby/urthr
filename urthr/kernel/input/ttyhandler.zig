@@ -14,7 +14,9 @@ fn onKey(dev: *Device, key: Key, state: Device.KeyState) void {
         .ctrl = dev.isPressed(.leftctrl) or dev.isPressed(.rightctrl),
     };
     for (keymap.toChars(key, mods)) |c| {
-        ldisc.push(c);
+        if (ldisc.push(c)) |signo| {
+            urd.dev.tty.signalFg(signo);
+        }
     }
 }
 
@@ -23,6 +25,7 @@ fn onKey(dev: *Device, key: Key, state: Device.KeyState) void {
 // =============================================================
 
 const common = @import("common");
+const urd = @import("urthr");
 const Key = common.input_codes.Key;
 const Device = @import("Device.zig");
 const Handler = @import("Handler.zig");

@@ -20,8 +20,8 @@ pub fn toChars(key: Key, mods: Modifiers) []const u8 {
         return (if (shifted) upper_letters else lower_letters)[i..][0..1];
     }
 
-    // Ctrl + <non-letter> generates nothing.
-    if (mods.ctrl) return &.{};
+    // Ctrl + <non-letter> generates nothing, except for the quit character.
+    if (mods.ctrl) return if (key == .backslash) &.{0x1C} else &.{};
 
     return switch (key) {
         .@"1" => if (shifted) "!" else "1",

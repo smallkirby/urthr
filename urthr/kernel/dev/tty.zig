@@ -18,6 +18,36 @@ pub const name = "tty";
 pub const Tty = struct {
     /// Foreground process group of this terminal.
     fg_pgid: u32 = 0,
+    /// Session owning this terminal.
+    sid: u32 = 0,
+
+    /// Called when a process opens the terminal.
+    ///
+    /// A session leader takes the terminal unless a living session already owns it.
+    /// While no session owns the terminal, the opener becomes the foreground.
+    pub fn onOpen(self: *Tty) void {
+        // Check if living session already owns the terminal.
+        if (self.sid != 0 and task.findProcess(self.sid) != null) {
+            return;
+        }
+
+        // init process never owns the terminal.
+        const group = urd.sched.getCurrent().group;
+        const leader = group.getSid() == group.getTgid();
+        self.sid = if (leader and group.getTgid() != 1) group.getSid() else 0;
+        self.fg_pgid = group.getPgid();
+    }
+
+    /// Send a signal to all processes in the foreground process group.
+    pub fn signalFg(self: *const Tty, signo: Signal) void {
+        const send = struct {
+            fn send(sig: Signal, group: *task.ThreadGroup) void {
+                task.signal.pushTo(group.getLeader(), sig);
+            }
+        }.send;
+
+        _ = task.forEachProcess(self.fg_pgid, signo, send);
+    }
 };
 
 /// Single TTY instance. All opens of /dev/tty share this state.
@@ -25,8 +55,15 @@ pub const Tty = struct {
 /// TODO: each TTY device should have its own instance.
 var instance: Tty = .{};
 
+/// Send a signal to the foreground processes of the terminal.
+///
+/// TODO: should be member function of TTY once multiple TTY instances are supported.
+pub fn signalFg(signo: Signal) void {
+    instance.signalFg(signo);
+}
+
 fn open(_: *fs.Inode, _: Allocator) fs.Error!*anyopaque {
-    instance.fg_pgid = urd.sched.getCurrent().group.getPgid();
+    instance.onOpen();
     return @ptrCast(&instance);
 }
 
@@ -142,3 +179,5 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const urd = @import("urthr");
 const fs = urd.fs;
+const task = urd.task;
+const Signal = task.signal.Signal;

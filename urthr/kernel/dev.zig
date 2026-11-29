@@ -1,5 +1,7 @@
 //! Devices under /dev filesystem.
 
+pub const tty = @import("dev/tty.zig");
+
 // =============================================================
 // List of statically registered devices
 // =============================================================
@@ -7,8 +9,9 @@
 const staticdevs = StaticDevices(&.{
     @import("dev/console.zig"),
     @import("dev/null.zig"),
-    @import("dev/tty.zig"),
     @import("dev/zero.zig"),
+
+    tty,
 });
 
 // =============================================================
