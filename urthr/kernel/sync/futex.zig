@@ -7,12 +7,20 @@ pub const Error = error{
     NotExpected,
 };
 
+/// Result of the futex wait.
+pub const WaitResult = enum {
+    /// Woken up normally.
+    woken,
+    /// The deadline has expired.
+    timeout,
+    /// Interrupted.
+    interrupted,
+};
+
 /// Wait for the futex at the given address.
 ///
 /// `deadline_ns` is absolute time in nanoseconds by which the wait should time out.
-///
-/// Returns false if the wait timed out.
-pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) Error!bool {
+pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) Error!WaitResult {
     // Calculate kernel linear address of the futex.
     const phys = arch.mmu.translateWalk(vmm.as, addr, mem.page) orelse {
         return Error.InvalidAddress;
@@ -67,10 +75,11 @@ pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) E
         if (!waiter.removed) {
             key.waiters.remove(&waiter);
             waiter.removed = true;
+            return .interrupted;
         }
     }
 
-    return !waiter.timed_out;
+    return if (waiter.timed_out) .timeout else .woken;
 }
 
 /// Wake up to `max` threads waiting on the futex at the given address.

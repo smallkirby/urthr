@@ -167,7 +167,7 @@ pub fn getRealtime() Ktimestamp {
 
 /// Get the timestamp after the specified duration in nanoseconds.
 inline fn getTimestampAfter(ns: u64) Ktimestamp {
-    return getCurrentTimestamp() + ns;
+    return getCurrentTimestamp() +| ns;
 }
 
 // =============================================================

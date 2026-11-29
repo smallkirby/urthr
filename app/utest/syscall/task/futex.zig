@@ -53,6 +53,8 @@ const MultiWait = struct {
     }
 };
 
+fn emptyAction(_: linux.SIG) callconv(.c) void {}
+
 test "FUTEX_WAIT blocks until woken by FUTEX_WAKE" {
     try utest.runChild(struct {
         pub fn lambda() !void {
@@ -180,6 +182,39 @@ test "FUTEX_WAKE on an address with no waiters wakes nobody" {
         .private = false,
     }, 1);
     try testing.expectEqual(@as(usize, 0), ret);
+}
+
+test "FUTEX_WAIT fails with EINTR when signaled" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            const sa: linux.Sigaction = .{
+                .handler = .{ .handler = emptyAction },
+                .mask = linux.sigemptyset(),
+                .flags = 0,
+            };
+            try testing.expectEqual(.SUCCESS, linux.errno(
+                linux.sigaction(.USR1, &sa, null),
+            ));
+
+            const parent = linux.getpid();
+            const ret = linux.fork();
+            if (ret == 0) {
+                utest.sleepMs(50); // give time for parent to wait on the futex
+                _ = linux.kill(parent, .USR1);
+                linux.exit_group(0);
+            }
+
+            var word = std.atomic.Value(u32).init(0);
+            const ts: linux.timespec = .{ .sec = 5, .nsec = 0 };
+            const wret = linux.futex_4arg(&word.raw, .{
+                .cmd = .WAIT,
+                .private = false,
+            }, 0, &ts);
+            try testing.expectEqual(.INTR, linux.errno(wret));
+
+            try utest.expectWaitChild(@intCast(ret), 0);
+        }
+    });
 }
 
 // =============================================================

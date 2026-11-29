@@ -307,6 +307,29 @@ pub fn sigreturn() void {
     th.sigstate.blocked = mask;
 }
 
+/// Check if the thread has a reason to be interrupted.
+pub fn shouldInterrupt(th: *const Thread) bool {
+    // If thread group is exiting, the thread should be interrupted.
+    if (th.group.dyingStatus() != null) {
+        return true;
+    }
+
+    // Check if there're any pending signals.
+    var deliverable = th.sigstate.pending & ~th.sigstate.blocked;
+    while (deliverable != 0) : (deliverable &= deliverable - 1) {
+        const bit: u6 = @intCast(@ctz(deliverable));
+        const signo: Signal = @fromBackingInt(@intCast(@as(SigInt, bit) + 1));
+        const handler = th.sigstate.handlers.actions[bit].handler;
+
+        const ignored =
+            handler == Action.sig_ignore or
+            (handler == Action.sig_default and getDefaultHandler(signo) == &defaultIgnore);
+        if (!ignored) return true;
+    }
+
+    return false;
+}
+
 /// Push a pending signal to the current thread.
 pub fn push(signo: Signal) void {
     pushTo(sched.getCurrent(), signo);
@@ -330,6 +353,9 @@ pub fn pushTo(th: *Thread, signo: Signal) void {
             _ = w.event.wake();
         }
     }
+
+    // Interrupt the thread if it's interruptible blocked.
+    sched.interrupt(th);
 }
 
 /// Thread descriptor blocked to wait for one of the signals.

@@ -144,12 +144,13 @@ pub fn wake(th: *Thread) void {
 
 /// Wake a thread only if it is blocked in an interruptible wait.
 ///
-/// If the thread is not in an interruptible wait, nop.
+/// NOP if the thread is not in an interruptible state,
+/// or if there is no reason to interrupt it.
 pub fn interrupt(th: *Thread) void {
     const ie = lock.lockDisableIrq();
     defer lock.unlockRestoreIrq(ie);
 
-    if (th.state == .interruptible) {
+    if (th.state == .interruptible and signal.shouldInterrupt(th)) {
         wakeLocked(th);
     }
 }
@@ -290,7 +291,7 @@ fn rescheduleImpl(caller_lock: ?*SpinLock, next_state: thread.State, skip: ?*con
     };
 
     // If the thread is already interrupted, early return.
-    if (next_state == .interruptible and getCurrent().group.dyingStatus() != null) {
+    if (next_state == .interruptible and signal.shouldInterrupt(getCurrent())) {
         lock.unlock();
         if (caller_lock) |l| l.unlock();
         return arch.intr.setMask(ie);
@@ -499,6 +500,7 @@ const pcpu = urd.pcpu;
 const sperf = urd.sperf;
 const SpinLock = urd.sync.SpinLock;
 const thread = urd.task.thread;
+const signal = urd.task.signal;
 const CpuMask = urd.task.CpuMask;
 const Thread = thread.Thread;
 const ThreadList = thread.ThreadList;

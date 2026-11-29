@@ -11,11 +11,11 @@ pub fn sysFutex(uaddr: *u32, op: FutexOp, val: i32, timeout: ?*align(1) const Ti
         .wait => {
             const utimeout = if (timeout) |t| blk: {
                 const ts = uaccess.getUser(Timespec, t) catch return .err(.fault);
-                const cur = urd.time.getCurrentTimestamp();
-                break :blk cur + @as(u64, @intCast(ts.sec * std.time.ns_per_s + ts.nsec));
+                const ns = ts.toNs() orelse return .err(.inval);
+                break :blk urd.time.getCurrentTimestamp() +| ns;
             } else null;
 
-            const woken = sync.futex.wait(
+            const result = sync.futex.wait(
                 @intFromPtr(uaddr),
                 @as(u32, @bitCast(val)),
                 current.vmm,
@@ -25,9 +25,12 @@ pub fn sysFutex(uaddr: *u32, op: FutexOp, val: i32, timeout: ?*align(1) const Ti
                 error.OutOfMemory => .err(.nomem),
                 error.NotExpected => .err(.again),
             };
-            if (!woken) return .err(.timedout);
 
-            return .success(0);
+            return switch (result) {
+                .woken => .success(0),
+                .timeout => .err(.timedout),
+                .interrupted => .err(.intr),
+            };
         },
 
         .wake => {

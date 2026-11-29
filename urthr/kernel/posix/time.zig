@@ -23,23 +23,25 @@ pub fn sysClockNanoSleep(clock: ClockType, flags: SleepFlags, rqtp: *const Times
         Timespec,
         rqtp,
     ) catch return .err(.fault);
-    if (req.nsec >= std.time.ns_per_s) {
+    const req_ns = req.toNs() orelse {
         return .err(.inval);
-    }
+    };
 
     // Block until the absolute deadline.
     if (flags == .abstime) {
-        const deadline_ns: u64 = @as(u64, @intCast(req.sec)) * std.time.ns_per_s + @as(u64, @intCast(req.nsec));
+        const deadline_ns = req_ns;
         const now_ns = urd.time.getCurrentTimestamp();
         if (deadline_ns > now_ns) {
             const remaining_us = (deadline_ns - now_ns) / std.time.ns_per_us;
-            urd.time.sleepUs(remaining_us, .interruptible);
+            if (sleep(remaining_us) != 0) {
+                return .err(.intr);
+            }
         }
         return .success(0);
     }
 
     // Block until the specified duration has passed.
-    return sleepRelative(req, rmtp);
+    return sleepRelative(req_ns, rmtp);
 }
 
 /// syscall: nanosleep
@@ -48,27 +50,30 @@ pub fn sysNanoSleep(rqtp: *const Timespec, rmtp: ?*Timespec) ReturnType {
         Timespec,
         rqtp,
     ) catch return .err(.fault);
-    if (req.nsec >= std.time.ns_per_s) {
+    const req_ns = req.toNs() orelse {
         return .err(.inval);
-    }
+    };
 
-    return sleepRelative(req, rmtp);
+    return sleepRelative(req_ns, rmtp);
 }
 
-/// Sleep for the relative duration specified by `req`.
-fn sleepRelative(req: Timespec, rmtp: ?*Timespec) ReturnType {
-    const us = req.sec * std.time.us_per_s + @divTrunc(req.nsec, std.time.ns_per_us);
-    urd.time.sleepUs(@intCast(us), .interruptible);
+/// Sleep for the given relative duration.
+fn sleepRelative(duration_ns: u64, rmtp: ?*Timespec) ReturnType {
+    const left_ns = sleep(duration_ns / std.time.ns_per_us);
 
-    // No signals now. So remaining time is always zero.
     if (rmtp) |r| {
-        uaccess.putUser(Timespec, r, .{
-            .sec = 0,
-            .nsec = 0,
-        }) catch return .err(.fault);
+        uaccess.putUser(Timespec, r, .fromNs(left_ns)) catch return .err(.fault);
     }
+    return if (left_ns == 0) .success(0) else .err(.intr);
+}
 
-    return .success(0);
+/// Sleep for the given duration until interrupted.
+///
+/// Returns the time in nanoseconds left.
+fn sleep(duration_us: u64) u64 {
+    const end_ns = urd.time.getCurrentTimestamp() +| duration_us * std.time.ns_per_us;
+    urd.time.sleepUs(duration_us, .interruptible);
+    return end_ns -| urd.time.getCurrentTimestamp();
 }
 
 /// syscall: setitimer

@@ -142,10 +142,21 @@ fn disarm() void {
     _ = time.setitimer(.REAL, &zero, null);
 }
 
+/// Sleep for the specified number of milliseconds.
+///
+/// This function ensures that calling thread blocks for at least the specified duration even if signaled.
 fn sleepMs(ms: u64) !void {
-    const req: linux.timespec = .{ .sec = 0, .nsec = @intCast(ms * std.time.ns_per_ms) };
-    const ret = time.clockNanoSleep(time.CLOCK_MONOTONIC, 0, &req, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    var req: linux.timespec = .{
+        .sec = 0,
+        .nsec = @intCast(ms * std.time.ns_per_ms),
+    };
+    var rem: linux.timespec = undefined;
+    while (true) : (req = rem) {
+        const ret = time.clockNanoSleep(time.CLOCK_MONOTONIC, 0, &req, &rem);
+        if (linux.errno(ret) != .INTR) {
+            return testing.expectEqual(.SUCCESS, linux.errno(ret));
+        }
+    }
 }
 
 // =============================================================
