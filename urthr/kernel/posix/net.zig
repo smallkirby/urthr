@@ -300,6 +300,7 @@ pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*SockAd
         fs.Error.WouldBlock => .err(.again),
         fs.Error.BadAccess => .err(.badf),
         fs.Error.Unsupported => .err(.opnotsupp),
+        fs.Error.BrokenPipe => .err(.pipe),
         else => .err(.again),
     };
     return .success(@bitCast(written));
@@ -450,16 +451,29 @@ const ShutdownHow = enum(i32) {
     send = 1,
     /// Further receptions and transmissions will be disallowed.
     both = 2,
+
+    _,
 };
 
 /// syscall: shutdown
-pub fn sysShutdown(sockfd: usize, _: ShutdownHow) ReturnType {
+pub fn sysShutdown(sockfd: usize, how: ShutdownHow) ReturnType {
     const file = getFile(sockfd) catch {
         return .err(.badf);
     };
     defer file.unref();
-    SocketFs.shutdown(file, .{}) catch {
-        return .err(.inval);
+
+    const direction: SocketFs.ShutdownOption = switch (how) {
+        .receive => .receive,
+        .send => .send,
+        .both => .both,
+        _ => return .err(.inval),
+    };
+    SocketFs.shutdown(file, direction) catch |e| return switch (e) {
+        fs.Error.NotSocket => .err(.notsock),
+        fs.Error.NotConnected => .err(.notconn),
+        fs.Error.Unsupported => .err(.opnotsupp),
+        fs.Error.OutOfMemory => .err(.nomem),
+        else => .err(.inval),
     };
 
     return .success(0);

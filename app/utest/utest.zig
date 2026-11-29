@@ -33,6 +33,15 @@ pub const aperf = @import("aperf.zig");
 // Helpers
 // =============================================================
 
+/// Sleep for the given milliseconds.
+pub fn sleepMs(ms: u64) void {
+    const req: linux.timespec = .{
+        .sec = @intCast(ms / 1000),
+        .nsec = @intCast((ms % 1000) * std.time.ns_per_ms),
+    };
+    _ = linux.nanosleep(&req, null);
+}
+
 pub fn runChild(T: anytype) !void {
     const ret = linux.fork();
     if (ret == 0) {

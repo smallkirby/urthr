@@ -340,9 +340,15 @@ fn inputImpl(
 
         .last_ack => {
             if (seg.ack == sock.snd.nxt) {
-                sock.state = .closed;
-                sock_table.release(sock);
-                return;
+                sock.snd.una = seg.ack;
+                sock.rtclean();
+                sock.update(.closed);
+                if (sock.orphaned) {
+                    sock_table.release(sock);
+                    return;
+                }
+                // The application still holds the socket. Notify EOF.
+                wakeup = true;
             }
         },
 
@@ -369,7 +375,15 @@ fn inputImpl(
     const hlen = (hdr.read(.offset) >> 4) * 4;
     const dlen = data.len - hlen;
     switch (sock.state) {
-        .established => if (dlen != 0) {
+        .established, .fin_wait1, .fin_wait2 => if (dlen != 0) {
+            if (sock.state != .established and sock.orphaned) {
+                // Data can never be read since the socket has been already closed.
+                try output(sock, .reset, &.{});
+                sock.update(.closed);
+                sock_table.release(sock);
+                return;
+            }
+
             if (sock.rcv.nxt != seg.seq or sock.rcv.wnd < dlen) {
                 // No support for out-of-order segments.
                 return output(sock, .ackn, &.{});
@@ -390,14 +404,6 @@ fn inputImpl(
 
         .close_wait, .last_ack => {}, // ignore data in closing states
 
-        .fin_wait1, .fin_wait2 => if (dlen != 0) {
-            // Data can never be read since the socket has been already closed.
-            try output(sock, .reset, &.{});
-            sock.update(.closed);
-            sock_table.release(sock);
-            return;
-        },
-
         else => {},
     }
 
@@ -407,6 +413,7 @@ fn inputImpl(
             return; // drop
         }
         sock.rcv.nxt = seg.seq + @as(u32, @intCast(dlen)) + 1; // +1 for FIN
+        sock.peer_fin = true;
         try output(sock, .ackn, &.{});
 
         switch (sock.state) {
@@ -414,8 +421,14 @@ fn inputImpl(
                 sock.update(.close_wait);
                 wakeup = true;
             },
-            .fin_wait1 => sock.update(.closing),
-            .fin_wait2 => sock.update(.time_wait),
+            .fin_wait1 => {
+                sock.update(.closing);
+                wakeup = true;
+            },
+            .fin_wait2 => {
+                sock.update(.time_wait);
+                wakeup = true;
+            },
             else => {},
         }
     }
@@ -574,6 +587,10 @@ pub fn listen(desc: usize, qlen: u32) net.Error!void {
         else => return net.Error.Unavailable,
     }
 
+    // Clear the previous connection state.
+    sock.rcv_shutdown = false;
+    sock.peer_fin = false;
+
     if (sock.local.port == 0) {
         sock.local.port = selectDynamicPort();
     }
@@ -616,6 +633,10 @@ pub fn connect(desc: usize, remote: Endpoint) net.Error!void {
         log.err("connect: invalid socket state: {t}", .{sock.state});
         return net.Error.Unavailable;
     }
+
+    // Clear the previous connection state.
+    sock.rcv_shutdown = false;
+    sock.peer_fin = false;
 
     // Select a local interface to reach the remote endpoint.
     if (sock.local.ip.eql(.any)) {
@@ -738,9 +759,48 @@ pub fn close(desc: usize) void {
     if (sock.state == .closed) {
         sock_table.release(sock);
     } else {
+        if (sock.state == .fin_wait2) {
+            sock.shutdown_since = urd.time.getCurrentTimestamp();
+        }
         sock.orphaned = true;
         sock.wake();
     }
+}
+
+/// Shut down the sending and/or receiving side of a TCP connection.
+///
+/// Socket is not closed unless explicitly closed.
+pub fn shutdown(desc: usize, how: fs.SocketFs.ShutdownOption) net.Error!void {
+    const sock = sock_table.get(desc);
+
+    sock.lock();
+    defer sock.unlock();
+
+    // Check the state of the socket.
+    switch (sock.state) {
+        .syn_received, .established, .close_wait, .fin_wait1, .fin_wait2, .closing, .last_ack, .time_wait => {},
+        else => return net.Error.Unavailable,
+    }
+
+    // Update the shutdown state of the socket.
+    if (how != .send) {
+        sock.rcv_shutdown = true;
+    }
+    // Send FIN unless it has been already sent.
+    if (how != .receive) {
+        switch (sock.state) {
+            .syn_received, .established, .close_wait => {
+                output(sock, .fin_ack, &.{}) catch |err| {
+                    if (err == error.OutOfMemory) return err;
+                };
+                sock.snd.nxt += 1; // +1 for FIN
+                sock.update(if (sock.state == .close_wait) .last_ack else .fin_wait1);
+            },
+            else => {},
+        }
+    }
+
+    sock.wake();
 }
 
 /// Send data through a TCP socket.
@@ -758,7 +818,12 @@ pub fn send(desc: usize, data: []const u8, nonblock: bool) net.Error!usize {
             var cap: usize = 0;
             while (sent < data.len) {
                 if (sock.state != .established and sock.state != .close_wait) {
-                    return net.Error.Unavailable;
+                    if (sent > 0) {
+                        // The state has changed while waiting.
+                        return sent;
+                    } else {
+                        return mapSendError(sock);
+                    }
                 }
 
                 const unprocessed = sock.snd.nxt - sock.snd.una;
@@ -786,16 +851,23 @@ pub fn send(desc: usize, data: []const u8, nonblock: bool) net.Error!usize {
             return sent;
         },
 
-        .last_ack => {
-            log.err("send: socket is closing, cannot send data", .{});
-            return net.Error.Unavailable;
-        },
-
         else => {
-            log.err("send: invalid socket state: {t}", .{sock.state});
-            return net.Error.Unavailable;
+            const err = mapSendError(sock);
+            if (err != net.Error.BrokenPipe) {
+                log.err("send: invalid socket state: {t}", .{sock.state});
+            }
+            return err;
         },
     }
+}
+
+/// Get the error for sending data on a socket.
+fn mapSendError(sock: *const Socket) net.Error {
+    return switch (sock.state) {
+        .fin_wait1, .fin_wait2, .closing, .last_ack, .time_wait => net.Error.BrokenPipe,
+        .closed => if (sock.peer_fin) net.Error.BrokenPipe else net.Error.Unavailable,
+        else => net.Error.Unavailable,
+    };
 }
 
 /// Receive data from a TCP socket.
@@ -807,7 +879,11 @@ pub fn receive(desc: usize, buf: []u8, nonblock: bool) net.Error![]u8 {
 
     // Validate socket state for receiving data.
     switch (sock.state) {
-        .established, .close_wait, .last_ack => {},
+        .established, .fin_wait1, .fin_wait2, .close_wait, .closing, .last_ack, .time_wait => {},
+        .closed => if (!sock.peer_fin) {
+            log.err("receive: invalid socket state: {t}", .{sock.state});
+            return net.Error.Unavailable;
+        },
         else => {
             log.err("receive: invalid socket state: {t}", .{sock.state});
             return net.Error.Unavailable;
@@ -817,13 +893,22 @@ pub fn receive(desc: usize, buf: []u8, nonblock: bool) net.Error![]u8 {
     // Wait until there is data in the receive buffer.
     var remain = sock.buf.len - sock.rcv.wnd;
     while (remain == 0) : (remain = sock.buf.len - sock.rcv.wnd) {
+        if (sock.rcv_shutdown) return &.{};
+
         switch (sock.state) {
-            .established => if (nonblock)
+            .established, .fin_wait1, .fin_wait2 => if (nonblock)
                 return net.Error.WouldBlock
             else
                 sock.cv.wait(&sock._lock),
-            .close_wait => return &.{},
-            .last_ack => return &.{},
+            .close_wait, .closing, .last_ack, .time_wait => {
+                return &.{};
+            },
+            .closed => if (sock.peer_fin) {
+                return &.{};
+            } else {
+                log.err("receive: invalid socket state: {t}", .{sock.state});
+                return net.Error.Unavailable;
+            },
             else => {
                 log.err("receive: invalid socket state: {t}", .{sock.state});
                 return net.Error.Unavailable;
@@ -839,7 +924,7 @@ pub fn receive(desc: usize, buf: []u8, nonblock: bool) net.Error![]u8 {
     sock.rcv.wnd += @intCast(len);
 
     // Announce the window update to the sender.
-    if (sock.state == .established) {
+    if (sock.state == .established or sock.state == .fin_wait1 or sock.state == .fin_wait2) {
         const threshold: u16 = @min(sock.mss, @as(u16, @intCast(sock.buf.len / 2)));
         if (wnd_before < threshold and sock.rcv.wnd >= threshold) {
             output(sock, .ackn, &.{}) catch {};
@@ -885,6 +970,7 @@ pub const socket_backend = fs.SocketFs.Backend{
     .write = sockWrite,
     .poll = sockPoll,
     .close = sockClose,
+    .shutdown = sockShutdown,
     .release = sockRelease,
     .connect = sockConnect,
     .bind = sockBind,
@@ -921,6 +1007,7 @@ fn sockWrite(desc: usize, buf: []const u8, _: ?fs.SocketFs.Endpoint, nonblock: b
         nonblock,
     ) catch |err| return switch (err) {
         error.WouldBlock => fs.Error.WouldBlock,
+        error.BrokenPipe => fs.Error.BrokenPipe,
         else => fs.Error.Unsupported,
     };
 }
@@ -943,9 +1030,14 @@ fn pollReadable(desc: usize) bool {
     sock.lock();
     defer sock.unlock();
 
+    if (sock.rcv_shutdown) {
+        return true;
+    }
+
     return switch (sock.state) {
-        .established => sock.buf.len - sock.rcv.wnd > 0,
-        .close_wait, .last_ack => true,
+        .established, .fin_wait1, .fin_wait2 => sock.buf.len - sock.rcv.wnd > 0,
+        .close_wait, .closing, .last_ack, .time_wait => true,
+        .closed => sock.peer_fin,
         .listen => sock_table.hasAcceptable(sock),
         else => false,
     };
@@ -959,7 +1051,9 @@ fn pollWritable(desc: usize) bool {
     defer sock.unlock();
 
     return switch (sock.state) {
-        .established => sock.snd.wnd > sock.snd.nxt - sock.snd.una,
+        .established, .close_wait => sock.snd.wnd > sock.snd.nxt - sock.snd.una,
+        .fin_wait1, .fin_wait2, .closing, .last_ack, .time_wait => true,
+        .closed => sock.peer_fin,
         else => false,
     };
 }
@@ -1002,6 +1096,15 @@ fn sockGetEndpoint(desc: usize, host: fs.SocketFs.Host) fs.Error!fs.SocketFs.End
 /// Close a TCP socket.
 fn sockClose(desc: usize) void {
     close(desc);
+}
+
+/// Shut down a direction of a TCP socket.
+fn sockShutdown(desc: usize, how: fs.SocketFs.ShutdownOption) fs.Error!void {
+    shutdown(desc, how) catch |err| return switch (err) {
+        error.Unavailable => fs.Error.NotConnected,
+        error.OutOfMemory => fs.Error.OutOfMemory,
+        else => fs.Error.InvalidArgument,
+    };
 }
 
 /// Drop the reference to a TCP socket held by the file.
@@ -1389,6 +1492,10 @@ const Socket = struct {
     listener: ?*Socket = null,
     /// The application has closed the socket and we're responsible for releasing it.
     orphaned: bool = false,
+    /// Receiving side has been shut down.
+    rcv_shutdown: bool = false,
+    /// FIN from the peer has been received.
+    peer_fin: bool = false,
     /// Timestamp of when the socket entered the FIN-WAIT-2 or TIME-WAIT state.
     shutdown_since: urd.time.Ktimestamp = 0,
     /// Number of references to this socket.

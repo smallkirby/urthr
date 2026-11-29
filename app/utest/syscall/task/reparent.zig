@@ -56,7 +56,7 @@ test "zombie orphan does not break the exit of its parent" {
         _ = linux.close(exit_pipe[1]);
         var buf: [1]u8 = undefined;
         _ = linux.read(exit_pipe[0], &buf, buf.len);
-        sleepMs(50);
+        utest.sleepMs(50);
 
         // Exit without waiting for the grandchild.
         linux.exit_group(0);
@@ -65,18 +65,6 @@ test "zombie orphan does not break the exit of its parent" {
     _ = linux.close(exit_pipe[1]);
 
     try utest.expectWaitChild(@intCast(child), 0);
-}
-
-// =============================================================
-// Helpers
-// =============================================================
-
-fn sleepMs(ms: u64) void {
-    const req: linux.timespec = .{
-        .sec = @intCast(ms / 1000),
-        .nsec = @intCast((ms % 1000) * std.time.ns_per_ms),
-    };
-    _ = linux.nanosleep(&req, null);
 }
 
 // =============================================================

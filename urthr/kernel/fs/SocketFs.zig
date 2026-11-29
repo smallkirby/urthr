@@ -26,6 +26,10 @@ pub const Backend = struct {
     ///
     /// The descriptor remains valid until explicitly released.
     close: *const fn (desc: usize) void,
+    /// Shut down the sending and/or receiving side of the socket identified by `desc`.
+    ///
+    /// The socket must stay valid until it is closed.
+    shutdown: *const fn (desc: usize, how: ShutdownOption) fs.Error!void,
     /// Drop the reference to the socket identified by `desc` held by the file.
     ///
     /// Implementation can perform any necessary cleanup and destroy resources.
@@ -208,12 +212,21 @@ pub fn recvFrom(file: *fs.File, buf: []u8) fs.Error!RecvResult {
 }
 
 /// Options on how to shut down a socket connection.
-pub const ShutdownOption = packed struct {};
+pub const ShutdownOption = enum {
+    /// Further receptions are disallowed.
+    receive,
+    /// Further transmissions are disallowed.
+    send,
+    /// Further receptions and transmissions are disallowed.
+    both,
+};
 
-/// Shut down the given socket file's underlying connection.
-pub fn shutdown(file: *fs.File, _: ShutdownOption) fs.Error!void {
+/// Shut down the given socket file's underlying connection of the given direction.
+///
+/// The socket stays valid until it is closed.
+pub fn shutdown(file: *fs.File, how: ShutdownOption) fs.Error!void {
     const ctx = try ctxFromFile(file);
-    closeOnce(ctx);
+    return ctx.backend.shutdown(ctx.desc, how);
 }
 
 // =============================================================

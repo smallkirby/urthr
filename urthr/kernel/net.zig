@@ -45,6 +45,8 @@ pub const Error = error{
     Timeout,
     /// Operation would block and non-blocking mode is requested.
     WouldBlock,
+    /// The side of the socket is closed.
+    BrokenPipe,
 };
 
 /// Network protocols.

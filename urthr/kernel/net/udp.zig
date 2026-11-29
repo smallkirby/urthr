@@ -246,6 +246,7 @@ pub const socket_backend = fs.SocketFs.Backend{
     .write = sockWrite,
     .poll = sockPoll,
     .close = sockClose,
+    .shutdown = sockShutdown,
     .release = sockRelease,
     .connect = sockConnect,
     .bind = sockBind,
@@ -300,6 +301,11 @@ fn sockPoll(desc: usize) fs.PollEvents {
 /// Close a UDP socket.
 fn sockClose(desc: usize) void {
     close(desc);
+}
+
+/// Shutting down a direction of UDP socket is not supported.
+fn sockShutdown(_: usize, _: fs.SocketFs.ShutdownOption) fs.Error!void {
+    return fs.Error.Unsupported;
 }
 
 /// UDP sockets are released by close.
