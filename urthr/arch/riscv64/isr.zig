@@ -243,6 +243,7 @@ export fn handleTrap(ctx: *Context) callconv(.c) void {
 
         if (handler) |f| {
             if (f()) |_| {
+                callEreturnHook(ctx);
                 return;
             }
         }

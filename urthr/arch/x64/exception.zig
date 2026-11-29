@@ -166,6 +166,7 @@ pub fn dispatch(ctx: *Context) void {
     if (ctx.vector >= num_reserved_exceptions) {
         if (handler) |f| {
             if (f(ctx.vector)) |_| {
+                callEreturnHook(ctx);
                 return;
             }
         }
