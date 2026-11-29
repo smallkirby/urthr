@@ -7,7 +7,7 @@
 //! - running -> moribund: Thread who is a last member of a group exits and waits for being switched out.
 //! - running -> dead: Thread who is not a last member of a group exits and waits for being switched out.
 //! - moribund -> zombie: Thread is switched out and becomes a zombie.
-//! - zombie -> (deinit): Thread is reaped by the parent and freed.
+//! - zombie -> (deinit): Non-leader is freed immediately after switched out. Leader is kept until the last member becomes a zombie.
 
 pub const Itimer = @import("task/Itimer.zig");
 pub const signal = @import("task/signal.zig");
@@ -139,7 +139,7 @@ pub fn kspawn(filename: []const u8, entry: anytype, args: anytype) Error!*Thread
 
     // Create a new thread group for the new kernel thread.
     const id = allocateId();
-    const group = try ThreadGroup.new(mem.bin, th, id, id, id);
+    const group = try ThreadGroup.new(mem.bin, th, id, cur.group.getTgid(), id, id);
     errdefer group.deref(mem.bin);
     const handlers = try signal.Handlers.new(mem.bin);
     errdefer handlers.deinit(mem.bin);
@@ -158,7 +158,6 @@ pub fn kspawn(filename: []const u8, entry: anytype, args: anytype) Error!*Thread
     // Initialize thread.
     th.* = .{
         .id = id,
-        .ppid = cur.group.getTgid(),
         .name = name,
         .state = .running,
         .sp = @intFromPtr(sp.ptr) + sp.len,
@@ -405,6 +404,7 @@ pub fn clone(flags: CloneFlags, stack: usize) Error!*Thread {
             mem.bin,
             th,
             id,
+            cur.group.getTgid(),
             cur.group.getPgid(),
             cur.group.getSid(),
         );
@@ -457,7 +457,6 @@ pub fn clone(flags: CloneFlags, stack: usize) Error!*Thread {
 
         th.* = .{
             .id = id,
-            .ppid = if (flags.thread) cur.ppid else cur.group.getTgid(),
             .name = name,
             .state = .running,
             .sp = @intFromPtr(sp.ptr) + sp.len,
@@ -565,10 +564,9 @@ fn becomeZombie(th: *Thread) void {
     const leader = th.group.getLeader();
     if (leader != th) {
         // The original leader exited earlier and was kept alive for this.
-        // Transfer its parent-group reference and ID to the new leader.
+        // Transfer its parent-group reference to the new leader.
         th.parent = leader.parent;
         leader.parent = null;
-        th.ppid = leader.ppid;
         if (th.parent) |p| p.children.remove(leader);
         // Then clean up the original leader.
         shutdownThread(leader);
@@ -609,7 +607,7 @@ fn reparent(group: *ThreadGroup) void {
     var zombie_adopted = false;
     var it = zombie_list.iter();
     while (it.next()) |zombie| {
-        if (zombie.ppid != group.getTgid()) continue;
+        if (zombie.group.getPpid() != group.getTgid()) continue;
         adopt(init_group, zombie);
         zombie_adopted = true;
     }
@@ -625,7 +623,7 @@ fn reparent(group: *ThreadGroup) void {
 fn adopt(new_parent: *ThreadGroup, child: *Thread) void {
     const old_parent = child.parent;
     child.parent = new_parent.ref();
-    child.ppid = new_parent.getTgid();
+    child.group.setPpid(new_parent.getTgid());
     if (old_parent) |p| {
         p.deref(mem.bin);
     }
@@ -730,7 +728,7 @@ pub fn waitChild(pid: i32, nowait: bool) error{NoChild}!?WaitResult {
 
 /// Check if the given child thread matches the PID in POSIX-way.
 fn matchesChild(parent: *const Thread, pid: i32, child: *const Thread) bool {
-    if (child.ppid != parent.group.getTgid()) return false;
+    if (child.group.getPpid() != parent.group.getTgid()) return false;
     if (pid == -1) return true; // any child.
     if (pid > 0) return child.group.getTgid() == @as(u32, @bitCast(pid)); // any child in process group.
     if (pid == 0) return child.group.getPgid() == parent.group.getPgid(); // specific child with TGID == PID.

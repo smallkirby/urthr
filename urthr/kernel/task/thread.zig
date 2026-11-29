@@ -2,8 +2,6 @@
 pub const Thread = struct {
     /// Thread ID.
     id: Id,
-    /// Parent TGID.
-    ppid: Id,
 
     /// Thread name.
     name: []const u8,
@@ -129,12 +127,17 @@ pub const State = enum {
     running,
     /// Thread is blocked, waiting for an event.
     blocked,
-    /// Thread has finished execution as the group's leader,
+    /// Thread has finished execution as the last member of the group,
     /// and waiting to become zombie after switched-out.
     moribund,
     /// Thread has finished execution but is waiting for the parent to collect.
+    /// This can be either a group leader or a non-leader member.
     zombie,
-    /// Thread has finished execution and is ready to be cleaned up.
+    /// Thread has finished execution as a member of the group that still has other live members,
+    /// and waits to be cleaned up.
+    ///
+    /// Non-leader is cleaned right after switched-out.
+    /// Leader is kept until the last member exits.
     dead,
 };
 

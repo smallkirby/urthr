@@ -31,6 +31,8 @@ _exit_status: thread.ExitStatus = .{ .code = 0 },
 ///
 /// Equal to the leader's TID.
 _tgid: thread.Tgid,
+/// TGID of the parent of this group.
+_ppid: thread.Tgid,
 /// Process group ID of this group.
 _pgid: thread.Pgid,
 /// Session ID of this group.
@@ -60,15 +62,28 @@ pub const PTable = common.RbTree(Self, "_pt_node", cmpByTgid, cmpKeyTgid);
 /// Create a new thread group whose sole member and leader is `leader`.
 ///
 /// The caller is responsible for adding `leader` to `members` once it has been fully initialized.
-pub fn new(allocator: Allocator, leader: *Thread, tgid: thread.Tgid, pgid: thread.Pgid, sid: thread.Sid) Allocator.Error!*Self {
+pub fn new(allocator: Allocator, leader: *Thread, tgid: thread.Tgid, ppid: thread.Tgid, pgid: thread.Pgid, sid: thread.Sid) Allocator.Error!*Self {
     const self = try allocator.create(Self);
     self.* = .{
         ._leader = leader,
         ._tgid = tgid,
+        ._ppid = ppid,
         ._pgid = pgid,
         ._sid = sid,
     };
     return self;
+}
+
+/// Get the TGID of the parent of this group.
+pub fn getPpid(self: *const Self) thread.Tgid {
+    return self._ppid;
+}
+
+/// Set the TGID of the parent of this group.
+pub fn setPpid(self: *Self, ppid: thread.Tgid) void {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+    self._ppid = ppid;
 }
 
 /// Get the process group ID.
