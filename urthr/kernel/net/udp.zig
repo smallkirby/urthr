@@ -180,7 +180,7 @@ pub fn recvfrom(desc: usize, buf: []u8, nonblock: bool) net.Error!RecvResult {
         }
 
         // Wait for incoming data.
-        sock.cv.wait(&sock.lock);
+        sock.cv.wait(&sock.lock, .uninterruptible);
     };
 
     const len = @min(buf.len, pending.data.len);

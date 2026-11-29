@@ -157,6 +157,95 @@ test "a single write wakes all readers blocked on the same pipe" {
     _ = linux.wait4(child_pid, &status, 0, null);
 }
 
+test "read blocked on an empty pipe fails with EINTR when signaled" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            var fds: [2]i32 = undefined;
+            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+            const sender = try signalParentLater();
+
+            var buf: [1]u8 = undefined;
+            const ret = linux.read(fds[0], &buf, buf.len);
+            try testing.expectEqual(.INTR, linux.errno(ret));
+
+            try utest.expectWaitChild(sender, 0);
+        }
+    });
+}
+
+test "write blocked on a full pipe fails with EINTR when signaled" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            var fds: [2]i32 = undefined;
+            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+            const sender = try signalParentLater();
+
+            // Fill the pipe until the write blocks.
+            const buf: [4096]u8 = @splat(0);
+            var ret: usize = 0;
+            while (linux.errno(ret) == .SUCCESS) {
+                ret = linux.write(fds[1], &buf, buf.len);
+            }
+            // Write is blocked and interrupted by signal.
+            try testing.expectEqual(.INTR, linux.errno(ret));
+
+            try utest.expectWaitChild(sender, 0);
+        }
+    });
+}
+
+test "process blocked in read can be terminated by SIGTERM" {
+    var fds: [2]i32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    defer _ = linux.close(fds[0]);
+    defer _ = linux.close(fds[1]);
+
+    const ret = linux.fork();
+    if (ret == 0) {
+        var buf: [1]u8 = undefined;
+        _ = linux.read(fds[0], &buf, buf.len);
+        linux.exit_group(1);
+    }
+    const child: linux.pid_t = @intCast(ret);
+    try testing.expect(child > 0);
+
+    utest.sleepMs(50);
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.kill(child, .TERM),
+    ));
+    try utest.expectWaitChildSignaled(child, .TERM);
+}
+
+// =============================================================
+// Helpers
+// =============================================================
+
+fn onUsr1(_: linux.SIG) callconv(.c) void {}
+
+/// Set the SIGUSR1 handler and spawn a child that sends the signal to the caller.
+///
+/// Returns the TID of the spawned child.
+fn signalParentLater() !linux.pid_t {
+    const sa: linux.Sigaction = .{
+        .handler = .{ .handler = onUsr1 },
+        .mask = linux.sigemptyset(),
+        .flags = 0,
+    };
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.sigaction(.USR1, &sa, null),
+    ));
+
+    const parent = linux.getpid();
+    const ret = linux.fork();
+    if (ret == 0) {
+        utest.sleepMs(50);
+        _ = linux.kill(parent, .USR1);
+        linux.exit_group(0);
+    }
+
+    return @intCast(ret);
+}
+
 // =============================================================
 // Imports
 // =============================================================

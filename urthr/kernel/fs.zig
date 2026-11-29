@@ -48,6 +48,8 @@ pub const Error = error{
     InvalidArgument,
     /// Operation would block and the file is in non-blocking mode.
     WouldBlock,
+    /// A blocking operation was interrupted.
+    Interrupted,
     /// Connection refused.
     ///
     /// TODO: should be here?

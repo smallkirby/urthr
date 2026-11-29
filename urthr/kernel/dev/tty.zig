@@ -36,7 +36,7 @@ fn write(_: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
 }
 
 fn read(_: *fs.File, buf: []u8, _: usize) fs.Error!usize {
-    return urd.input.ldisc.read(buf);
+    return urd.input.ldisc.read(buf) catch fs.Error.Interrupted;
 }
 
 fn ioctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {

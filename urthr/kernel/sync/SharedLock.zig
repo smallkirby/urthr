@@ -75,7 +75,7 @@ fn lockShared(self: *Self) void {
     defer self._guard.unlockRestoreIrq(ie);
 
     while (self._writer or self._writers_waiting > 0) {
-        self._cv.wait(&self._guard);
+        self._cv.wait(&self._guard, .uninterruptible);
     }
     self._readers += 1;
 }
@@ -101,7 +101,7 @@ fn lockExclusive(self: *Self) void {
 
     self._writers_waiting += 1;
     while (self._writer or self._readers > 0) {
-        self._cv.wait(&self._guard);
+        self._cv.wait(&self._guard, .uninterruptible);
     }
     self._writers_waiting -= 1;
     self._writer = true;

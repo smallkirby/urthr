@@ -513,7 +513,7 @@ const EventQueue = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         while (self.count == 0) {
-            self.cv.wait(&self.lock);
+            self.cv.wait(&self.lock, .uninterruptible);
         }
 
         const trb = self.buf[self.head];

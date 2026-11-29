@@ -719,7 +719,7 @@ pub fn waitChild(pid: i32, nowait: bool) error{NoChild}!?WaitResult {
         }
 
         if (!nowait) {
-            cur.group.child_exit_cv.wait(&zombie_lock);
+            cur.group.child_exit_cv.wait(&zombie_lock, .uninterruptible);
         } else {
             return null;
         }

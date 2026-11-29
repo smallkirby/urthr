@@ -37,9 +37,30 @@ test "/dev/null" {
     try writer.interface.writeAll(&buf);
 }
 
+test "process blocked in /dev/tty read is terminated by SIGTERM" {
+    const ret = linux.fork();
+    if (ret == 0) {
+        const fd = linux.open("/dev/tty", .{}, 0);
+        if (linux.errno(fd) != .SUCCESS) linux.exit_group(1);
+
+        var buf: [1]u8 = undefined;
+        _ = linux.read(@intCast(fd), &buf, buf.len);
+        linux.exit_group(2);
+    }
+    const child: linux.pid_t = @intCast(ret);
+    try std.testing.expect(child > 0);
+
+    utest.sleepMs(50);
+    try std.testing.expectEqual(.SUCCESS, linux.errno(
+        linux.kill(child, .TERM),
+    ));
+    try utest.expectWaitChildSignaled(child, .TERM);
+}
+
 // =============================================================
 // Imports
 // =============================================================
 
 const std = @import("std");
+const linux = std.os.linux;
 const utest = @import("utest");

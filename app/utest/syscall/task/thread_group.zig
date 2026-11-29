@@ -146,6 +146,28 @@ test "exit_group terminates threads blocked in futex wait and nanosleep" {
     });
 }
 
+test "exit_group terminates a thread blocked in pipe read" {
+    const exit_code: usize = 55;
+
+    var fds: [2]i32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    defer _ = linux.close(fds[0]);
+    defer _ = linux.close(fds[1]);
+
+    const ret = linux.fork();
+    if (ret == 0) {
+        _ = utest.task.spawnThread(S.workerBlocksThenExits, @intCast(fds[0])) catch linux.exit_group(2);
+
+        // Give the worker some time to block.
+        utest.sleepMs(50);
+        linux.exit_group(exit_code);
+    }
+    const child: linux.pid_t = @intCast(ret);
+    try testing.expect(child > 0);
+
+    try utest.expectWaitChild(child, exit_code << 8);
+}
+
 // =============================================================
 // Imports
 // =============================================================

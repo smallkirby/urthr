@@ -275,7 +275,9 @@ fn frRead(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
         if (file.status_flags.nonblock) {
             return fs.Error.WouldBlock;
         }
-        pipe.rcv.wait(&pipe.lock);
+        pipe.rcv.wait(&pipe.lock, .interruptible) catch {
+            return fs.Error.Interrupted;
+        };
     }
 
     const n = pipe.read(buf);
@@ -301,7 +303,9 @@ fn frWrite(file: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
         if (file.status_flags.nonblock) {
             return fs.Error.WouldBlock;
         }
-        pipe.wcv.wait(&pipe.lock);
+        pipe.wcv.wait(&pipe.lock, .interruptible) catch {
+            return fs.Error.Interrupted;
+        };
     }
 
     if (pipe.readers == 0) {

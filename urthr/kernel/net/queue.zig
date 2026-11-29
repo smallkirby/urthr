@@ -69,7 +69,7 @@ pub const RxQueue = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         while (self.count == 0) {
-            self.cv.wait(&self.lock);
+            self.cv.wait(&self.lock, .uninterruptible);
         }
 
         return &self.slots[self.tail];
@@ -161,7 +161,7 @@ pub const TxQueue = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         while (self.count >= capacity) {
-            self.space_cv.wait(&self.lock);
+            self.space_cv.wait(&self.lock, .uninterruptible);
         }
 
         self.slots[self.head] = pkt;
@@ -180,7 +180,7 @@ pub const TxQueue = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         while (self.count == 0) {
-            self.work_cv.wait(&self.lock);
+            self.work_cv.wait(&self.lock, .uninterruptible);
         }
 
         const pkt = self.slots[self.tail];

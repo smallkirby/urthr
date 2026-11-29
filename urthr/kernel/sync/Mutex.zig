@@ -15,7 +15,7 @@ pub fn lock(self: *Self) void {
     defer self._guard.unlockRestoreIrq(ie);
 
     while (self._locked) {
-        self._cv.wait(&self._guard);
+        self._cv.wait(&self._guard, .uninterruptible);
     }
     self._locked = true;
 }

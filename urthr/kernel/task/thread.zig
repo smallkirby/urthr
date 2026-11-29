@@ -185,7 +185,7 @@ pub const VforkWaiter = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         while (!self.done) {
-            self.cv.wait(&self.lock);
+            self.cv.wait(&self.lock, .uninterruptible);
         }
     }
 };

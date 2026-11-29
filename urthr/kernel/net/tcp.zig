@@ -618,7 +618,7 @@ pub fn accept(desc: usize, nonblock: bool) net.Error!usize {
         if (nonblock) {
             return net.Error.WouldBlock;
         }
-        sock.cv.wait(&sock._lock);
+        sock.cv.wait(&sock._lock, .uninterruptible);
     }
 }
 
@@ -688,7 +688,7 @@ fn waitSockEstablished(sock: *Socket) net.Error!void {
 
     while (true) {
         switch (sock.state) {
-            .syn_sent, .syn_received => sock.cv.wait(&sock._lock),
+            .syn_sent, .syn_received => sock.cv.wait(&sock._lock, .uninterruptible),
             .established, .close_wait => return,
             .closed, .free => return net.Error.Unavailable,
             else => {
@@ -835,7 +835,7 @@ pub fn send(desc: usize, data: []const u8, nonblock: bool) net.Error!usize {
                         return net.Error.WouldBlock;
                     }
                     trace("send: receiver window is full, waiting for ACK.", .{});
-                    sock.cv.wait(&sock._lock);
+                    sock.cv.wait(&sock._lock, .uninterruptible);
                     continue;
                 }
 
@@ -899,7 +899,7 @@ pub fn receive(desc: usize, buf: []u8, nonblock: bool) net.Error![]u8 {
             .established, .fin_wait1, .fin_wait2 => if (nonblock)
                 return net.Error.WouldBlock
             else
-                sock.cv.wait(&sock._lock),
+                sock.cv.wait(&sock._lock, .uninterruptible),
             .close_wait, .closing, .last_ack, .time_wait => {
                 return &.{};
             },

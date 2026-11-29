@@ -84,7 +84,8 @@ pub fn available() bool {
 /// Read up to `buf.len` bytes, blocking until data is available.
 ///
 /// Returns the number of bytes read.
-pub fn read(buf: []u8) usize {
+/// Returns an error if interrupted before any data is available.
+pub fn read(buf: []u8) CondVar.Error!usize {
     const ie = state.lock.lockDisableIrq();
     defer state.lock.unlockRestoreIrq(ie);
 
@@ -94,7 +95,9 @@ pub fn read(buf: []u8) usize {
         @max(1, state.termios.cc[cc.vmin]);
 
     while (ringLen() < min) {
-        state.cv.wait(&state.lock);
+        state.cv.wait(&state.lock, .interruptible) catch |err| {
+            if (ringLen() > 0) break else return err;
+        };
     }
 
     var n: usize = 0;
