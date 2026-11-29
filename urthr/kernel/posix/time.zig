@@ -33,7 +33,7 @@ pub fn sysClockNanoSleep(clock: ClockType, flags: SleepFlags, rqtp: *const Times
         const now_ns = urd.time.getCurrentTimestamp();
         if (deadline_ns > now_ns) {
             const remaining_us = (deadline_ns - now_ns) / std.time.ns_per_us;
-            urd.time.sleepUs(remaining_us);
+            urd.time.sleepUs(remaining_us, .interruptible);
         }
         return .success(0);
     }
@@ -58,7 +58,7 @@ pub fn sysNanoSleep(rqtp: *const Timespec, rmtp: ?*Timespec) ReturnType {
 /// Sleep for the relative duration specified by `req`.
 fn sleepRelative(req: Timespec, rmtp: ?*Timespec) ReturnType {
     const us = req.sec * std.time.us_per_s + @divTrunc(req.nsec, std.time.ns_per_us);
-    urd.time.sleepUs(@intCast(us));
+    urd.time.sleepUs(@intCast(us), .interruptible);
 
     // No signals now. So remaining time is always zero.
     if (rmtp) |r| {

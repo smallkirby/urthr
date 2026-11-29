@@ -54,17 +54,20 @@ pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) E
     }
 
     // Wait for the futex to be woken up.
-    sched.blockCurrent(&eptr.lock);
+    sched.blockCurrent(&eptr.lock, .interruptible);
     if (deadline_ns != null) {
         _ = time.cancelTimer(&waiter.deadline);
     }
 
     // Remove the waiter from the list.
-    if (!waiter.removed) {
+    {
         ie = eptr.lock.lockDisableIrq();
         defer eptr.lock.unlockRestoreIrq(ie);
-        key.waiters.remove(&waiter);
-        waiter.removed = true;
+
+        if (!waiter.removed) {
+            key.waiters.remove(&waiter);
+            waiter.removed = true;
+        }
     }
 
     return !waiter.timed_out;

@@ -111,12 +111,10 @@ fn waitAnyImpl(events: []const *Self) *Self {
     // Remove entries from the waiters list of each event.
     for (events[0..registered], 0..) |ev, i| {
         const entry = &entries[i];
-        if (!entry.removed) {
-            const ie = ev.lock.lockDisableIrq();
-            defer ev.lock.unlockRestoreIrq(ie);
+        const ie = ev.lock.lockDisableIrq();
+        defer ev.lock.unlockRestoreIrq(ie);
 
-            if (!entry.removed) ev.waiters.remove(entry);
-        }
+        if (!entry.removed) ev.waiters.remove(entry);
     }
 
     return events[fired];

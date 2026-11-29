@@ -268,7 +268,7 @@ pub fn markDying(self: *Self, status: thread.ExitStatus) void {
     self._exit_status = status;
 
     var it = self._members.iter();
-    while (it.next()) |th| sched.wake(th);
+    while (it.next()) |th| sched.interrupt(th);
 }
 
 /// Get the exit status for this group if it is marked dying.

@@ -137,18 +137,45 @@ pub fn wake(th: *Thread) void {
     const ie = lock.lockDisableIrq();
     defer lock.unlockRestoreIrq(ie);
 
-    if (th.state == .blocked) {
-        th.state = .running;
-        qready.append(th);
-        markNeedResched();
-        kickIdleCore(th);
+    if (th.state == .blocked or th.state == .interruptible) {
+        wakeLocked(th);
     }
+}
+
+/// Wake a thread only if it is blocked in an interruptible wait.
+///
+/// If the thread is not in an interruptible wait, nop.
+pub fn interrupt(th: *Thread) void {
+    const ie = lock.lockDisableIrq();
+    defer lock.unlockRestoreIrq(ie);
+
+    if (th.state == .interruptible) {
+        wakeLocked(th);
+    }
+}
+
+/// Move a blocked thread to the ready queue.
+fn wakeLocked(th: *Thread) void {
+    rtt.expect(lock.isLocked());
+
+    th.state = .running;
+    qready.append(th);
+    markNeedResched();
+    kickIdleCore(th);
 }
 
 /// Yield the current thread to allow other threads to run.
 pub fn reschedule() void {
     rescheduleImpl(null, .running, null);
 }
+
+/// Whether a block can be interrupted.
+pub const BlockMode = enum {
+    /// Woken up when interrupted, in addition to the awaited event.
+    interruptible,
+    /// Woken up only by the awaited event.
+    uninterruptible,
+};
 
 /// Put the current thread to sleep.
 ///
@@ -164,8 +191,12 @@ pub fn blockCurrentCheckWoken(woken: *const bool) void {
 /// Marks the current thread as blocked before switching.
 ///
 /// The lock is released on return.
-pub fn blockCurrent(caller_lock: ?*SpinLock) void {
-    rescheduleImpl(caller_lock, .blocked, null);
+pub fn blockCurrent(caller_lock: ?*SpinLock, mode: BlockMode) void {
+    const state: thread.State = switch (mode) {
+        .interruptible => .interruptible,
+        .uninterruptible => .blocked,
+    };
+    rescheduleImpl(caller_lock, state, null);
 }
 
 /// Exit the current thread.
@@ -257,6 +288,13 @@ fn rescheduleImpl(caller_lock: ?*SpinLock, next_state: thread.State, skip: ?*con
     if (skip) |s| if (s.*) {
         return lock.unlockRestoreIrq(ie);
     };
+
+    // If the thread is already interrupted, early return.
+    if (next_state == .interruptible and getCurrent().group.dyingStatus() != null) {
+        lock.unlock();
+        if (caller_lock) |l| l.unlock();
+        return arch.intr.setMask(ie);
+    }
 
     // Get the next thread from the ready queue eligible to run on this core.
     const core_bit = getCurrentCoreBit();

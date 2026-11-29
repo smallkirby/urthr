@@ -121,8 +121,12 @@ pub fn cancelTimer(entry: *Timer) bool {
 
 /// Blocks the calling thread until the specified duration has passed.
 ///
-/// It is ensured that the calling thread is blocked at least until the specified duration.
-pub fn sleepUs(duration_us: u64) void {
+/// When the mode is uninterruptible, it is ensured that
+/// the calling thread is blocked at least until the specified duration.
+///
+/// When the mode is interruptible, the thread can be interrupted
+/// and woken up before the duration has passed.
+pub fn sleepUs(duration_us: u64, mode: urd.sched.BlockMode) void {
     var entry: SleepEntry = .{
         .thread = urd.sched.getCurrent(),
         .timer = .{
@@ -138,7 +142,7 @@ pub fn sleepUs(duration_us: u64) void {
     scheduleLocked(timer, &entry.timer);
 
     // The lock is released by the scheduler.
-    urd.sched.blockCurrent(&timer.lock);
+    urd.sched.blockCurrent(&timer.lock, mode);
 
     // Ensure that the entry is no longer linked in the queue.
     _ = cancelTimer(&entry.timer);
@@ -273,10 +277,7 @@ const SleepEntry = struct {
 /// Wake the thread whose sleep deadline has passed.
 fn wakeSleeper(timer: *Timer) void {
     const entry: *SleepEntry = @fieldParentPtr("timer", timer);
-    rtt.expectEqual(.blocked, entry.thread.state);
-
-    urd.sched.enqueue(entry.thread);
-    urd.sched.markNeedResched();
+    urd.sched.wake(entry.thread);
 }
 
 // =============================================================
@@ -288,7 +289,6 @@ const Allocator = std.mem.Allocator;
 const arch = @import("arch").impl;
 const board = @import("board").impl;
 const common = @import("common");
-const rtt = common.rtt;
 const InlineDoublyLinkedList = common.typing.InlineDoublyLinkedList;
 const urd = @import("urthr");
 const SpinLock = urd.sync.SpinLock;

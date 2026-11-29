@@ -83,7 +83,7 @@ pub fn count() usize {
 /// Thread function that periodically flushes dirty framebuffers.
 fn flushWorker() noreturn {
     while (true) {
-        urd.time.sleepUs(flush_interval_us);
+        urd.time.sleepUs(flush_interval_us, .uninterruptible);
 
         for (0..max_backends) |i| {
             if (get(i)) |backend| {

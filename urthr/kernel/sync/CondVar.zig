@@ -34,7 +34,7 @@ pub fn wait(self: *Self, lock: anytype) void {
 
     // Release the protecting lock and switch to another thread.
     lock.unlock();
-    sched.blockCurrent(&self._guard);
+    sched.blockCurrent(&self._guard, .uninterruptible);
 
     // Re-acquire the protecting lock and restore the caller's interrupt mask.
     lock.lock();

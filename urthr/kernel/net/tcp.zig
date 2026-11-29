@@ -1666,7 +1666,7 @@ const RetransmitEntry = struct {
 /// The retransmission queue of the other sockets is checked.
 fn timerWorker() void {
     while (true) {
-        urd.time.sleepUs(retransmit_interval_us);
+        urd.time.sleepUs(retransmit_interval_us, .uninterruptible);
 
         var cur = sock_table.next(null);
         while (cur) |sock| : (cur = sock_table.next(sock)) {

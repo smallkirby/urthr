@@ -27,6 +27,23 @@ const S = struct {
         unreachable;
     }
 
+    var dummy_futex = std.atomic.Value(u32).init(0);
+
+    /// Waits on a futex that nobody wakes.
+    fn workerWaitsFutex(_: usize) callconv(.c) u8 {
+        _ = linux.futex_4arg(&dummy_futex.raw, .{
+            .cmd = .WAIT,
+            .private = false,
+        }, 0, null);
+        return 0;
+    }
+
+    /// Sleeps for far longer than the utest.
+    fn workerSleeps(_: usize) callconv(.c) u8 {
+        utest.sleepMs(1000 * std.time.ms_per_s);
+        return 0;
+    }
+
     /// Blocks on a pipe read before exiting.
     fn workerBlocksThenExits(fd: usize) callconv(.c) u8 {
         var buf: [1]u8 = undefined;
@@ -113,6 +130,20 @@ test "thread group is not waitable until every member has exited" {
     ret = linux.wait4(child_pid, &status, 0, null);
     try testing.expectEqual(@as(usize, @intCast(child_pid)), ret);
     try testing.expectEqual(@as(i32, S.blocking_exit_code << 8), status);
+}
+
+test "exit_group terminates threads blocked in futex wait and nanosleep" {
+    const exit_code: usize = 99;
+    try utest.expectRunChild(exit_code << 8, struct {
+        pub fn lambda(_: usize) noreturn {
+            _ = utest.task.spawnThread(S.workerWaitsFutex, 0) catch linux.exit_group(2);
+            _ = utest.task.spawnThread(S.workerSleeps, 0) catch linux.exit_group(2);
+
+            // Give the workers some time to block.
+            utest.sleepMs(50);
+            linux.exit_group(exit_code);
+        }
+    });
 }
 
 // =============================================================

@@ -127,6 +127,9 @@ pub const State = enum {
     running,
     /// Thread is blocked, waiting for an event.
     blocked,
+    /// Thread is blocked, waiting for an event,
+    /// but also can be woken up when interrupted.
+    interruptible,
     /// Thread has finished execution as the last member of the group,
     /// and waiting to become zombie after switched-out.
     moribund,
