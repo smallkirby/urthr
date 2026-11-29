@@ -211,7 +211,9 @@ fn pollDevice(device: *Device) void {
 ///
 /// Owns the given buffer on success.
 /// Caller must not access the buffer after calling this function.
-pub fn enqueueTx(device: *Device, dest: []const u8, prot: Protocol, buf: NetBuffer) Error!void {
+///
+/// Returns `Unavailable` if the TX queue is full.
+pub fn tryEnqueueTx(device: *Device, dest: []const u8, prot: Protocol, buf: NetBuffer) Error!void {
     var pkt: TxQueue.TxPacket = .{
         .device = device,
         .dest_len = @intCast(dest.len),
@@ -220,7 +222,25 @@ pub fn enqueueTx(device: *Device, dest: []const u8, prot: Protocol, buf: NetBuff
         .dest = undefined,
     };
     @memcpy(pkt.dest[0..dest.len], dest);
-    txq.enqueue(pkt) catch return Error.Unavailable;
+    txq.tryEnqueue(pkt) catch return Error.Unavailable;
+}
+
+/// Enqueue a packet for deferred transmission.
+///
+/// This function blocks until a free TX slot is available.
+///
+/// Owns the given buffer.
+/// Caller must not access the buffer after calling this function.
+pub fn enqueueTx(device: *Device, dest: []const u8, prot: Protocol, buf: NetBuffer) void {
+    var pkt: TxQueue.TxPacket = .{
+        .device = device,
+        .dest_len = @intCast(dest.len),
+        .protocol = prot,
+        .buf = buf,
+        .dest = undefined,
+    };
+    @memcpy(pkt.dest[0..dest.len], dest);
+    txq.enqueue(pkt);
 }
 
 /// RX worker thread function.

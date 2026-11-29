@@ -91,14 +91,14 @@ pub const RxQueue = struct {
     }
 };
 
-/// Fixed-capacity single-producer single-consumer transmit queue.
+/// Fixed-capacity multi-producer single-consumer transmit queue.
 ///
 /// Stores owned packet data waiting to be transmitted by the TX worker thread.
 pub const TxQueue = struct {
     const Self = @This();
 
     /// Maximum number of packets in the queue.
-    const capacity = 64;
+    const capacity = 1024;
 
     /// Packet slot holding owned transmit data.
     pub const TxPacket = struct {
@@ -125,7 +125,9 @@ pub const TxQueue = struct {
     /// Protecting lock.
     lock: SpinLock = .{},
     /// Condition variable for the TX worker thread.
-    cv: CondVar = .{},
+    work_cv: CondVar = .{},
+    /// Condition variable for the threads waiting for a free TX slot.
+    space_cv: CondVar = .{},
     /// Number of dropped packets due to queue full.
     drops: u64 = 0,
 
@@ -134,9 +136,9 @@ pub const TxQueue = struct {
     /// Takes ownership of `pkt.buf` on success.
     /// If the queue is full, returns `error.Full` without touching `pkt.buf`.
     /// The caller is responsible for freeing `pkt.buf` on failure.
-    pub fn enqueue(self: *Self, pkt: TxPacket) Error!void {
-        self.lock.lock();
-        defer self.lock.unlock();
+    pub fn tryEnqueue(self: *Self, pkt: TxPacket) Error!void {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
 
         if (self.count >= capacity) {
             self.drops += 1;
@@ -147,7 +149,26 @@ pub const TxQueue = struct {
         self.head = (self.head + 1) % capacity;
         self.count += 1;
 
-        self.cv.signal();
+        self.work_cv.signal();
+    }
+
+    /// Enqueue a TX packet, waiting for a free slot while the queue is full.
+    ///
+    /// Takes ownership of `pkt.buf`.
+    /// This function blocks until a free TX slot is available.
+    pub fn enqueue(self: *Self, pkt: TxPacket) void {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+
+        while (self.count >= capacity) {
+            self.space_cv.wait(&self.lock);
+        }
+
+        self.slots[self.head] = pkt;
+        self.head = (self.head + 1) % capacity;
+        self.count += 1;
+
+        self.work_cv.signal();
     }
 
     /// Dequeue a TX packet in thread context.
@@ -159,12 +180,14 @@ pub const TxQueue = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         while (self.count == 0) {
-            self.cv.wait(&self.lock);
+            self.work_cv.wait(&self.lock);
         }
 
         const pkt = self.slots[self.tail];
         self.tail = (self.tail + 1) % capacity;
         self.count -= 1;
+
+        self.space_cv.signal();
 
         return pkt;
     }

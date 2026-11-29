@@ -56,7 +56,7 @@ fn inputImpl(dev: *net.Device, data: []const u8) net.Error!void {
             sio.write(.tha, aio.read(.sha));
             sio.write(.tpa, aio.read(.spa));
 
-            try net.enqueueTx(dev, &aio.read(.sha).value, .arp, nbuf);
+            try net.tryEnqueueTx(dev, &aio.read(.sha).value, .arp, nbuf);
         },
 
         // Reply: No action needed.
@@ -96,7 +96,7 @@ pub fn request(iface: *net.Interface, ip: IpAddr) net.Error!void {
     sio.write(.tha, .empty);
     sio.write(.tpa, ip);
 
-    try net.enqueueTx(dev, dev.getBroadcastAddr(), .arp, nbuf);
+    try net.tryEnqueueTx(dev, dev.getBroadcastAddr(), .arp, nbuf);
 }
 
 /// Write the common ARP GenericHeader with the given operation.
@@ -254,7 +254,7 @@ pub const cache = struct {
 
     /// Send all pending packets that are waiting for the given entry to be resolved.
     fn flushPending(entry: *CacheEntry) void {
-        for (entry.pending.items) |*pkt| net.enqueueTx(
+        for (entry.pending.items) |*pkt| net.tryEnqueueTx(
             pkt.device,
             entry.mac.value[0..pkt.device.addr_len],
             .ipv4,
