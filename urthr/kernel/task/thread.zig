@@ -30,7 +30,7 @@ pub const Thread = struct {
     ///
     /// Stays valid even after the specific thread that created this thread has exited.
     ///
-    /// null for the idle thread, orphaned threads, and non-leader members of a thread group.
+    /// null for the idle thread and non-leader members of a thread group.
     parent: ?*task.ThreadGroup = null,
     /// Link node in the parent group's children list.
     sibling: ChildrenList.Head = .{},

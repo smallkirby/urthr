@@ -370,7 +370,7 @@ pub fn sysGetPid() ReturnType {
 /// syscall: getppid
 pub fn sysGetPpid() ReturnType {
     const current = sched.getCurrent();
-    return .success(@bitCast(@as(u64, current.ppid)));
+    return .success(@bitCast(@as(u64, current.group.getLeader().ppid)));
 }
 
 /// syscall: gettid

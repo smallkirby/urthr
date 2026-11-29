@@ -583,10 +583,51 @@ fn becomeZombie(th: *Thread) void {
     // Notify the parent group that a child has exited.
     if (th.parent) |p| {
         p.child_exit_cv.signal();
-        // The leader of an exited parent might have been exited already.
-        if (p.hasLiveMembers()) {
-            signal.pushTo(p.getLeader(), .child);
-        }
+        signal.pushTo(p.getLeader(), .child);
+    }
+
+    // Reparent the children of the exited group.
+    reparent(th.group);
+}
+
+/// Reparent all children of the exited thread group to init process.
+///
+/// Both live and zombie children are reparented.
+fn reparent(group: *ThreadGroup) void {
+    rtt.expect(zombie_lock.isLocked());
+
+    const init_group = findProcess(1) orelse return;
+    rtt.expect(init_group != group);
+
+    // Live children.
+    while (group.children.popFirst()) |child| {
+        adopt(init_group, child);
+        init_group.children.append(child);
+    }
+
+    // Zombie children, which are no longer in the children list.
+    var zombie_adopted = false;
+    var it = zombie_list.iter();
+    while (it.next()) |zombie| {
+        if (zombie.ppid != group.getTgid()) continue;
+        adopt(init_group, zombie);
+        zombie_adopted = true;
+    }
+
+    // Notify init process of newly adopted zombie children.
+    if (zombie_adopted) {
+        init_group.child_exit_cv.signal();
+        signal.pushTo(init_group.getLeader(), .child);
+    }
+}
+
+/// Make the thread a child of the given thread group.
+fn adopt(new_parent: *ThreadGroup, child: *Thread) void {
+    const old_parent = child.parent;
+    child.parent = new_parent.ref();
+    child.ppid = new_parent.getTgid();
+    if (old_parent) |p| {
+        p.deref(mem.bin);
     }
 }
 
