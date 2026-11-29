@@ -142,13 +142,17 @@ pub fn ref(self: *Self) *Self {
 /// Decrement the reference count, freeing the group when it reaches zero.
 pub fn deref(self: *Self, allocator: Allocator) void {
     const ie = self._lock.lockDisableIrq();
-    defer self._lock.unlockRestoreIrq(ie);
-
     self._refcnt -= 1;
-    if (self._refcnt == 0) {
-        if (self._exe_path) |path| allocator.free(path);
-        allocator.destroy(self);
+    const last = self._refcnt == 0;
+    self._lock.unlockRestoreIrq(ie);
+
+    if (!last) return;
+
+    // No other thread can reach this group anymore.
+    if (self._exe_path) |path| {
+        allocator.free(path);
     }
+    allocator.destroy(self);
 }
 
 /// Get the CPU time consumed by all threads in this group, including exited members.
