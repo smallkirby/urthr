@@ -17,7 +17,9 @@ test "fails with EINTR and reports the remaining time when signaled" {
     try utest.runChild(struct {
         pub fn lambda() !void {
             handler_called = false;
-            const sender = try signalParentLater(markSignaled);
+            const sender = try utest.signalParentLater(.{
+                .handler = markSignaled,
+            });
 
             const req: linux.timespec = .{ .sec = 5, .nsec = 0 };
             var rem: linux.timespec = .{ .sec = -1, .nsec = 0 };
@@ -68,7 +70,9 @@ test "not restarted even signaled with handler with SA_RESTART" {
 test "not interrupted by an ignored signal" {
     try utest.runChild(struct {
         pub fn lambda() !void {
-            const sender = try signalParentLater(linux.SIG.IGN);
+            const sender = try utest.signalParentLater(.{
+                .handler = linux.SIG.IGN,
+            });
 
             const req: linux.timespec = .{
                 .sec = 0,
@@ -92,30 +96,6 @@ var handler_called = false;
 
 fn markSignaled(_: linux.SIG) callconv(.c) void {
     handler_called = true;
-}
-
-/// Set the SIGUSR1 handler and spawn a child that sends the signal to the caller.
-///
-/// Returns the TID of the spawned child.
-fn signalParentLater(handler: ?linux.Sigaction.handler_fn) !linux.pid_t {
-    const sa: linux.Sigaction = .{
-        .handler = .{ .handler = handler },
-        .mask = linux.sigemptyset(),
-        .flags = 0,
-    };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.sigaction(.USR1, &sa, null),
-    ));
-
-    const parent = linux.getpid();
-    const ret = linux.fork();
-    if (ret == 0) {
-        utest.sleepMs(50);
-        _ = linux.kill(parent, .USR1);
-        linux.exit_group(0);
-    }
-
-    return @intCast(ret);
 }
 
 // =============================================================

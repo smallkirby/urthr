@@ -142,6 +142,25 @@ test "timer can wake up a thread" {
     try testing.expectEqual(@backingInt(linux.SIG.ALRM), @as(u32, @intCast(ret)));
 }
 
+test "fails with EINTR when interrupted even with SA_RESTART" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            var set: u64 = signal.sigBit(.USR2);
+            try testing.expectEqual(.SUCCESS, linux.errno(
+                signal.sigProcMask(signal.SIG_BLOCK, &set, null, signal.mask_size),
+            ));
+            const sender = try utest.signalParentLater(.{
+                .flags = linux.SA.RESTART,
+            });
+
+            const ret = signal.sigTimedWait(&set, null, null, signal.mask_size);
+            try testing.expectEqual(.INTR, linux.errno(ret));
+
+            try utest.expectWaitChild(sender, 0);
+        }
+    });
+}
+
 // =============================================================
 // Imports
 // =============================================================

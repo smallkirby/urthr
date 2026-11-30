@@ -162,7 +162,7 @@ test "read blocked on an empty pipe fails with EINTR when signaled" {
         pub fn lambda() !void {
             var fds: [2]i32 = undefined;
             try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
-            const sender = try signalParentLater();
+            const sender = try utest.signalParentLater(.{});
 
             var buf: [1]u8 = undefined;
             const ret = linux.read(fds[0], &buf, buf.len);
@@ -178,7 +178,7 @@ test "write blocked on a full pipe fails with EINTR when signaled" {
         pub fn lambda() !void {
             var fds: [2]i32 = undefined;
             try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
-            const sender = try signalParentLater();
+            const sender = try utest.signalParentLater(.{});
 
             // Fill the pipe until the write blocks.
             const buf: [4096]u8 = @splat(0);
@@ -259,34 +259,8 @@ test "process blocked in read can be terminated by SIGTERM" {
 /// Whether signal handler is called.
 var handler_called = false;
 
-fn onUsr1(_: linux.SIG) callconv(.c) void {}
-
 fn markSignaled(_: linux.SIG) callconv(.c) void {
     handler_called = true;
-}
-
-/// Set the SIGUSR1 handler and spawn a child that sends the signal to the caller.
-///
-/// Returns the TID of the spawned child.
-fn signalParentLater() !linux.pid_t {
-    const sa: linux.Sigaction = .{
-        .handler = .{ .handler = onUsr1 },
-        .mask = linux.sigemptyset(),
-        .flags = 0,
-    };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.sigaction(.USR1, &sa, null),
-    ));
-
-    const parent = linux.getpid();
-    const ret = linux.fork();
-    if (ret == 0) {
-        utest.sleepMs(50);
-        _ = linux.kill(parent, .USR1);
-        linux.exit_group(0);
-    }
-
-    return @intCast(ret);
 }
 
 // =============================================================

@@ -44,6 +44,25 @@ const S = struct {
         return 0;
     }
 
+    /// Waits for a timer that never expires.
+    fn workerPolls(_: usize) callconv(.c) u8 {
+        const timer: i32 = @intCast(linux.timerfd_create(.MONOTONIC, .{}));
+        var fds = [_]linux.pollfd{.{
+            .fd = timer,
+            .events = linux.POLL.IN,
+            .revents = 0,
+        }};
+        _ = linux.ppoll(&fds, fds.len, null, null);
+        return 0;
+    }
+
+    /// Suspends until a signal that never arrives.
+    fn workerSuspends(_: usize) callconv(.c) u8 {
+        var set: u64 = 0;
+        _ = utest.signal.sigSuspend(&set, utest.signal.mask_size);
+        return 0;
+    }
+
     /// Blocks on a pipe read before exiting.
     fn workerBlocksThenExits(fd: usize) callconv(.c) u8 {
         var buf: [1]u8 = undefined;
@@ -166,6 +185,20 @@ test "exit_group terminates a thread blocked in pipe read" {
     try testing.expect(child > 0);
 
     try utest.expectWaitChild(child, exit_code << 8);
+}
+
+test "exit_group terminates threads blocked in ppoll and sigsuspend" {
+    const exit_code: usize = 56;
+    try utest.expectRunChild(exit_code << 8, struct {
+        pub fn lambda(_: usize) noreturn {
+            _ = utest.task.spawnThread(S.workerPolls, 0) catch linux.exit_group(2);
+            _ = utest.task.spawnThread(S.workerSuspends, 0) catch linux.exit_group(3);
+
+            // Give the workers some time to block.
+            utest.sleepMs(50);
+            linux.exit_group(exit_code);
+        }
+    });
 }
 
 // =============================================================

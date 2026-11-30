@@ -42,6 +42,36 @@ pub fn sleepMs(ms: u64) void {
     _ = linux.nanosleep(&req, null);
 }
 
+/// Set the SIGUSR1 handler and spawn a child that sends the signal to the caller.
+///
+/// Returns the PID of the spawned child.
+pub fn signalParentLater(action: struct {
+    handler: ?linux.Sigaction.handler_fn = emptyHandler,
+    flags: c_ulong = 0,
+}) !linux.pid_t {
+    const sa: linux.Sigaction = .{
+        .handler = .{ .handler = action.handler },
+        .mask = linux.sigemptyset(),
+        .flags = action.flags,
+    };
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.sigaction(.USR1, &sa, null),
+    ));
+
+    const parent = linux.getpid();
+    const ret = linux.fork();
+    if (ret == 0) {
+        sleepMs(50);
+        _ = linux.kill(parent, .USR1);
+        linux.exit_group(0);
+    }
+
+    return @intCast(ret);
+}
+
+/// Signal handler that does nothing.
+fn emptyHandler(_: linux.SIG) callconv(.c) void {}
+
 pub fn runChild(T: anytype) !void {
     const ret = linux.fork();
     if (ret == 0) {

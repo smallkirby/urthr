@@ -183,8 +183,12 @@ pub const BlockMode = enum {
 /// Returns immediately if `woken` is already set.
 ///
 /// Marks the current thread as blocked before switching.
-pub fn blockCurrentCheckWoken(woken: *const std.atomic.Value(bool)) void {
-    rescheduleImpl(null, .blocked, woken);
+pub fn blockCurrentCheckWoken(woken: *const std.atomic.Value(bool), mode: BlockMode) void {
+    const state: thread.State = switch (mode) {
+        .interruptible => .interruptible,
+        .uninterruptible => .blocked,
+    };
+    rescheduleImpl(null, state, woken);
 }
 
 /// Put the current thread to sleep.

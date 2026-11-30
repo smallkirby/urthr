@@ -11,16 +11,33 @@ waiters: Waiter.List = .{},
 /// Set when the event is signaled but no thread was waiting.
 signaled: bool = false,
 
+pub const Error = error{
+    /// The wait was interrupted before any event was signaled.
+    Interrupted,
+};
+
 /// Block until this event is signaled or the deadline expires.
 ///
 /// Returns true if the event was signaled, false if the deadline expired.
 /// Returns immediately if the event already has a pending signal.
+/// On interruptible wait, returns error when interrupted.
 ///
 /// If the given deadline is null, blocks indefinitely.
 ///
 /// Must NOT be called from IRQ context.
-pub fn wait(self: *Self, deadline_ns: ?u64) bool {
-    return waitAny(&.{self}, deadline_ns) != null;
+pub fn wait(self: *Self, deadline_ns: ?u64, comptime mode: sched.BlockMode) Result(mode, bool) {
+    return switch (mode) {
+        .interruptible => try waitAny(
+            &.{self},
+            deadline_ns,
+            mode,
+        ) != null,
+        .uninterruptible => waitAny(
+            &.{self},
+            deadline_ns,
+            mode,
+        ) != null,
+    };
 }
 
 /// Maximum number of events `waitAny()` can wait on at once.
@@ -30,6 +47,7 @@ pub const max_multiwait = 8;
 ///
 /// Returns the event that was consumed, or null if the deadline expired.
 /// Returns immediately if any event already has a pending signal.
+/// On interruptible wait, returns error when interrupted.
 ///
 /// If the given deadline is null, blocks indefinitely.
 ///
@@ -37,7 +55,7 @@ pub const max_multiwait = 8;
 /// Signals on the other events remain pending.
 ///
 /// Must NOT be called from IRQ context.
-pub fn waitAny(events: []const *Self, deadline_ns: ?u64) ?*Self {
+pub fn waitAny(events: []const *Self, deadline_ns: ?u64, comptime mode: sched.BlockMode) Result(mode, ?*Self) {
     if (deadline_ns) |dl| {
         rtt.expect(events.len < max_multiwait);
 
@@ -52,11 +70,24 @@ pub fn waitAny(events: []const *Self, deadline_ns: ?u64) ?*Self {
         @memcpy(all_events[0..events.len], events);
         all_events[events.len] = &timer.event;
 
-        const fired = waitAnyImpl(all_events[0 .. events.len + 1]);
+        const fired = waitAnyImpl(all_events[0 .. events.len + 1], mode) orelse {
+            return if (mode == .interruptible) Error.Interrupted else unreachable;
+        };
+
         return if (fired == &timer.event) null else fired;
     } else {
-        return waitAnyImpl(events);
+        return waitAnyImpl(events, mode) orelse {
+            return if (mode == .interruptible) Error.Interrupted else unreachable;
+        };
     }
+}
+
+/// Return type of a wait.
+pub fn Result(comptime mode: sched.BlockMode, comptime T: type) type {
+    return switch (mode) {
+        .interruptible => Error!T,
+        .uninterruptible => T,
+    };
 }
 
 /// Event paired with its deadline.
@@ -72,7 +103,9 @@ fn wakeTimerEvent(entry: *time.Timer) void {
 }
 
 /// Block until any of the given events is signaled.
-fn waitAnyImpl(events: []const *Self) *Self {
+///
+/// Returns null if interrupted.
+fn waitAnyImpl(events: []const *Self, mode: sched.BlockMode) ?*Self {
     rtt.expect(events.len > 0);
     rtt.expect(events.len <= max_multiwait);
     const current = sched.getCurrent();
@@ -108,7 +141,7 @@ fn waitAnyImpl(events: []const *Self) *Self {
     }
 
     // Block the current thread.
-    sched.blockCurrentCheckWoken(&woken);
+    sched.blockCurrentCheckWoken(&woken, mode);
 
     // Remove entries from the waiters list of each event.
     for (events[0..registered], 0..) |ev, i| {
@@ -119,7 +152,8 @@ fn waitAnyImpl(events: []const *Self) *Self {
         if (!entry.removed) ev.waiters.remove(entry);
     }
 
-    return events[fired];
+    // No event can claim the waiter anymore.
+    return if (woken.load(.acquire)) events[fired] else null;
 }
 
 /// Wake one waiter.

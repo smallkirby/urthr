@@ -118,6 +118,24 @@ test "blocking read waits for the expiration" {
     try testing.expect(nowNs() - start >= 20 * std.time.ns_per_ms);
 }
 
+test "process blocked in read can be terminated by SIGTERM" {
+    const ret = linux.fork();
+    if (ret == 0) {
+        const fd = create(.{}) catch linux.exit_group(1);
+        var count: u64 = 0;
+        _ = linux.read(fd, std.mem.asBytes(&count), @sizeOf(@TypeOf(count)));
+        linux.exit_group(2);
+    }
+    const child: linux.pid_t = @intCast(ret);
+    try testing.expect(child > 0);
+
+    utest.sleepMs(50);
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.kill(child, .TERM),
+    ));
+    try utest.expectWaitChildSignaled(child, .TERM);
+}
+
 test "poll reports readability after the expiration" {
     const fd = try create(.{ .NONBLOCK = true });
     defer _ = linux.close(fd);

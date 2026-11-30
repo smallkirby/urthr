@@ -422,7 +422,7 @@ fn submit(self: *Self, len: usize) Error!*const Header {
     self.dev.notifyQueue(queue_index);
 
     // Wait for completion.
-    if (!self.event.wait(urd.time.getCurrentTimestamp() + 1 * std.time.ns_per_s)) {
+    if (!self.event.wait(urd.time.getCurrentTimestamp() + 1 * std.time.ns_per_s, .uninterruptible)) {
         log.err("submit timeout", .{});
         return Error.IoError;
     }

@@ -81,6 +81,26 @@ test "pselect6 writes back the remaining time" {
     try testing.expect(0 < remaining and remaining <= 5 * std.time.ns_per_s);
 }
 
+test "pselect6 writes back the remaining time when interrupted" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            const fds = try pipe();
+            const sender = try utest.signalParentLater(.{});
+
+            var rset = FdSet.with(fds[0]);
+            var timeout: linux.timespec = .{ .sec = 5, .nsec = 0 };
+            const ret = pselect6(fds[0] + 1, &rset, null, null, &timeout);
+            try testing.expectEqual(.INTR, linux.errno(ret));
+            try testing.expect(rset.isSet(fds[0]));
+
+            const remaining = @as(u64, @intCast(timeout.sec)) * std.time.ns_per_s + @as(u64, @intCast(timeout.nsec));
+            try testing.expect(0 < remaining and remaining < 5 * std.time.ns_per_s);
+
+            try utest.expectWaitChild(sender, 0);
+        }
+    });
+}
+
 test "pselect6 does not modify the timeout on failure" {
     var timeout: linux.timespec = .{ .sec = 5, .nsec = 0 };
     var rset = FdSet.with(999);

@@ -224,7 +224,9 @@ fn fRead(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
         if (file.status_flags.nonblock) {
             return fs.Error.WouldBlock;
         }
-        _ = timer.event.wait(null);
+        _ = timer.event.wait(null, .interruptible) catch {
+            return fs.Error.Interrupted;
+        };
     }
 }
 

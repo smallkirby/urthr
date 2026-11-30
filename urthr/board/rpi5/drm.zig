@@ -250,7 +250,7 @@ pub fn startHotplugWorker() !void {
 /// Thread function that handles HDMI hotplug events.
 fn hotplugWorker() noreturn {
     while (true) {
-        _ = hotplug_event.wait(null);
+        _ = hotplug_event.wait(null, .uninterruptible);
         const out = output orelse continue;
 
         if (out.enabled and !rdd.hdmi.isConnected(hdmi_index)) {

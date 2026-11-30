@@ -468,8 +468,11 @@ var waiters: Waiter.List = .{};
 ///
 /// Returns null if the deadline is given and no matching signal becomes pending before the deadline.
 /// Otherwise, blocks indefinitely until the signals.
-pub fn blocksFor(mask: Mask, deadline_ns: ?u64) ?SigInt {
+///
+/// Returns an error when interrupted by another signal.
+pub fn blocksFor(mask: Mask, deadline_ns: ?u64) Event.Error!?SigInt {
     const th = sched.getCurrent();
+    var interrupted = false;
 
     while (true) {
         var event: Event = .{};
@@ -490,55 +493,36 @@ pub fn blocksFor(mask: Mask, deadline_ns: ?u64) ?SigInt {
                 th.sigstate.pending &= ~(@as(Mask, 1) << bit);
                 return @as(SigInt, bit) + 1;
             }
+            if (interrupted) {
+                return Event.Error.Interrupted;
+            }
 
             waiters.append(&waiter);
         }
 
-        // Wait for a matching signal to be pushed or the deadline to expire.
-        const fired = event.wait(deadline_ns);
+        // Wait for a matching signal to be pushed, the deadline to expire, or interrupted.
+        const result = event.wait(deadline_ns, .interruptible);
         {
             const ie = waiters_lock.lockDisableIrq();
             defer waiters_lock.unlockRestoreIrq(ie);
             waiters.remove(&waiter);
         }
 
+        const fired = result catch blk: {
+            // This gives one more chance to check for pending signals before return.
+            interrupted = true;
+            break :blk true;
+        };
         if (!fired) return null;
     }
 }
 
-/// Block the current thread until one of the signals not in the given mask becomes pending.
+/// Block the current thread until there is a signal to handle.
 ///
-/// The matching signal is left pending.
-pub fn waitExcept(mask: Mask) void {
-    const th = sched.getCurrent();
-    const wanted = ~mask;
-
-    while (true) {
-        var event: Event = .{};
-        var waiter: Waiter = .{
-            .thread = th,
-            .mask = wanted,
-            .event = &event,
-        };
-
-        // Check if any matching signal is already pending.
-        {
-            const ie = waiters_lock.lockDisableIrq();
-            defer waiters_lock.unlockRestoreIrq(ie);
-
-            if (th.sigstate.pending & wanted != 0) return;
-            waiters.append(&waiter);
-        }
-
-        // Wait for a matching signal to be pushed.
-        _ = event.wait(null);
-        {
-            const ie = waiters_lock.lockDisableIrq();
-            defer waiters_lock.unlockRestoreIrq(ie);
-            waiters.remove(&waiter);
-        }
-
-        if (th.sigstate.pending & wanted != 0) return;
+/// The signal is left pending.
+pub fn suspendCurrent() void {
+    while (!shouldInterrupt(sched.getCurrent())) {
+        sched.blockCurrent(null, .interruptible);
     }
 }
 

@@ -132,6 +132,49 @@ test "syscall: poll with zero fds and null pointer acts as a timed sleep" {
     try testing.expectEqual(@as(usize, 0), ret);
 }
 
+test "ppoll on an empty pipe fails with EINTR even with SA_RESTART" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            var pipe: [2]i32 = undefined;
+            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&pipe, .{})));
+            const sender = try utest.signalParentLater(.{
+                .flags = linux.SA.RESTART,
+            });
+
+            var fds = [_]linux.pollfd{.{
+                .fd = pipe[0],
+                .events = linux.POLL.IN,
+                .revents = 0,
+            }};
+            const ret = linux.ppoll(&fds, fds.len, null, null);
+            try testing.expectEqual(.INTR, linux.errno(ret));
+
+            try utest.expectWaitChild(sender, 0);
+        }
+    });
+}
+
+test "ppoll on a disarmed timer fails with EINTR even with SA_RESTART" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            const timer: i32 = @intCast(linux.timerfd_create(.MONOTONIC, .{}));
+            const sender = try utest.signalParentLater(.{
+                .flags = linux.SA.RESTART,
+            });
+
+            var fds = [_]linux.pollfd{.{
+                .fd = timer,
+                .events = linux.POLL.IN,
+                .revents = 0,
+            }};
+            const ret = linux.ppoll(&fds, fds.len, null, null);
+            try testing.expectEqual(.INTR, linux.errno(ret));
+
+            try utest.expectWaitChild(sender, 0);
+        }
+    });
+}
+
 // =============================================================
 // Imports
 // =============================================================

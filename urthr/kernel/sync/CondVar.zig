@@ -45,10 +45,7 @@ pub fn broadcast(self: *Self) void {
 /// The lock is re-acquired before returning even on error.
 ///
 /// This must NOT be called from IRQ context.
-pub fn wait(self: *Self, lock: anytype, comptime mode: sched.BlockMode) switch (mode) {
-    .interruptible => Error!void,
-    .uninterruptible => void,
-} {
+pub fn wait(self: *Self, lock: anytype, comptime mode: sched.BlockMode) Result(mode) {
     rtt.expect(lock.isLocked());
 
     var waiter: Waiter = .{ .thread = sched.getCurrent() };
@@ -74,6 +71,14 @@ pub fn wait(self: *Self, lock: anytype, comptime mode: sched.BlockMode) switch (
     if (mode == .interruptible) {
         if (!signaled) return Error.Interrupted;
     }
+}
+
+/// Return type of a wait.
+pub fn Result(comptime mode: sched.BlockMode) type {
+    return switch (mode) {
+        .interruptible => Error!void,
+        .uninterruptible => void,
+    };
 }
 
 /// Thread blocked on a condition variable.

@@ -288,7 +288,7 @@ fn readSectors(self: *Self, sector: u64, buffer: []u8, count: usize) Error!void 
     self.dev.notifyQueue(queue_index);
 
     // Wait for completion.
-    if (!self.event.wait(urd.time.getCurrentTimestamp() + 1 * std.time.ns_per_s)) {
+    if (!self.event.wait(urd.time.getCurrentTimestamp() + 1 * std.time.ns_per_s, .uninterruptible)) {
         log.err("read timeout", .{});
         return Error.IoError;
     }
@@ -374,7 +374,7 @@ fn writeSectors(self: *Self, sector: u64, data: []const u8, count: usize) Error!
     self.dev.notifyQueue(queue_index);
 
     // Wait for completion.
-    if (!self.event.wait(urd.time.getCurrentTimestamp() + 1 * std.time.ns_per_s)) {
+    if (!self.event.wait(urd.time.getCurrentTimestamp() + 1 * std.time.ns_per_s, .uninterruptible)) {
         log.err("write timeout", .{});
         return Error.IoError;
     }
@@ -433,7 +433,7 @@ fn flushCache(self: *Self) Error!void {
     self.dev.notifyQueue(queue_index);
 
     // Wait for completion.
-    if (!self.event.wait(urd.time.getCurrentTimestamp() + 5 * std.time.ns_per_s)) {
+    if (!self.event.wait(urd.time.getCurrentTimestamp() + 5 * std.time.ns_per_s, .uninterruptible)) {
         log.err("flush timeout", .{});
         return Error.IoError;
     }

@@ -315,10 +315,12 @@ pub fn sysRtSigTimedWait(set: *const signal.Mask, info: ?*SigInfo, timeout: ?*co
         signal.Mask,
         set,
     ) catch return .err(.fault);
-    const signo = signal.blocksFor(
+
+    const result = signal.blocksFor(
         kset,
         deadline_ns,
-    ) orelse return .err(.again);
+    ) catch return .err(.intr);
+    const signo = result orelse return .err(.again);
 
     if (info) |i| {
         urd.uaccess.putUser(SigInfo, i, .{
@@ -346,7 +348,7 @@ pub fn sysRtSigSuspend(set: *const signal.Mask, sigsetsize: usize) ReturnType {
     ) catch return .err(.fault);
     const saved = th.sigstate.blocked;
     th.sigstate.blocked = kset & ~unblockable;
-    signal.waitExcept(th.sigstate.blocked);
+    signal.suspendCurrent();
     th.sigstate.saved_mask = saved;
 
     return .err(.intr);

@@ -45,7 +45,7 @@ fn pollImpl(fds: ?[*]align(1) PollFd, nfds: usize, ns: ?u64) ReturnType {
         fds.?,
     ) catch return .err(.fault);
 
-    const done = pollFiles(kfds, ns);
+    const done = pollFiles(kfds, ns) catch return .err(.intr);
 
     if (nfds > 0) uaccess.copySliceToUser(
         PollFd,
@@ -155,7 +155,7 @@ pub fn sysPselect6(
     );
 }
 
-/// Run select and write the remaining time back to the user `timeout` on success.
+/// Run select and write the remaining time back to the user `timeout` on success or interrupted.
 fn selectTimed(
     comptime Time: type,
     nfds: usize,
@@ -174,8 +174,12 @@ fn selectTimed(
         ns,
     );
 
-    if (!ret.isSuccess()) return ret;
+    // When interrupted, remaining time should be written back.
+    if (!ret.isSuccess() and !std.meta.eql(ret, .err(.intr))) {
+        return ret;
+    }
 
+    // Write back the remaining time to user.
     const t = timeout orelse return ret;
     uaccess.putUser(
         Time,
@@ -241,7 +245,7 @@ fn selectImpl(
     }
 
     // Do polling.
-    _ = pollFiles(kfds[0..n], ns);
+    _ = pollFiles(kfds[0..n], ns) catch return .err(.intr);
 
     // Collect the results.
     rset = .{};
@@ -311,7 +315,7 @@ const FdSet = extern struct {
 /// Poll the files until at least one is ready or the timeout expires.
 ///
 /// Returns the number of ready files.
-fn pollFiles(kfds: []PollFd, ns: ?u64) usize {
+fn pollFiles(kfds: []PollFd, ns: ?u64) Event.Error!usize {
     // Calculate deadline for blocking.
     const deadline_ns = if (ns) |d|
         urd.time.getCurrentTimestamp() +| d
@@ -367,13 +371,19 @@ fn pollFiles(kfds: []PollFd, ns: ?u64) usize {
             if (urd.time.getCurrentTimestamp() >= dl) break @as(usize, 0);
         }
 
-        if (n_events > 0 or deadline_ns != null)
-            _ = Event.waitAny(
+        if (n_events > 0 or deadline_ns != null) {
+            _ = try Event.waitAny(
                 wait_events[0..n_events],
                 deadline_ns,
-            )
-        else
+                .interruptible,
+            );
+        } else {
+            // Nothing to wait on, so the interruption must be checked here.
+            if (signal.shouldInterrupt(sched.getCurrent())) {
+                return Event.Error.Interrupted;
+            }
             sched.reschedule();
+        }
     };
 }
 
@@ -385,6 +395,7 @@ const std = @import("std");
 const urd = @import("urthr");
 const mem = urd.mem;
 const sched = urd.sched;
+const signal = urd.task.signal;
 const uaccess = urd.uaccess;
 const Event = urd.sync.Event;
 const ReturnType = urd.syscall.ReturnType;
