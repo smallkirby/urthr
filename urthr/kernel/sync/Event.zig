@@ -78,7 +78,7 @@ fn waitAnyImpl(events: []const *Self) *Self {
     const current = sched.getCurrent();
 
     var entries: [max_multiwait]Waiter = undefined;
-    var woken = false;
+    var woken: Woken = .init(false);
     var fired: usize = undefined;
     var registered: usize = 0;
 
@@ -95,9 +95,11 @@ fn waitAnyImpl(events: []const *Self) *Self {
         };
 
         if (ev.signaled) {
-            ev.signaled = false;
-            woken = true;
-            fired = i;
+            // Leave the signal pending when another event has already woken us.
+            if (claim(&woken)) {
+                ev.signaled = false;
+                fired = i;
+            }
             break;
         }
 
@@ -132,8 +134,7 @@ pub fn wake(self: *Self) bool {
         waiter.removed = true;
 
         // Wake the first live waiter.
-        if (!waiter.woken.*) {
-            waiter.woken.* = true;
+        if (claim(waiter.woken)) {
             if (waiter.fired) |fired|
                 fired.* = waiter.index;
 
@@ -159,8 +160,7 @@ pub fn wakeAll(self: *Self) void {
         waiter.removed = true;
 
         // Wake the live waiters.
-        if (!waiter.woken.*) {
-            waiter.woken.* = true;
+        if (claim(waiter.woken)) {
             if (waiter.fired) |fired|
                 fired.* = waiter.index;
 
@@ -179,6 +179,16 @@ pub fn wakeAll(self: *Self) void {
 // Internals
 // =============================================================
 
+/// Whether a waiter has been woken.
+const Woken = std.atomic.Value(bool);
+
+/// Claim the right to wake this waiter.
+///
+/// Returns true if the caller successfully claimed the right to wake this waiter.
+fn claim(woken: *Woken) bool {
+    return woken.cmpxchgStrong(false, true, .acq_rel, .acquire) == null;
+}
+
 /// Single waiter waiting on an event.
 const Waiter = struct {
     /// Waiting thread.
@@ -187,7 +197,7 @@ const Waiter = struct {
     ///
     /// On multi-wait, this is shared between all events.
     /// Can be already true when an event is signaled, if other events are signaled beforehand.
-    woken: *bool,
+    woken: *Woken,
     /// On multi-wait, set to the index of the event that was signaled.
     fired: ?*usize = null,
     /// Index of this waiter within the `waitAny` events slice.

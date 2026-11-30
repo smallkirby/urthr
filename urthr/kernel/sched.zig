@@ -183,7 +183,7 @@ pub const BlockMode = enum {
 /// Returns immediately if `woken` is already set.
 ///
 /// Marks the current thread as blocked before switching.
-pub fn blockCurrentCheckWoken(woken: *const bool) void {
+pub fn blockCurrentCheckWoken(woken: *const std.atomic.Value(bool)) void {
     rescheduleImpl(null, .blocked, woken);
 }
 
@@ -282,11 +282,11 @@ fn kstackTopOf(th: *Thread) usize {
 /// If the caller lock is provided, it is released after the current thread has been switched-out.
 ///
 /// If `skip` is provided and points to a true value, returns immediately.
-fn rescheduleImpl(caller_lock: ?*SpinLock, next_state: thread.State, skip: ?*const bool) void {
+fn rescheduleImpl(caller_lock: ?*SpinLock, next_state: thread.State, skip: ?*const std.atomic.Value(bool)) void {
     const ie = lock.lockDisableIrq();
     if (caller_lock) |l| rtt.expect(l.isLocked());
 
-    if (skip) |s| if (s.*) {
+    if (skip) |s| if (s.load(.acquire)) {
         return lock.unlockRestoreIrq(ie);
     };
 
