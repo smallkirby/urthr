@@ -135,8 +135,8 @@ pub fn sysSendfile(out_fd: i32, in_fd: i32, offset: ?*align(1) i64, count: usize
     if (offset != null and !in_file.seekable) {
         return .err(.spipe);
     }
-    // Pipe is not supported for sendfile.
-    if (fs.PipeFs.isPipe(in_file)) {
+    // Pipes and sockets are not supported as the input of sendfile.
+    if (fs.PipeFs.isPipe(in_file) or in_file.getType() == .socket) {
         return .err(.inval);
     }
 

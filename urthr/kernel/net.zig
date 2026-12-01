@@ -47,6 +47,8 @@ pub const Error = error{
     WouldBlock,
     /// The side of the socket is closed.
     BrokenPipe,
+    /// A blocking operation was interrupted.
+    Interrupted,
 };
 
 /// Network protocols.

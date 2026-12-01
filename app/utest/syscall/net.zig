@@ -3,6 +3,7 @@ comptime {
     _ = @import("net/bind.zig");
     _ = @import("net/connect.zig");
     _ = @import("net/listen.zig");
+    _ = @import("net/interrupt.zig");
     _ = @import("net/recvfrom.zig");
     _ = @import("net/sendrecv.zig");
     _ = @import("net/shutdown.zig");

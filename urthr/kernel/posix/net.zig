@@ -84,6 +84,7 @@ pub fn sysConnect(fd: usize, addr: *SockAddr, addrlen: u32) ReturnType {
     }) catch |err| return switch (err) {
         fs.Error.NotSocket => .err(.inval),
         fs.Error.ConnectionRefused => .err(.econnrefused),
+        fs.Error.Interrupted => .err(.restartsys),
         else => .err(.again),
     };
 
@@ -173,6 +174,7 @@ fn accept(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32, flags: 
     const conn = SocketFs.accept(file) catch |err| return switch (err) {
         fs.Error.NotSocket => .err(.notsock),
         fs.Error.WouldBlock => .err(.again),
+        fs.Error.Interrupted => .err(.restartsys),
         fs.Error.Unsupported => .err(.opnotsupp),
         fs.Error.OutOfMemory => .err(.nomem),
         else => .err(.inval),
@@ -298,6 +300,7 @@ pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*SockAd
         dest,
     ) catch |e| return switch (e) {
         fs.Error.WouldBlock => .err(.again),
+        fs.Error.Interrupted => .err(.restartsys),
         fs.Error.BadAccess => .err(.badf),
         fs.Error.Unsupported => .err(.opnotsupp),
         fs.Error.BrokenPipe => .err(.pipe),
@@ -320,6 +323,7 @@ pub fn sysRecvFrom(sockfd: usize, buf: [*]u8, len: usize, _: i32, addr: ?*SockAd
 
     const result = SocketFs.recvFrom(file, out) catch |e| return switch (e) {
         fs.Error.WouldBlock => .err(.again),
+        fs.Error.Interrupted => .err(.restartsys),
         fs.Error.BadAccess => .err(.badf),
         else => .err(.again),
     };
@@ -401,6 +405,7 @@ pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, _: i32) ReturnType {
 
     const result = SocketFs.recvFrom(file, buf) catch |e| return switch (e) {
         fs.Error.WouldBlock => .err(.again),
+        fs.Error.Interrupted => .err(.restartsys),
         fs.Error.BadAccess => .err(.badf),
         else => .err(.again),
     };

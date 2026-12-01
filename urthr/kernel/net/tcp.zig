@@ -590,6 +590,7 @@ pub fn listen(desc: usize, qlen: u32) net.Error!void {
     // Clear the previous connection state.
     sock.rcv_shutdown = false;
     sock.peer_fin = false;
+    sock.connect_pending = false;
 
     if (sock.local.port == 0) {
         sock.local.port = selectDynamicPort();
@@ -618,7 +619,9 @@ pub fn accept(desc: usize, nonblock: bool) net.Error!usize {
         if (nonblock) {
             return net.Error.WouldBlock;
         }
-        sock.cv.wait(&sock._lock, .uninterruptible);
+        sock.cv.wait(&sock._lock, .interruptible) catch {
+            return net.Error.Interrupted;
+        };
     }
 }
 
@@ -628,6 +631,11 @@ pub fn connect(desc: usize, remote: Endpoint) net.Error!void {
 
     sock.lock();
     defer sock.unlock();
+
+    // Resume the interrupted connection request.
+    if (sock.connect_pending) {
+        return finishConnect(sock);
+    }
 
     if (sock.state != .closed) {
         log.err("connect: invalid socket state: {t}", .{sock.state});
@@ -658,6 +666,13 @@ pub fn connect(desc: usize, remote: Endpoint) net.Error!void {
         return net.Error.Unavailable;
     }
 
+    // Set MSS for the connection.
+    const iface = net.ip.ifaceLookup(remote.ip) orelse {
+        log.err("connect: no interface for remote IP: {f}", .{remote.ip});
+        return net.Error.Unavailable;
+    };
+    sock.mss = iface.base.device.?.mtu - @sizeOf(net.ip.Header) - @sizeOf(Header);
+
     sock.remote = remote;
     sock.rcv.wnd = @intCast(sock.buf.len);
     sock.iss = rng().int(u32);
@@ -670,27 +685,40 @@ pub fn connect(desc: usize, remote: Endpoint) net.Error!void {
     sock.snd.nxt = sock.iss + 1; // +1 for SYN
     sock.update(.syn_sent);
 
-    // Wait until a connection is established.
-    try waitSockEstablished(sock);
+    return finishConnect(sock);
+}
 
-    // Set MSS for the established connection.
-    const iface = net.ip.ifaceLookup(sock.remote.ip) orelse {
-        log.err("connection failed: no interface for remote IP: {f}", .{sock.remote.ip});
-        sock.update(.closed);
-        return net.Error.Unavailable;
+/// Wait for the result of the connection request.
+///
+/// The request stays pending if interrupted.
+/// In that case, the handshake continues in the background.
+fn finishConnect(sock: *Socket) net.Error!void {
+    // Wait until a connection is established, or interrupted.
+    waitSockEstablished(sock) catch |err| {
+        sock.connect_pending = err == net.Error.Interrupted;
+        return err;
     };
-    sock.mss = iface.base.device.?.mtu - @sizeOf(net.ip.Header) - @sizeOf(Header);
+
+    sock.connect_pending = false;
 }
 
 /// Wait until a TCP socket is established.
+///
+/// Returns `Error.Interrupted` if the wait was interrupted.
 fn waitSockEstablished(sock: *Socket) net.Error!void {
     rtt.expect(sock._lock.isLocked());
 
     while (true) {
         switch (sock.state) {
-            .syn_sent, .syn_received => sock.cv.wait(&sock._lock, .uninterruptible),
-            .established, .close_wait => return,
-            .closed, .free => return net.Error.Unavailable,
+            .syn_sent, .syn_received => sock.cv.wait(&sock._lock, .interruptible) catch {
+                return net.Error.Interrupted;
+            },
+            .established, .close_wait => {
+                return;
+            },
+            .closed, .free => {
+                return net.Error.Unavailable;
+            },
             else => {
                 log.err("connection failed: unexpected state: {t}", .{sock.state});
                 sock.update(.closed);
@@ -782,6 +810,9 @@ pub fn shutdown(desc: usize, how: fs.SocketFs.ShutdownOption) net.Error!void {
         else => return net.Error.Unavailable,
     }
 
+    // Clear pending connection request.
+    sock.connect_pending = false;
+
     // Update the shutdown state of the socket.
     if (how != .send) {
         sock.rcv_shutdown = true;
@@ -835,7 +866,10 @@ pub fn send(desc: usize, data: []const u8, nonblock: bool) net.Error!usize {
                         return net.Error.WouldBlock;
                     }
                     trace("send: receiver window is full, waiting for ACK.", .{});
-                    sock.cv.wait(&sock._lock, .uninterruptible);
+                    sock.cv.wait(&sock._lock, .interruptible) catch {
+                        if (sent > 0) break;
+                        return net.Error.Interrupted;
+                    };
                     continue;
                 }
 
@@ -899,7 +933,9 @@ pub fn receive(desc: usize, buf: []u8, nonblock: bool) net.Error![]u8 {
             .established, .fin_wait1, .fin_wait2 => if (nonblock)
                 return net.Error.WouldBlock
             else
-                sock.cv.wait(&sock._lock, .uninterruptible),
+                sock.cv.wait(&sock._lock, .interruptible) catch {
+                    return net.Error.Interrupted;
+                },
             .close_wait, .closing, .last_ack, .time_wait => {
                 return &.{};
             },
@@ -987,6 +1023,7 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
         nonblock,
     ) catch |err| return switch (err) {
         error.WouldBlock => fs.Error.WouldBlock,
+        error.Interrupted => fs.Error.Interrupted,
         else => fs.Error.Unsupported,
     };
     const remote = sock_table.get(desc).remote;
@@ -1008,6 +1045,7 @@ fn sockWrite(desc: usize, buf: []const u8, _: ?fs.SocketFs.Endpoint, nonblock: b
     ) catch |err| return switch (err) {
         error.WouldBlock => fs.Error.WouldBlock,
         error.BrokenPipe => fs.Error.BrokenPipe,
+        error.Interrupted => fs.Error.Interrupted,
         else => fs.Error.Unsupported,
     };
 }
@@ -1067,6 +1105,7 @@ fn sockListen(desc: usize, qlen: u32) fs.Error!void {
 fn sockAccept(desc: usize, nonblock: bool) fs.Error!usize {
     return accept(desc, nonblock) catch |err| switch (err) {
         error.WouldBlock => fs.Error.WouldBlock,
+        error.Interrupted => fs.Error.Interrupted,
         else => fs.Error.InvalidArgument,
     };
 }
@@ -1119,6 +1158,7 @@ fn sockConnect(desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void {
         .{ .ip = ip, .port = port },
     ) catch |err| return switch (err) {
         error.Unavailable => fs.Error.ConnectionRefused,
+        error.Interrupted => fs.Error.Interrupted,
         else => fs.Error.Unsupported,
     };
 }
@@ -1496,6 +1536,8 @@ const Socket = struct {
     rcv_shutdown: bool = false,
     /// FIN from the peer has been received.
     peer_fin: bool = false,
+    /// Connection handshake is in progress background and not yet reported.
+    connect_pending: bool = false,
     /// Timestamp of when the socket entered the FIN-WAIT-2 or TIME-WAIT state.
     shutdown_since: urd.time.Ktimestamp = 0,
     /// Number of references to this socket.

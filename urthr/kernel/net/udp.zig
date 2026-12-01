@@ -180,7 +180,9 @@ pub fn recvfrom(desc: usize, buf: []u8, nonblock: bool) net.Error!RecvResult {
         }
 
         // Wait for incoming data.
-        sock.cv.wait(&sock.lock, .uninterruptible);
+        sock.cv.wait(&sock.lock, .interruptible) catch {
+            return net.Error.Interrupted;
+        };
     };
 
     const len = @min(buf.len, pending.data.len);
@@ -263,6 +265,7 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
         nonblock,
     ) catch |err| return switch (err) {
         net.Error.WouldBlock => fs.Error.WouldBlock,
+        net.Error.Interrupted => fs.Error.Interrupted,
         else => fs.Error.Unsupported,
     };
     return .{

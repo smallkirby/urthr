@@ -100,6 +100,18 @@ test "sendfile with a pipe as in_fd fails with EINVAL" {
     try testing.expectEqual(.INVAL, linux.errno(ret));
 }
 
+test "sendfile with a socket as in_fd fails with EINVAL" {
+    const in_fd = try utest.net.newSocket(linux.SOCK.DGRAM);
+    defer _ = linux.close(in_fd);
+
+    const out_fd = createDst();
+    defer _ = linux.close(out_fd);
+    defer deleteFile(dst_name);
+
+    const ret = linux.sendfile(out_fd, in_fd, null, 4);
+    try testing.expectEqual(.INVAL, linux.errno(ret));
+}
+
 // =============================================================
 // copy_file_range
 
