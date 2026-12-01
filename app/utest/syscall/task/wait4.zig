@@ -170,6 +170,54 @@ test "a child forked by one thread can be wait-ed by another thread in the same 
     try utest.expectWaitChild(child_pid, 0);
 }
 
+test "a thread is woken by the exit of its child while another thread is waiting for another child" {
+    try utest.runChild(struct {
+        const Waiter = struct {
+            // Child PID.
+            child: linux.pid_t,
+            /// Written to once the child is reaped.
+            done: i32,
+
+            fn run(arg: usize) callconv(.c) u8 {
+                const self: *const Waiter = @ptrFromInt(arg);
+                var status: i32 = undefined;
+                _ = linux.wait4(self.child, &status, 0, null);
+                _ = linux.write(self.done, "x", 1);
+                linux.exit(0);
+            }
+        };
+
+        pub fn lambda() !void {
+            var gate1: [2]i32 = undefined;
+            var gate2: [2]i32 = undefined;
+            var done1: [2]i32 = undefined;
+            var done2: [2]i32 = undefined;
+            for ([_]*[2]i32{ &gate1, &gate2, &done1, &done2 }) |pipe| {
+                try testing.expectEqual(.SUCCESS, linux.errno(
+                    linux.pipe2(pipe, .{}),
+                ));
+            }
+
+            const waiter1: Waiter = .{ .child = forkBlocked(gate1), .done = done1[1] };
+            const waiter2: Waiter = .{ .child = forkBlocked(gate2), .done = done2[1] };
+            // Terminate the first children even on failure.
+            defer _ = linux.write(gate1[1], "x", 1);
+
+            // The first thread starts waiting before the second one.
+            _ = try utest.task.spawnThread(Waiter.run, @intFromPtr(&waiter1));
+            utest.sleepMs(50);
+            _ = try utest.task.spawnThread(Waiter.run, @intFromPtr(&waiter2));
+            utest.sleepMs(50);
+
+            // Terminate the second children.
+            _ = linux.write(gate2[1], "x", 1);
+            // Check if the second parent has woken.
+            var fds = [_]linux.pollfd{.{ .fd = done2[0], .events = linux.POLL.IN, .revents = 0 }};
+            try testing.expectEqual(1, linux.poll(&fds, fds.len, 1000));
+        }
+    });
+}
+
 test "wait4 fails with EINTR when signaled" {
     try utest.runChild(struct {
         pub fn lambda() !void {

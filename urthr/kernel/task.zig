@@ -580,7 +580,7 @@ fn becomeZombie(th: *Thread) void {
 
     // Notify the parent group that a child has exited.
     if (th.parent) |p| {
-        p.child_exit_cv.signal();
+        p.child_exit_cv.broadcast();
         signal.pushTo(p.getLeader(), .child);
     }
 
@@ -614,7 +614,7 @@ fn reparent(group: *ThreadGroup) void {
 
     // Notify init process of newly adopted zombie children.
     if (zombie_adopted) {
-        init_group.child_exit_cv.signal();
+        init_group.child_exit_cv.broadcast();
         signal.pushTo(init_group.getLeader(), .child);
     }
 }
