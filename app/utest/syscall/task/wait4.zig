@@ -170,6 +170,100 @@ test "a child forked by one thread can be wait-ed by another thread in the same 
     try utest.expectWaitChild(child_pid, 0);
 }
 
+test "wait4 fails with EINTR when signaled" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            var gate: [2]i32 = undefined;
+            try testing.expectEqual(.SUCCESS, linux.errno(
+                linux.pipe2(&gate, .{}),
+            ));
+
+            const child = forkBlocked(gate);
+            const sender = try utest.signalParentLater(.{});
+
+            var status: i32 = undefined;
+            try testing.expectEqual(.INTR, linux.errno(
+                linux.wait4(child, &status, 0, null),
+            ));
+
+            _ = linux.write(gate[1], "x", 1);
+            try utest.expectWaitChild(child, 0);
+            try utest.expectWaitChild(sender, 0);
+        }
+    });
+}
+
+test "wait4 is restarted with SA_RESTART" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            var gate: [2]i32 = undefined;
+            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&gate, .{})));
+
+            const child = forkBlocked(gate);
+            const sender = try utest.signalParentLater(.{ .flags = linux.SA.RESTART });
+
+            const releaser = linux.fork();
+            if (releaser == 0) {
+                // Wait until the parent starts waiting and is interrupted.
+                utest.sleepMs(150);
+                // Terminate `child`.
+                _ = linux.write(gate[1], "x", 1);
+
+                linux.exit_group(0);
+            }
+
+            // Interrupted but restarted automatically.
+            try utest.expectWaitChild(child, 0);
+
+            try utest.expectWaitChild(sender, 0);
+            try utest.expectWaitChild(@intCast(releaser), 0);
+        }
+    });
+}
+
+test "process blocked in wait4 can be terminated by SIGTERM" {
+    var gate: [2]i32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&gate, .{})));
+    defer _ = linux.close(gate[0]);
+    defer _ = linux.close(gate[1]);
+
+    const ret = linux.fork();
+    if (ret == 0) {
+        const grandchild = forkBlocked(gate);
+        var status: i32 = undefined;
+
+        // This wait4 blocks and terminated by parent..
+        _ = linux.wait4(grandchild, &status, 0, null);
+        linux.exit_group(2);
+    }
+    const child: linux.pid_t = @intCast(ret);
+    try testing.expect(child > 0);
+
+    utest.sleepMs(50); // give the time for child to start waiting.
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.kill(child, .TERM),
+    ));
+    try utest.expectWaitChildSignaled(child, .TERM);
+
+    // Terminate grandchild.
+    _ = linux.write(gate[1], "x", 1);
+}
+
+// =============================================================
+// Helpers
+// =============================================================
+
+/// Fork a child that exits once a byte is written to the pipe.
+fn forkBlocked(gate: [2]i32) linux.pid_t {
+    const ret = linux.fork();
+    if (ret == 0) {
+        var buf: [1]u8 = undefined;
+        _ = linux.read(gate[0], &buf, 1);
+        linux.exit_group(0);
+    }
+    return @intCast(ret);
+}
+
 // =============================================================
 // Imports
 // =============================================================

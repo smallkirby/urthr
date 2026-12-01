@@ -15,6 +15,7 @@ pub fn sysWait4(pid: i32, wstatus: ?*i32, options: WaitOptions, rusage: usize) R
         options.nohang,
     ) catch |err| switch (err) {
         error.NoChild => return .err(.child),
+        error.Interrupted => return .err(.restartsys),
     } orelse return .success(0);
 
     if (wstatus) |ws| {

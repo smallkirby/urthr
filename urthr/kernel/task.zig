@@ -681,8 +681,8 @@ const WaitResult = struct {
 /// Wait for a child thread to exit and reap it.
 ///
 /// Returns null when nowait is true and no matching child has exited yet.
-/// Returns an error when there's no child matching the given PID.
-pub fn waitChild(pid: i32, nowait: bool) error{NoChild}!?WaitResult {
+/// Returns an error when there's no child matching the given PID, or the wait is interrupted.
+pub fn waitChild(pid: i32, nowait: bool) error{ NoChild, Interrupted }!?WaitResult {
     const cur = sched.getCurrent();
 
     const ie = zombie_lock.lockDisableIrq();
@@ -719,7 +719,7 @@ pub fn waitChild(pid: i32, nowait: bool) error{NoChild}!?WaitResult {
         }
 
         if (!nowait) {
-            cur.group.child_exit_cv.wait(&zombie_lock, .uninterruptible);
+            try cur.group.child_exit_cv.wait(&zombie_lock, .interruptible);
         } else {
             return null;
         }
