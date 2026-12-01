@@ -120,18 +120,21 @@ pub fn sysFlock(fd: i32, op: FlockOp) ReturnType {
         .lock_shared => .shared,
         .lock_exclusive => .exclusive,
         .unlock => {
-            file.flock.unlock(user_lock);
+            file.flock.unlock(user_lock) catch return .err(.restartsys);
             return .success(0);
         },
         _ => return .err(.inval),
     };
 
     if (!op.isNonBlock()) {
-        file.flock.lock(user_lock, ltype);
+        file.flock.lock(user_lock, ltype) catch return .err(.restartsys);
         return .success(0);
     }
 
-    return if (file.flock.tryLock(user_lock, ltype))
+    const locked = file.flock.tryLock(user_lock, ltype) catch {
+        return .err(.restartsys);
+    };
+    return if (locked)
         .success(0)
     else
         .err(.again);

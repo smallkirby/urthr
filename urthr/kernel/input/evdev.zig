@@ -116,7 +116,9 @@ pub const Client = struct {
 
         while (self.head == self.packet_head) {
             if (nonblock) return fs.Error.WouldBlock;
-            self.cv.wait(&self.evdev.lock, .uninterruptible);
+            self.cv.wait(&self.evdev.lock, .interruptible) catch {
+                return fs.Error.Interrupted;
+            };
         }
 
         var n: usize = 0;

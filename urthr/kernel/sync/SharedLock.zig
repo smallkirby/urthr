@@ -16,6 +16,11 @@ _writers_waiting: usize = 0,
 /// Signaled when the lock is released or downgraded.
 _cv: CondVar = .{},
 
+pub const Error = error{
+    /// The wait was interrupted.
+    Interrupted,
+};
+
 pub const LockType = enum {
     /// Shared mode allows multiple threads to hold the lock simultaneously.
     shared,
@@ -29,11 +34,13 @@ pub const LockType = enum {
 /// If exclusive mode is requested, blocks while the lock is held by any other thread.
 ///
 /// Even shared lock cannot be acquired multiple times by the same thread by the same thread and would deadlock.
-pub fn lock(self: *Self, ltype: LockType) void {
-    switch (ltype) {
-        .shared => lockShared(self),
-        .exclusive => lockExclusive(self),
-    }
+///
+/// On interruptible wait, returns error when interrupted, and the lock is not acquired.
+pub fn lock(self: *Self, ltype: LockType, comptime mode: sched.BlockMode) Result(mode) {
+    return switch (ltype) {
+        .shared => lockShared(self, mode),
+        .exclusive => lockExclusive(self, mode),
+    };
 }
 
 /// Try to acquire the lock in the specified mode without blocking.
@@ -67,15 +74,26 @@ pub fn unlock(self: *Self, ltype: LockType) void {
     }
 }
 
+/// Return type of a wait.
+pub fn Result(comptime mode: sched.BlockMode) type {
+    return switch (mode) {
+        .interruptible => Error!void,
+        .uninterruptible => void,
+    };
+}
+
 /// Acquire the lock in shared mode.
 ///
 /// Blocks while the lock is held in exclusive mode or an exclusive request is waiting.
-fn lockShared(self: *Self) void {
+fn lockShared(self: *Self, comptime mode: sched.BlockMode) Result(mode) {
     const ie = self._guard.lockDisableIrq();
     defer self._guard.unlockRestoreIrq(ie);
 
     while (self._writer or self._writers_waiting > 0) {
-        self._cv.wait(&self._guard, .uninterruptible);
+        switch (mode) {
+            .interruptible => try self._cv.wait(&self._guard, mode),
+            .uninterruptible => self._cv.wait(&self._guard, mode),
+        }
     }
     self._readers += 1;
 }
@@ -95,15 +113,23 @@ fn unlockShared(self: *Self) void {
 /// Acquire the lock in exclusive mode.
 ///
 /// Blocks while the lock is held in any mode.
-fn lockExclusive(self: *Self) void {
+fn lockExclusive(self: *Self, comptime mode: sched.BlockMode) Result(mode) {
     const ie = self._guard.lockDisableIrq();
     defer self._guard.unlockRestoreIrq(ie);
 
     self._writers_waiting += 1;
+    defer self._writers_waiting -= 1;
+
     while (self._writer or self._readers > 0) {
-        self._cv.wait(&self._guard, .uninterruptible);
+        switch (mode) {
+            .interruptible => self._cv.wait(&self._guard, mode) catch |err| {
+                // Shared requests may be waiting so notify them.
+                self._cv.broadcast();
+                return err;
+            },
+            .uninterruptible => self._cv.wait(&self._guard, mode),
+        }
     }
-    self._writers_waiting -= 1;
     self._writer = true;
 }
 
@@ -133,27 +159,29 @@ pub fn downgrade(self: *Self) void {
 /// A lock managed through this holder must not be operated directly.
 pub const Holder = struct {
     /// Serializes operations of this holder.
-    _mutex: Mutex = .{},
+    _mutex: Mutex.Interruptible = .{},
     /// Mode in which the lock is currently held by the holder.
     _held: ?LockType = null,
 
     /// Acquire the lock in the specified mode, converting the mode already held by this holder.
-    pub fn lock(self: *Holder, sl: *SharedLock, ltype: LockType) void {
-        self._mutex.lock();
+    ///
+    /// Iff interrupted, the holder may hold nothing.
+    pub fn lock(self: *Holder, sl: *SharedLock, ltype: LockType) Error!void {
+        try self._mutex.lock();
         defer self._mutex.unlock();
 
         if (self.convert(sl, ltype)) {
             return;
         }
-        sl.lock(ltype);
+        try sl.lock(ltype, .interruptible);
         self._held = ltype;
     }
 
     /// Try to acquire the lock in the specified mode without blocking on the lock.
     ///
     /// Returns true if the lock is acquired.
-    pub fn tryLock(self: *Holder, sl: *SharedLock, ltype: LockType) bool {
-        self._mutex.lock();
+    pub fn tryLock(self: *Holder, sl: *SharedLock, ltype: LockType) Error!bool {
+        try self._mutex.lock();
         defer self._mutex.unlock();
 
         if (self.convert(sl, ltype)) {
@@ -169,10 +197,17 @@ pub const Holder = struct {
     /// Release the lock held by this holder.
     ///
     /// Safe to call even if no lock is held.
-    pub fn unlock(self: *Holder, sl: *SharedLock) void {
-        self._mutex.lock();
+    pub fn unlock(self: *Holder, sl: *SharedLock) Error!void {
+        try self._mutex.lock();
         defer self._mutex.unlock();
 
+        self.release(sl);
+    }
+
+    /// Release the lock held by this holder without serialization.
+    ///
+    /// Caller must ensure that no one else can operate this holder concurrently.
+    pub fn release(self: *Holder, sl: *SharedLock) void {
         if (self._held) |held| {
             sl.unlock(held);
             self._held = null;
@@ -209,6 +244,8 @@ pub const Holder = struct {
 
 const common = @import("common");
 const rtt = common.rtt;
+const urd = @import("urthr");
+const sched = urd.sched;
 const CondVar = @import("CondVar.zig");
 const Mutex = @import("Mutex.zig");
 const SpinLock = @import("SpinLock.zig");

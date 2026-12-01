@@ -497,6 +497,130 @@ test "blocking LOCK_SH waits until a conflicting LOCK_EX is released" {
 }
 
 // =============================================================
+// Interruption
+
+test "blocking flock fails with EINTR when signaled" {
+    try createFile();
+    defer deleteFile();
+
+    shared_fd = try openFile(.{ .ACCMODE = .RDWR });
+    defer closeFd(shared_fd);
+    try expectFlockSuccess(shared_fd, LOCK_EX);
+
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            const fd = try openFile(.{ .ACCMODE = .RDWR });
+            const sender = try utest.signalParentLater(.{});
+
+            try testing.expectEqual(.INTR, linux.errno(
+                linux.flock(fd, LOCK_EX),
+            ));
+            try utest.expectWaitChild(sender, 0);
+        }
+    });
+}
+
+test "blocking flock is restarted with SA_RESTART" {
+    try createFile();
+    defer deleteFile();
+
+    shared_fd = try openFile(.{ .ACCMODE = .RDWR });
+    defer closeFd(shared_fd);
+    try expectFlockSuccess(shared_fd, LOCK_EX);
+
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            const fd = try openFile(.{ .ACCMODE = .RDWR });
+            const sender = try utest.signalParentLater(.{ .flags = linux.SA.RESTART });
+
+            const releaser = linux.fork();
+            if (releaser == 0) {
+                // Wait until the parent starts locking and is interrupted.
+                sleepMs(150);
+                // Unlock to allow parent to acquire the exclusive lock.
+                _ = linux.flock(shared_fd, LOCK_UN);
+
+                linux.exit_group(0);
+            }
+
+            // Interrupted but restarted automatically.
+            try expectFlockSuccess(fd, LOCK_EX);
+
+            try utest.expectWaitChild(sender, 0);
+            try utest.expectWaitChild(@intCast(releaser), 0);
+        }
+    });
+}
+
+test "process blocked in flock can be terminated by SIGKILL" {
+    try createFile();
+    defer deleteFile();
+
+    const fd = try openFile(.{ .ACCMODE = .RDWR });
+    defer closeFd(fd);
+    try expectFlockSuccess(fd, LOCK_EX);
+
+    const child = forkLocker(LOCK_EX, null, fd);
+    try testing.expect(child > 0);
+
+    sleepMs(50);
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.kill(child, .KILL),
+    ));
+    try utest.expectWaitChildSignaled(child, .KILL);
+}
+
+test "process waiting for another flock on the same open file can be terminated" {
+    try createFile();
+    defer deleteFile();
+
+    const holder = try openFile(.{ .ACCMODE = .RDWR });
+    defer closeFd(holder);
+    try expectFlockSuccess(holder, LOCK_EX);
+
+    const fd = try openFile(.{ .ACCMODE = .RDWR });
+    defer closeFd(fd);
+
+    const first = forkFlock(fd, LOCK_EX);
+    try testing.expect(first > 0);
+    sleepMs(50);
+    const second = forkFlock(fd, LOCK_EX);
+    try testing.expect(second > 0);
+    sleepMs(50);
+
+    for ([_]linux.pid_t{ second, first }) |child| {
+        try testing.expectEqual(.SUCCESS, linux.errno(
+            linux.kill(child, .KILL),
+        ));
+        try utest.expectWaitChildSignaled(child, .KILL);
+    }
+}
+
+test "interrupted LOCK_EX lets a waiting LOCK_SH proceed" {
+    try createFile();
+    defer deleteFile();
+
+    const fd = try openFile(.{ .ACCMODE = .RDWR });
+    defer closeFd(fd);
+    try expectFlockSuccess(fd, LOCK_SH);
+
+    const writer = forkLocker(LOCK_EX, null, fd);
+    try testing.expect(writer > 0);
+    sleepMs(50);
+
+    // Blocked but succeeds once the writer is killed.
+    const reader = forkLocker(LOCK_SH, null, fd);
+    try testing.expect(reader > 0);
+    sleepMs(50);
+
+    // Allow the reader to proceed.
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.kill(writer, .KILL)));
+    try utest.expectWaitChildSignaled(writer, .KILL);
+
+    try expectWaitChildTimeout(reader, 0);
+}
+
+// =============================================================
 // Helpers
 // =============================================================
 
@@ -600,6 +724,16 @@ fn forkLocker(op: i32, notify_fd: ?i32, close_fd: ?i32) linux.pid_t {
                 linux.exit_group(3);
             }
         }
+        linux.exit_group(0);
+    }
+    return @intCast(ret);
+}
+
+/// Fork a child that takes a specified lock on the inherited fd.
+fn forkFlock(fd: i32, op: i32) linux.pid_t {
+    const ret = linux.fork();
+    if (ret == 0) {
+        _ = linux.flock(fd, op);
         linux.exit_group(0);
     }
     return @intCast(ret);

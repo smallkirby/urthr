@@ -29,7 +29,7 @@ pub const Table = struct {
 
     /// Mount a filesystem to the specified path.
     pub fn attach(self: *Table, path: Path, filesystem: FileSystem, allocator: Allocator) Error!void {
-        self.lock.lock(.exclusive);
+        self.lock.lock(.exclusive, .uninterruptible);
         defer self.lock.unlock(.exclusive);
 
         if (path.dentry.getInode().ftype != .directory) {
@@ -70,7 +70,7 @@ pub const Table = struct {
     ///
     /// The caller must hold a reference to the root of the mount.
     pub fn detach(self: *Table, mnt: *Mount, allocator: Allocator) Error!void {
-        self.lock.lock(.exclusive);
+        self.lock.lock(.exclusive, .uninterruptible);
         defer self.lock.unlock(.exclusive);
 
         // The mount itself and the caller must be the only references.
@@ -91,7 +91,7 @@ pub const Table = struct {
 
     /// Sync all the mounted filesystems.
     pub fn syncAll(self: *Table) Error!void {
-        self.lock.lock(.shared);
+        self.lock.lock(.shared, .uninterruptible);
         defer self.lock.unlock(.shared);
 
         var result: Error!void = {};
@@ -109,7 +109,7 @@ pub const Table = struct {
     /// Decrements the reference to `path` and returns a new path with reference.
     /// nop if the path is not a mount point.
     pub fn followDown(self: *Table, path: Path) Path {
-        self.lock.lock(.shared);
+        self.lock.lock(.shared, .uninterruptible);
         const mnt = path.dentry.mount orelse {
             self.lock.unlock(.shared);
             return path;

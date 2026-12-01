@@ -295,7 +295,7 @@ pub fn unref(self: *Self) void {
     const prev = self.refcnt.fetchSub(1, .acq_rel);
     rtt.expect(prev != 0);
     if (prev == 1) {
-        self.flock.unlock(&self.inode().user_lock);
+        self.flock.release(&self.inode().user_lock);
         self.ops.close(self.ctx, self.allocator);
         self.path.dentry.unref();
         self.allocator.destroy(self);
