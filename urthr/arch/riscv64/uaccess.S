@@ -6,7 +6,7 @@
 .global __uaccess_copy_faultable_begin
 .global __uaccess_copy_faultable_end
 
-// __uaccess_copy(dst: [*]u8, src: [*]const u8, len: usize) usize
+// __uaccess_copy(dst: [*]allowzero u8, src: [*]allowzero const u8, len: usize) usize
 .balign 4
 __uaccess_copy_faultable_begin:
 .global __uaccess_copy

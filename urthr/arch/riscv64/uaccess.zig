@@ -3,7 +3,7 @@
 /// Copies data between user and kernel memory.
 ///
 /// Returns the number of bytes that could not be copied.
-extern fn __uaccess_copy(dst: [*]u8, src: [*]const u8, len: usize) usize;
+extern fn __uaccess_copy(dst: [*]allowzero u8, src: [*]allowzero const u8, len: usize) usize;
 
 /// Start of the faultable instruction region.
 extern const __uaccess_copy_faultable_begin: *void;
@@ -15,7 +15,7 @@ extern const __uaccess_copy_fixup: *void;
 /// Copy the given length of bytes from the source to the destination buffer.
 ///
 /// Returns the number of bytes that could not be copied.
-pub fn copy(dst: [*]u8, src: [*]const u8, len: usize) usize {
+pub fn copy(dst: [*]allowzero u8, src: [*]allowzero const u8, len: usize) usize {
     return __uaccess_copy(dst, src, len);
 }
 

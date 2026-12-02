@@ -6,6 +6,9 @@ pub const Error = error{Fault};
 
 /// Check if the given virtual address range is entirely within the user space.
 ///
+/// This function does not check if the address is actually mapped or accessible.
+/// Instead, it just checks if the range falls within the known valid user-space range.
+///
 /// A zero-length range is always reported as valid.
 pub fn accessOk(uaddr: usize, len: usize) bool {
     if (len == 0) return true;
@@ -25,7 +28,7 @@ pub fn copyFromUser(dst: []u8, uaddr: anytype) Error!void {
 
     const remaining = arch.uaccess.copy(
         dst.ptr,
-        @as([*]const u8, @ptrFromInt(up)),
+        @as([*]allowzero const u8, @ptrFromInt(up)),
         dst.len,
     );
     if (remaining != 0) return Error.Fault;
@@ -41,7 +44,7 @@ pub fn copyToUser(uaddr: anytype, src: []const u8) Error!void {
     if (src.len == 0) return;
 
     const remaining = arch.uaccess.copy(
-        @as([*]u8, @ptrFromInt(up)),
+        @as([*]allowzero u8, @ptrFromInt(up)),
         src.ptr,
         src.len,
     );
@@ -56,8 +59,8 @@ pub fn copy(dst: anytype, src: anytype, len: usize) Error!void {
     const saddr = userAddress(src);
 
     const remaining = arch.uaccess.copy(
-        @as([*]u8, @ptrFromInt(daddr)),
-        @as([*]const u8, @ptrFromInt(saddr)),
+        @as([*]allowzero u8, @ptrFromInt(daddr)),
+        @as([*]allowzero const u8, @ptrFromInt(saddr)),
         len,
     );
     if (remaining != 0) return Error.Fault;

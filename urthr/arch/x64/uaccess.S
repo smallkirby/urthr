@@ -6,7 +6,7 @@
 .balign 16
 __uaccess_copy_faultable_begin:
 
-// __uaccess_copy(dst: [*]u8, src: [*]const u8, len: usize) usize
+// __uaccess_copy(dst: [*]allowzero u8, src: [*]allowzero const u8, len: usize) usize
 .global __uaccess_copy
 __uaccess_copy:
   movq %rdx, %rcx
