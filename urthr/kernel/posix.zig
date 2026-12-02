@@ -135,6 +135,8 @@ pub const ErrorEnum = enum(i64) {
     eafnosupport = -97,
     /// Address already in use.
     addrinuse = -98,
+    /// Address not available.
+    addrnotavail = -99,
     /// Socket is not connected.
     notconn = -107,
     /// Operation timed out.

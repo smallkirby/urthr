@@ -592,8 +592,261 @@ pub fn sysGetSockOpt(fd: usize, level: SockOptLevel, optname: i32, optval: ?*ali
 }
 
 // =============================================================
+// ioctl
+
+/// ioctl on a socket file.
+pub fn ioctl(_: *fs.File, request: u64, arg: usize) ReturnType {
+    const req: SioReq = @fromBackingInt(@truncate(request));
+    return switch (req) {
+        .gifconf,
+        => ifConf(arg),
+
+        // Get-family.
+        .gifname,
+        .gifflags,
+        .gifaddr,
+        .gifbrdaddr,
+        .gifnetmask,
+        .gifmtu,
+        .gifhwaddr,
+        .gifindex,
+        => ifGet(req, arg),
+
+        // Not implemented, or not supported.
+        _ => .err(.notty),
+    };
+}
+
+/// Get information of the single network interface.
+fn ifGet(req: SioReq, arg: usize) ReturnType {
+    var ifr = uaccess.getUser(IfReq, arg) catch {
+        return .err(.fault);
+    };
+
+    // Find the target device by its index or its name.
+    const dev = outer: {
+        const dev = if (req == .gifname)
+            findByIndex(ifr.data.ifindex)
+        else blk: {
+            ifr.name[ifr.name.len - 1] = 0;
+            break :blk urd.net.findByName(std.mem.sliceTo(&ifr.name, 0));
+        };
+        break :outer dev orelse return .err(.nodev);
+    };
+
+    // Process the request.
+    switch (req) {
+        .gifname => ifr.name = dev.name,
+        .gifindex => ifr.data.ifindex = @intCast(dev.index),
+        .gifmtu => ifr.data.mtu = dev.mtu,
+        .gifflags => ifr.data.flags = .{
+            .up = dev.flags.up,
+            .broadcast = dev.dev_type == .ether,
+            .loopback = dev.dev_type == .loopback,
+            .running = dev.flags.up,
+        },
+        .gifhwaddr => {
+            var hwaddr: IfReq.HwAddr = .{
+                .family = switch (dev.dev_type) {
+                    .ether => .ether,
+                    .loopback => .loopback,
+                },
+            };
+            const addr = dev.getAddr();
+            const len = @min(addr.len, hwaddr.data.len);
+            @memcpy(hwaddr.data[0..len], addr[0..len]);
+            ifr.data.hwaddr = hwaddr;
+        },
+        .gifaddr, .gifnetmask, .gifbrdaddr => {
+            const ipif = getIpInterface(dev) orelse {
+                return .err(.addrnotavail);
+            };
+            const addr: urd.net.ip.IpAddr = switch (req) {
+                .gifaddr => ipif.unicast,
+                .gifnetmask => ipif.netmask,
+                .gifbrdaddr => if (dev.dev_type == .loopback) .any else ipif.broadcast,
+                else => unreachable,
+            };
+            ifr.data.addr = .fromIpv4(addr);
+        },
+        else => unreachable,
+    }
+
+    uaccess.putUser(IfReq, arg, ifr) catch {
+        return .err(.fault);
+    };
+
+    return .success(0);
+}
+
+/// List the IPv4 network interfaces.
+fn ifConf(arg: usize) ReturnType {
+    var conf = uaccess.getUser(IfConf, arg) catch {
+        return .err(.fault);
+    };
+    if (conf.buf != 0 and conf.len < 0) {
+        return .err(.inval);
+    }
+
+    var entries: [max_ifconf_entries]urd.net.AddrEntry = undefined;
+    const total = urd.net.listIpv4Addrs(&entries);
+
+    if (conf.buf == 0) {
+        // Only the required length to receive all interfaces is reported.
+        conf.len = @intCast(total * @sizeOf(IfReq));
+    } else {
+        // Fill the buffer with the interface entries.
+        const num: usize = @min(total, entries.len, @as(usize, @intCast(conf.len)) / @sizeOf(IfReq));
+        for (entries[0..num], 0..) |entry, i| {
+            const ifr: IfReq = .{
+                .name = entry.name,
+                .data = .{ .addr = .fromIpv4(entry.addr) },
+            };
+            uaccess.putUser(IfReq, conf.buf +| i * @sizeOf(IfReq), ifr) catch {
+                return .err(.fault);
+            };
+        }
+        conf.len = @intCast(num * @sizeOf(IfReq));
+    }
+
+    uaccess.putUser(IfConf, arg, conf) catch {
+        return .err(.fault);
+    };
+
+    return .success(0);
+}
+
+/// Get the IPv4 interface of the device.
+///
+/// Returns null if the device has no IPv4 interface to which unicast address is assigned.
+fn getIpInterface(dev: *const urd.net.Device) ?*urd.net.ip.Interface {
+    const iface = dev.findInterface(.ipv4) orelse return null;
+    const ipif = urd.net.ip.Interface.downcast(iface);
+    return if (ipif.unicast.eql(.any)) null else ipif;
+}
+
+/// Find the network device by its index.
+fn findByIndex(index: i32) ?*urd.net.Device {
+    return urd.net.findByIndex(std.math.cast(usize, index) orelse return null);
+}
+
+/// Socket I/O control request type.
+const SioReq = enum(u32) {
+    /// Get the interface name of the index.
+    gifname = 0x8910,
+    /// Get the list of interface addresses.
+    gifconf = 0x8912,
+    /// Get the active flag word of the device.
+    gifflags = 0x8913,
+    /// Get the address of the device.
+    gifaddr = 0x8915,
+    /// Get the broadcast address for a device.
+    gifbrdaddr = 0x8919,
+    /// Get the network mask for a device.
+    gifnetmask = 0x891B,
+    /// Get the MTU of a device.
+    gifmtu = 0x8921,
+    /// Get the hardware address of a device.
+    gifhwaddr = 0x8927,
+    /// Retrieve the interface index of the interface.
+    gifindex = 0x8933,
+
+    _,
+};
+
+/// POSIX compliant `struct ifreq`
+const IfReq = extern struct {
+    /// Interface name.
+    name: [ifname_size]u8,
+    /// Request-specific data.
+    data: extern union {
+        /// Socket address.
+        addr: SockAddr,
+        /// HW address.
+        hwaddr: HwAddr,
+        /// Flags.
+        flags: Flags,
+        /// Interface index.
+        ifindex: i32,
+        /// MTU.
+        mtu: i32,
+
+        /// Defines the size of the union.
+        __size: [24]u8,
+    },
+
+    /// Hardware address.
+    const HwAddr = extern struct {
+        /// Hardware type.
+        family: HwType,
+        /// Hardware address.
+        data: [14]u8 = @splat(0),
+    };
+
+    /// ARP protocol hardware ID.
+    const HwType = enum(u16) {
+        /// Ethernet 10Mbps.
+        ether = 1,
+        /// Loopback device.
+        loopback = 772,
+
+        _,
+    };
+
+    /// Interface flags.
+    const Flags = packed struct(u16) {
+        /// Interface is up.
+        up: bool = false,
+        /// Broadcast address valid.
+        broadcast: bool = false,
+        /// Turn on debugging.
+        debug: bool = false,
+        /// Is a loopback net.
+        loopback: bool = false,
+        /// Interface has P2P link.
+        p2p: bool = false,
+        /// Avoid use of trailers.
+        no_trailers: bool = false,
+        /// Interface RFC2863 OPER_UP.
+        running: bool = false,
+        /// No ARP protocol.
+        noarp: bool = false,
+        /// Receive all packets.
+        promisc: bool = false,
+        /// Receive all multicast packets.
+        allmulti: bool = false,
+        /// Master of a load balancer.
+        master: bool = false,
+        /// Slave of a load balancer.
+        slave: bool = false,
+        /// Supports multicast.
+        multicast: bool = false,
+        /// Can set media type.
+        portsel: bool = false,
+        /// Auto media select active.
+        automedia: bool = false,
+        /// Dialup device with changing addresses.
+        dynamic: bool = false,
+    };
+};
+
+/// Maximum number of the interfaces reported by SIOCGIFCONF at once.
+const max_ifconf_entries = 8;
+
+/// POSIX compliant `struct ifconf`
+const IfConf = extern struct {
+    /// Size of the buffer in bytes.
+    len: i32,
+    /// User address.
+    buf: usize,
+};
+
+// =============================================================
 // POSIX compliant types
 // =============================================================
+
+/// Maximum size of the interface name, including NULL terminator.
+const ifname_size = 16;
 
 /// Address family.
 const AddressFamily = enum(u16) {
@@ -646,6 +899,14 @@ const SockAddr = extern union {
         /// Reserved.
         zero: [8]u8 = @splat(0),
     },
+
+    /// Construct a socket address from an IPv4 address.
+    pub fn fromIpv4(addr: urd.net.ip.IpAddr) SockAddr {
+        return .{ .ipv4 = .{
+            .port = 0,
+            .addr = addr.toBytes(),
+        } };
+    }
 };
 
 // =============================================================

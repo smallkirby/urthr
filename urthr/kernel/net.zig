@@ -14,6 +14,8 @@ pub const NetBuffer = @import("net/NetBuffer.zig");
 
 /// Registered network device list.
 var device_list: Device.DeviceList = .{};
+/// Interface index allocator.
+var index_allocator: RangeAllocator(256) = .init(256);
 
 /// Packet queue for deferring RX processing.
 var rxq: RxQueue = .{};
@@ -81,6 +83,9 @@ pub const Protocol = enum(u16) {
 pub fn init() (Error || Allocator.Error)!void {
     try arp.cache.init(urd.mem.bin);
 
+    // Index starts from 1.
+    _ = index_allocator.alloc(1) catch unreachable;
+
     // Register the loopback device.
     {
         const lo = try Loopback.new(urd.mem.bin);
@@ -137,7 +142,81 @@ pub fn run() (Error || urd.task.Error)!void {
 
 /// Register a network device.
 pub fn registerDevice(device: *Device) void {
+    // Assign unique index to the I/F.
+    device.index = index_allocator.alloc(1) catch {
+        @panic("Network I/F index allocation failed");
+    };
+
+    // Name the device.
+    nameif(device);
+
     device_list.append(device);
+}
+
+/// Fill the name of the network device based on its type and index.
+fn nameif(device: *Device) void {
+    switch (device.dev_type) {
+        .loopback => {
+            @memcpy(device.name[0..2], "lo");
+        },
+        .ether => {
+            var num: usize = 0;
+            var iter = device_list.iter();
+            while (iter.next()) |d| {
+                if (d.dev_type == .ether) num += 1;
+            }
+            _ = std.fmt.bufPrint(&device.name, "eth{d}", .{num}) catch unreachable;
+        },
+    }
+}
+
+/// Find the registered device with the given name.
+pub fn findByName(name: []const u8) ?*Device {
+    var iter = device_list.iter();
+    return while (iter.next()) |device| {
+        if (std.mem.eql(u8, device.getName(), name)) break device;
+    } else null;
+}
+
+/// Find the registered device with the given interface index.
+pub fn findByIndex(index: usize) ?*Device {
+    var iter = device_list.iter();
+    return while (iter.next()) |device| {
+        if (device.index == index) break device;
+    } else null;
+}
+
+/// IPv4 address assigned to a network device.
+pub const AddrEntry = struct {
+    /// Name of the device.
+    name: [Device.max_name_len]u8,
+    /// Unicast address.
+    addr: ip.IpAddr,
+};
+
+/// Enumerate the IPv4 addresses assigned to the registered devices.
+///
+/// Returns the total number of the addresses, which can be larger than the output size.
+pub fn listIpv4Addrs(out: []AddrEntry) usize {
+    var count: usize = 0;
+    var iter = device_list.iter();
+    while (iter.next()) |device| {
+        const iface = device.findInterface(.ipv4) orelse {
+            continue;
+        };
+        const ipif = ip.Interface.downcast(iface);
+        if (ipif.unicast.eql(.any)) {
+            continue;
+        }
+
+        if (count < out.len) out[count] = .{
+            .name = device.name,
+            .addr = ipif.unicast,
+        };
+        count += 1;
+    }
+
+    return count;
 }
 
 const CmpInterfaceFn = *const fn (*const Interface, *const anyopaque) bool;
@@ -290,6 +369,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const log = std.log.scoped(.net);
 const common = @import("common");
+const RangeAllocator = common.mem.RangeAllocator;
 const bits = common.bits;
 const urd = @import("urthr");
 

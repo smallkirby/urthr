@@ -31,11 +31,17 @@ netif: Interface.InterfaceList = .{},
 /// Interrupt vector number for the device.
 irq: ?urd.exception.Vector = null,
 
+/// Zero-padded interface name.
+name: [max_name_len]u8 = @splat(0),
+/// Unique interface index.
+index: usize = 0,
 /// List head for linking network devices.
 list_head: DeviceList.Head = .{},
 
 /// Maximum length of the device address.
 pub const max_addr_len = 32;
+/// Maximum string length of the interface name, including NULL terminator.
+pub const max_name_len = 16;
 
 /// List type of network devices.
 pub const DeviceList = common.typing.InlineDoublyLinkedList(Self, "list_head");
@@ -94,6 +100,11 @@ pub const Vtable = struct {
     /// Called after the consumer has finished processing the packet.
     releaseRxBuf: ?*const fn (device: *Self, handle: usize) void = null,
 };
+
+/// Return the interface name.
+pub fn getName(self: *const Self) []const u8 {
+    return std.mem.sliceTo(&self.name, 0);
+}
 
 /// Link up the device.
 pub fn open(self: *Self) net.Error!void {
@@ -181,6 +192,7 @@ pub fn getBroadcastAddr(self: *const Self) []const u8 {
 // Imports
 // =============================================================
 
+const std = @import("std");
 const common = @import("common");
 const urd = @import("urthr");
 const exception = urd.exception;

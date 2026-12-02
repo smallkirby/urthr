@@ -94,6 +94,11 @@ pub fn sysIoctl(fd: i32, request: u64, arg: usize) ReturnType {
     const file = getFile(fd) orelse return .err(.badf);
     defer file.unref();
 
+    // Call dedicated ioctl handler for sockets.
+    if (file.getType() == .socket) {
+        return urd.posix.net.ioctl(file, request, arg);
+    }
+
     const result = file.ioctl(
         request,
         arg,
