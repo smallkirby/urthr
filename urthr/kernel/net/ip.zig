@@ -100,6 +100,30 @@ pub const IpAddr = extern struct {
         return .{ ._value = (@as(Inner, self._value) & @as(Inner, netmask._value)) | ~@as(Inner, netmask._value) };
     }
 
+    /// Get the default netmask of the address based on its class.
+    ///
+    /// Returns null if the address is neither of class A, B nor C.
+    pub fn classfulNetmask(self: IpAddr) ?IpAddr {
+        if (self.eql(.any)) return .any;
+
+        return switch (self._value[0]) {
+            // Class A.
+            0...127 => .{ ._value = .{ 255, 0, 0, 0 } },
+            // Class B.
+            128...191 => .{ ._value = .{ 255, 255, 0, 0 } },
+            // Class C.
+            192...223 => .{ ._value = .{ 255, 255, 255, 0 } },
+
+            else => null,
+        };
+    }
+
+    /// Check if the address is a valid netmask.
+    pub fn isValidNetmask(self: IpAddr) bool {
+        const host_bits = ~std.mem.readInt(u32, &self._value, .big);
+        return host_bits & (host_bits +% 1) == 0;
+    }
+
     /// Check equality with another IP address.
     pub fn eql(self: IpAddr, other: IpAddr) bool {
         return std.meta.eql(self._value, other._value);
@@ -167,11 +191,68 @@ pub const Interface = struct {
         return @fieldParentPtr("base", iface);
     }
 
-    /// Update the interface configuration.
-    pub fn update(self: *Interface, unicast: IpAddr, netmask: IpAddr) void {
+    /// Set the unicast address of this interface.
+    ///
+    /// The netmask is reset to the one guessed from the address class.
+    /// When `.any` is given, removes the address.
+    pub fn setAddr(self: *Interface, addr: IpAddr) net.Error!void {
+        // Address does not change.
+        if (self.unicast.eql(addr)) return;
+
+        const netmask = addr.classfulNetmask() orelse {
+            return net.Error.InvalidAddress;
+        };
+        try self.reconfigure(
+            addr,
+            netmask,
+            addr.getDirectedBroadcast(netmask),
+        );
+    }
+
+    /// Set the netmask of this interface.
+    ///
+    /// The broadcast address is updated unless it has been set to a non-default value.
+    pub fn setNetmask(self: *Interface, netmask: IpAddr) net.Error!void {
+        if (!netmask.isValidNetmask()) {
+            return net.Error.InvalidAddress;
+        }
+        if (self.netmask.eql(netmask)) {
+            return;
+        }
+
+        // Calculate new broadcast address if the current address is the default one.
+        const default_brd = self.unicast.getDirectedBroadcast(self.netmask);
+        const broadcast = if (self.broadcast.eql(default_brd))
+            self.unicast.getDirectedBroadcast(netmask)
+        else
+            self.broadcast;
+
+        // Purge existing routes and apply the new configuration.
+        try self.reconfigure(
+            self.unicast,
+            netmask,
+            broadcast,
+        );
+    }
+
+    /// Set the broadcast address of this interface.
+    pub fn setBroadcast(self: *Interface, broadcast: IpAddr) void {
+        self.broadcast = broadcast;
+    }
+
+    /// Apply the new address configuration.
+    ///
+    /// All routes of the interface are dropped, then the route to the directly connected subnet is added.
+    fn reconfigure(self: *Interface, unicast: IpAddr, netmask: IpAddr, broadcast: IpAddr) net.Error!void {
+        routePurge(&self.base);
+
         self.unicast = unicast;
         self.netmask = netmask;
-        self.broadcast = unicast.getDirectedBroadcast(netmask);
+        self.broadcast = broadcast;
+
+        if (!unicast.eql(.any)) {
+            try self.addRoute(unicast.subnet(netmask), netmask, .any);
+        }
     }
 };
 
@@ -329,10 +410,14 @@ pub fn output(src: IpAddr, dest: IpAddr, prot: Protocol, buf: *NetBuffer) net.Er
 }
 
 /// Update the network configuration of the interface.
-pub fn updateConfig(iface: *net.Interface, unicast: IpAddr, netmask: IpAddr) void {
+pub fn updateConfig(iface: *net.Interface, unicast: IpAddr, netmask: IpAddr) net.Error!void {
     rtt.expectEqual(.ipv4, iface.family);
     const ipif = Interface.downcast(iface);
-    ipif.update(unicast, netmask);
+    try ipif.reconfigure(
+        unicast,
+        netmask,
+        unicast.getDirectedBroadcast(netmask),
+    );
 }
 
 /// Generate a random ID.
@@ -349,9 +434,11 @@ fn getIdentification() u16 {
 
 /// A list of registered routes.
 var routes: std.array_list.Aligned(Route, null) = .empty;
+/// Lock to protect the list of routes.
+var routes_lock: SpinLock = .{};
 
 /// Represents a network routing entry that defines how packets should be forwarded.
-const Route = struct {
+pub const Route = struct {
     /// Network address.
     ///
     /// .any indicates a default gateway.
@@ -367,31 +454,76 @@ const Route = struct {
 };
 
 /// Add a routing entry.
-pub fn routeAdd(network: IpAddr, netmask: IpAddr, gateway: IpAddr, iface: *net.Interface) Allocator.Error!void {
+///
+/// Returns `Error.Duplicated` if the identical entry already exists.
+pub fn routeAdd(network: IpAddr, netmask: IpAddr, gateway: IpAddr, iface: *net.Interface) net.Error!void {
     rtt.expectEqual(.ipv4, iface.family);
     const ipif = Interface.downcast(iface);
 
-    const allocator = urd.mem.bin;
-    const route = try allocator.create(Route);
-    errdefer allocator.destroy(route);
+    const ie = routes_lock.lockDisableIrq();
+    defer routes_lock.unlockRestoreIrq(ie);
 
-    route.* = .{
+    for (routes.items) |route| {
+        if (route.iface == ipif and
+            route.network.eql(network) and
+            route.netmask.eql(netmask) and
+            route.gateway.eql(gateway))
+        {
+            return net.Error.Duplicated;
+        }
+    }
+
+    try routes.append(urd.mem.bin, .{
         .network = network,
         .netmask = netmask,
         .gateway = gateway,
         .iface = ipif,
-    };
+    });
+}
 
-    try routes.append(allocator, route.*);
+/// Delete the routing entry.
+///
+/// `gateway` and `iface` are used to select the entry only when given.
+///
+/// Returns `Error.NotFound` if no entry matches.
+pub fn routeDelete(network: IpAddr, netmask: IpAddr, gateway: ?IpAddr, iface: ?*net.Interface) net.Error!void {
+    const ie = routes_lock.lockDisableIrq();
+    defer routes_lock.unlockRestoreIrq(ie);
+
+    for (routes.items, 0..) |route, i| {
+        if (route.network.eql(network) and
+            route.netmask.eql(netmask) and
+            (gateway == null or route.gateway.eql(gateway.?)) and
+            (iface == null or &route.iface.base == iface.?))
+        {
+            _ = routes.orderedRemove(i);
+            return;
+        }
+    } else return net.Error.NotFound;
+}
+
+/// Delete all routing entries of the interface.
+fn routePurge(iface: *net.Interface) void {
+    const ie = routes_lock.lockDisableIrq();
+    defer routes_lock.unlockRestoreIrq(ie);
+
+    var i: usize = 0;
+    while (i < routes.items.len) {
+        if (&routes.items[i].iface.base == iface) {
+            _ = routes.orderedRemove(i);
+        } else i += 1;
+    }
 }
 
 /// Lookup the routing entry for the given destination IP address.
 ///
 /// If multiple entries match the destination, the one with the longest prefix is selected.
-pub fn routeLookup(dest: IpAddr) ?*Route {
-    var ret: ?*Route = null;
+pub fn routeLookup(dest: IpAddr) ?Route {
+    const ie = routes_lock.lockDisableIrq();
+    defer routes_lock.unlockRestoreIrq(ie);
 
-    for (routes.items) |*route| {
+    var ret: ?Route = null;
+    for (routes.items) |route| {
         // Don't send limited broadcast via loopback device.
         if (dest.eql(.limited_broadcast)) {
             const device = route.iface.base.device orelse continue;
@@ -551,3 +683,4 @@ const util = common.util;
 const urd = @import("urthr");
 const net = urd.net;
 const NetBuffer = @import("NetBuffer.zig");
+const SpinLock = urd.sync.SpinLock;

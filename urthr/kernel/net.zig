@@ -51,6 +51,8 @@ pub const Error = error{
     BrokenPipe,
     /// A blocking operation was interrupted.
     Interrupted,
+    /// Requested entity does not exist.
+    NotFound,
 };
 
 /// Network protocols.
@@ -132,7 +134,7 @@ pub fn run() (Error || urd.task.Error)!void {
                 );
 
                 // Update the interface configuration.
-                ip.updateConfig(iface, result.yip, result.subnet_mask);
+                try ip.updateConfig(iface, result.yip, result.subnet_mask);
                 // Update the default route to use the gateway.
                 try ip.routeAdd(.any, .any, result.router, iface);
             }

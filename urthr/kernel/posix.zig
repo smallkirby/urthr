@@ -137,6 +137,8 @@ pub const ErrorEnum = enum(i64) {
     addrinuse = -98,
     /// Address not available.
     addrnotavail = -99,
+    /// Network unreachable.
+    netunreach = -101,
     /// Socket is not connected.
     notconn = -107,
     /// Operation timed out.

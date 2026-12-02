@@ -598,8 +598,16 @@ pub fn sysGetSockOpt(fd: usize, level: SockOptLevel, optname: i32, optval: ?*ali
 pub fn ioctl(_: *fs.File, request: u64, arg: usize) ReturnType {
     const req: SioReq = @fromBackingInt(@truncate(request));
     return switch (req) {
+        // Enumeration.
         .gifconf,
         => ifConf(arg),
+
+        // Set-family.
+        .sifflags,
+        .sifaddr,
+        .sifbrdaddr,
+        .sifnetmask,
+        => ifSet(req, arg),
 
         // Get-family.
         .gifname,
@@ -611,6 +619,11 @@ pub fn ioctl(_: *fs.File, request: u64, arg: usize) ReturnType {
         .gifhwaddr,
         .gifindex,
         => ifGet(req, arg),
+
+        // Route modification.
+        .addrt,
+        .delrt,
+        => rtModify(req, arg),
 
         // Not implemented, or not supported.
         _ => .err(.notty),
@@ -679,6 +692,144 @@ fn ifGet(req: SioReq, arg: usize) ReturnType {
     return .success(0);
 }
 
+/// Set configuration of the single network interface.
+fn ifSet(req: SioReq, arg: usize) ReturnType {
+    if (!isPrivileged()) {
+        return .err(.perm);
+    }
+
+    var ifr = uaccess.getUser(IfReq, arg) catch {
+        return .err(.fault);
+    };
+    ifr.name[ifr.name.len - 1] = 0;
+
+    // Find the target device by its name.
+    const dev = net.findByName(std.mem.sliceTo(&ifr.name, 0)) orelse {
+        return .err(.nodev);
+    };
+
+    // Set flags. Only limited fields are supported for now.
+    if (req == .sifflags) {
+        dev.setState(ifr.data.flags.up);
+        return .success(0);
+    }
+
+    // Address-family requests.
+    if (ifr.data.addr.general.family != .inet) {
+        return .err(.inval);
+    }
+    const iface = dev.findInterface(.ipv4) orelse {
+        return .err(.addrnotavail);
+    };
+    const ipif = net.ip.Interface.downcast(iface);
+
+    const addr: IpAddr = .from(&ifr.data.addr.ipv4.addr);
+    const result: net.Error!void = switch (req) {
+        .sifaddr => ipif.setAddr(addr),
+        .sifnetmask => ipif.setNetmask(addr),
+        .sifbrdaddr => ipif.setBroadcast(addr),
+        else => unreachable,
+    };
+    result catch |err| return mapError(err);
+
+    return .success(0);
+}
+
+/// Add or delete a routing table entry.
+fn rtModify(req: SioReq, arg: usize) ReturnType {
+    if (!isPrivileged()) {
+        return .err(.perm);
+    }
+
+    const rt = uaccess.getUser(RtEntry, arg) catch {
+        return .err(.fault);
+    };
+    if (rt.dst.general.family != .inet) {
+        return .err(.eafnosupport);
+    }
+
+    // Parse network, netmask, and gateway given by user.
+    const network: IpAddr = .from(&rt.dst.ipv4.addr);
+    const netmask: IpAddr = if (rt.flags.host)
+        .limited_broadcast
+    else if (rt.genmask.general.family == .inet)
+        .from(&rt.genmask.ipv4.addr)
+    else if (@backingInt(rt.genmask.general.family) == 0 and
+        IpAddr.from(&rt.genmask.ipv4.addr).eql(.any))
+        .any // default gateway
+    else
+        return .err(.eafnosupport);
+
+    if (!netmask.isValidNetmask() or !network.subnet(netmask).eql(network)) {
+        return .err(.inval);
+    }
+
+    const gateway: IpAddr = if (rt.gateway.general.family == .inet)
+        .from(&rt.gateway.ipv4.addr)
+    else
+        .any;
+    const has_gateway = !gateway.eql(.any);
+
+    // Select the interface.
+    const ipif: ?*net.ip.Interface = blk: {
+        // Select by the given device name.
+        if (rt.dev != 0) {
+            var buf: [ifname_size]u8 = undefined;
+            const name = uaccess.copyString(&buf, rt.dev) catch {
+                return .err(.fault);
+            };
+            const dev = net.findByName(name) orelse {
+                return .err(.nodev);
+            };
+            const iface = dev.findInterface(.ipv4) orelse {
+                return .err(.nodev);
+            };
+            break :blk net.ip.Interface.downcast(iface);
+        }
+
+        // Selection of interface is not mandatory for deletion.
+        if (req == .delrt) break :blk null;
+
+        // Use the interface bound to the gateway.
+        if (!has_gateway) {
+            return .err(.nodev);
+        }
+        break :blk net.ip.ifaceLookup(gateway) orelse return .err(.netunreach);
+    };
+
+    switch (req) {
+        .addrt => {
+            // The gateway must be directly reachable from the interface.
+            const iface = ipif.?;
+            const gw_subnet = gateway.subnet(iface.netmask);
+            const iface_subnet = iface.unicast.subnet(iface.netmask);
+            if (has_gateway and
+                (iface.unicast.eql(.any) or !gw_subnet.eql(iface_subnet)))
+            {
+                return .err(.netunreach);
+            }
+
+            net.ip.routeAdd(
+                network,
+                netmask,
+                gateway,
+                &iface.base,
+            ) catch |err| return mapError(err);
+        },
+
+        .delrt => net.ip.routeDelete(
+            network,
+            netmask,
+            if (has_gateway) gateway else null,
+            if (ipif) |i| &i.base else null,
+        ) catch |err| return mapError(err),
+
+        else => unreachable,
+    }
+
+    return .success(0);
+}
+
 /// List the IPv4 network interfaces.
 fn ifConf(arg: usize) ReturnType {
     var conf = uaccess.getUser(IfConf, arg) catch {
@@ -688,8 +839,8 @@ fn ifConf(arg: usize) ReturnType {
         return .err(.inval);
     }
 
-    var entries: [max_ifconf_entries]urd.net.AddrEntry = undefined;
-    const total = urd.net.listIpv4Addrs(&entries);
+    var entries: [max_ifconf_entries]net.AddrEntry = undefined;
+    const total = net.listIpv4Addrs(&entries);
 
     if (conf.buf == 0) {
         // Only the required length to receive all interfaces is reported.
@@ -716,34 +867,62 @@ fn ifConf(arg: usize) ReturnType {
     return .success(0);
 }
 
+/// Check if the current process is allowed to change the network configuration.
+fn isPrivileged() bool {
+    return sched.getCurrent().group.getCredential().isPrivileged();
+}
+
 /// Get the IPv4 interface of the device.
 ///
 /// Returns null if the device has no IPv4 interface to which unicast address is assigned.
-fn getIpInterface(dev: *const urd.net.Device) ?*urd.net.ip.Interface {
+fn getIpInterface(dev: *const net.Device) ?*net.ip.Interface {
     const iface = dev.findInterface(.ipv4) orelse return null;
-    const ipif = urd.net.ip.Interface.downcast(iface);
+    const ipif = net.ip.Interface.downcast(iface);
     return if (ipif.unicast.eql(.any)) null else ipif;
 }
 
 /// Find the network device by its index.
-fn findByIndex(index: i32) ?*urd.net.Device {
-    return urd.net.findByIndex(std.math.cast(usize, index) orelse return null);
+fn findByIndex(index: i32) ?*net.Device {
+    return net.findByIndex(std.math.cast(usize, index) orelse return null);
+}
+
+/// Convert the network error to the return value of syscalls.
+fn mapError(err: net.Error) ReturnType {
+    return .err(switch (err) {
+        error.InvalidAddress => .inval,
+        error.OutOfMemory => .nomem,
+        error.Duplicated => .exist,
+        error.NotFound => .srch,
+        else => .io,
+    });
 }
 
 /// Socket I/O control request type.
 const SioReq = enum(u32) {
+    /// Add a routing table entry.
+    addrt = 0x890B,
+    /// Delete a routing table entry.
+    delrt = 0x890C,
     /// Get the interface name of the index.
     gifname = 0x8910,
     /// Get the list of interface addresses.
     gifconf = 0x8912,
     /// Get the active flag word of the device.
     gifflags = 0x8913,
+    /// Set the active flag word of the device.
+    sifflags = 0x8914,
     /// Get the address of the device.
     gifaddr = 0x8915,
+    /// Set the address of the device.
+    sifaddr = 0x8916,
     /// Get the broadcast address for a device.
     gifbrdaddr = 0x8919,
+    /// Set the broadcast address for a device.
+    sifbrdaddr = 0x891A,
     /// Get the network mask for a device.
     gifnetmask = 0x891B,
+    /// Set the network mask for a device.
+    sifnetmask = 0x891C,
     /// Get the MTU of a device.
     gifmtu = 0x8921,
     /// Get the hardware address of a device.
@@ -830,6 +1009,48 @@ const IfReq = extern struct {
     };
 };
 
+/// Linux compliant `struct rtentry`
+const RtEntry = extern struct {
+    /// Padding.
+    _pad1: usize,
+    /// Destination network.
+    dst: SockAddr,
+    /// Gateway address.
+    gateway: SockAddr,
+    /// Netmask of the destination.
+    genmask: SockAddr,
+    /// Route flags.
+    flags: Flags,
+    /// Padding.
+    _pad2: i16,
+    /// Padding.
+    _pad3: usize,
+    /// Padding.
+    _pad4: usize,
+    /// Route metric.
+    metric: i16,
+    /// User address of the NULL-terminated name of the interface.
+    dev: usize,
+    /// MTU of the route.
+    mtu: usize,
+    /// TCP window clamping of the route.
+    window: usize,
+    /// Initial RTT.
+    irtt: u16,
+
+    /// Route flags.
+    const Flags = packed struct(u16) {
+        /// Route is usable.
+        up: bool,
+        /// Destination is a gateway.
+        gateway: bool,
+        /// Host entry.
+        host: bool,
+        /// Reserved.
+        _3: u13,
+    };
+};
+
 /// Maximum number of the interfaces reported by SIOCGIFCONF at once.
 const max_ifconf_entries = 8;
 
@@ -901,7 +1122,7 @@ const SockAddr = extern union {
     },
 
     /// Construct a socket address from an IPv4 address.
-    pub fn fromIpv4(addr: urd.net.ip.IpAddr) SockAddr {
+    pub fn fromIpv4(addr: net.ip.IpAddr) SockAddr {
         return .{ .ipv4 = .{
             .port = 0,
             .addr = addr.toBytes(),
@@ -928,6 +1149,8 @@ const std = @import("std");
 const urd = @import("urthr");
 const uaccess = urd.uaccess;
 const fs = urd.fs;
+const net = urd.net;
 const SocketFs = fs.SocketFs;
 const sched = urd.sched;
 const ReturnType = urd.syscall.ReturnType;
+const IpAddr = urd.net.ip.IpAddr;

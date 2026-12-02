@@ -112,13 +112,25 @@ pub fn open(self: *Self) net.Error!void {
         try f(self);
     }
 
-    self.flags.up = true;
+    self.setState(true);
+}
+
+/// Set the device status without performing any additional operations.
+///
+/// A device that is down neither transmits nor receives packets.
+pub fn setState(self: *Self, up: bool) void {
+    self.flags.up = up;
 }
 
 /// Output a packet via the device.
 ///
 /// `dest` is the destination hardware address to which the packet is sent.
 pub fn output(self: *Self, dest: []const u8, prot: Protocol, buf: *NetBuffer) net.Error!void {
+    // If the I/F is down, reject the transmission.
+    if (!self.flags.up) {
+        return net.Error.Unavailable;
+    }
+
     if (self.vtable.prependHeader) |prepend| {
         try prepend(self, dest, prot, buf);
     }
@@ -172,6 +184,11 @@ pub fn releaseRxBuf(self: *Self, index: usize) void {
 
 /// Process an incoming L2 frame.
 pub fn inputFrame(self: *Self, data: []const u8) void {
+    // If the I/F is down, drop the incoming frame.
+    if (!self.flags.up) {
+        return;
+    }
+
     switch (self.dev_type) {
         .ether => ether.inputFrame(self, data),
         .loopback => {},
