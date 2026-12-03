@@ -369,6 +369,7 @@ pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, _: i32) ReturnType {
         };
         kmsg.namelen = @intCast(bytes.len);
     }
+    kmsg.clen = 0; // no control message supported
     kmsg.flags = 0;
     urd.uaccess.putUser(
         MsgHdr,
