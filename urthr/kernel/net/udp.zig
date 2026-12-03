@@ -270,8 +270,10 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
     };
     return .{
         .len = result.data.len,
-        .addr = result.remote.ip,
-        .port = result.remote.port,
+        .from = .{ .inet = .{
+            .addr = result.remote.ip,
+            .port = result.remote.port,
+        } },
     };
 }
 
@@ -280,11 +282,11 @@ fn sockWrite(desc: usize, buf: []const u8, dest: ?fs.SocketFs.Endpoint, _: bool)
     const sock = sock_table.get(desc);
     rtt.expectEqual(.open, sock.state);
 
-    const remote: Endpoint = if (dest) |d|
-        .{ .ip = d.addr, .port = d.port }
-    else
-        sock.remote;
+    const remote: Endpoint = if (dest) |d| switch (d) {
+        .inet => |inet| .{ .ip = inet.addr, .port = inet.port },
+    } else sock.remote;
     sendto(desc, buf, remote) catch return fs.Error.Unsupported;
+
     return buf.len;
 }
 
@@ -315,18 +317,24 @@ fn sockShutdown(_: usize, _: fs.SocketFs.ShutdownOption) fs.Error!void {
 fn sockRelease(_: usize) void {}
 
 /// Connect a UDP socket to the given remote endpoint.
-fn sockConnect(desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void {
+fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
+    const inet = switch (ep) {
+        .inet => |inet| inet,
+    };
     connect(desc, .{
-        .ip = ip,
-        .port = port,
+        .ip = inet.addr,
+        .port = inet.port,
     }) catch return fs.Error.Unsupported;
 }
 
 /// Bind a UDP socket to the given local endpoint.
-fn sockBind(desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void {
+fn sockBind(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
+    const inet = switch (ep) {
+        .inet => |inet| inet,
+    };
     bind(desc, .{
-        .ip = ip,
-        .port = port,
+        .ip = inet.addr,
+        .port = inet.port,
     }) catch return fs.Error.Unsupported;
 }
 
@@ -354,7 +362,7 @@ fn sockGetEndpoint(desc: usize, host: fs.SocketFs.Host) fs.Error!fs.SocketFs.End
         return fs.Error.NotConnected;
     }
 
-    return .{ .addr = ep.ip, .port = ep.port };
+    return .{ .inet = .{ .addr = ep.ip, .port = ep.port } };
 }
 
 // =============================================================

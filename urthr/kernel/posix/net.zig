@@ -60,28 +60,17 @@ fn installSocket(file: *fs.File, nonblock: bool, cloexec: bool) ReturnType {
 // connect
 
 /// syscall: connect
-pub fn sysConnect(fd: usize, addr: *SockAddr, addrlen: u32) ReturnType {
-    if (addrlen < @sizeOf(SockAddr)) {
-        return .err(.inval);
-    }
+pub fn sysConnect(fd: usize, addr: *const anyopaque, addrlen: u32) ReturnType {
     const file = getFile(fd) catch {
         return .err(.badf);
     };
     defer file.unref();
 
-    var sa = urd.uaccess.getUser(
-        SockAddr,
-        addr,
-    ) catch return .err(.fault);
+    const ep = getSockAddr(addr, addrlen) catch |err| {
+        return mapSockAddrError(err);
+    };
 
-    (switch (sa.general.family) {
-        .inet => SocketFs.connect(
-            file,
-            .from(&sa.ipv4.addr),
-            urd.net.util.fromNetEndian(sa.ipv4.port),
-        ),
-        else => return .err(.inval),
-    }) catch |err| return switch (err) {
+    SocketFs.connect(file, ep) catch |err| return switch (err) {
         fs.Error.NotSocket => .err(.inval),
         fs.Error.ConnectionRefused => .err(.econnrefused),
         fs.Error.Interrupted => .err(.restartsys),
@@ -95,28 +84,17 @@ pub fn sysConnect(fd: usize, addr: *SockAddr, addrlen: u32) ReturnType {
 // bind
 
 /// syscall: bind
-pub fn sysBind(fd: usize, addr: *SockAddr, addrlen: u32) ReturnType {
-    if (addrlen < @sizeOf(SockAddr)) {
-        return .err(.inval);
-    }
+pub fn sysBind(fd: usize, addr: *const anyopaque, addrlen: u32) ReturnType {
     const file = getFile(fd) catch {
         return .err(.badf);
     };
     defer file.unref();
 
-    var sa = urd.uaccess.getUser(
-        SockAddr,
-        addr,
-    ) catch return .err(.fault);
+    const ep = getSockAddr(addr, addrlen) catch |err| {
+        return mapSockAddrError(err);
+    };
 
-    (switch (sa.general.family) {
-        .inet => SocketFs.bind(
-            file,
-            .from(&sa.ipv4.addr),
-            urd.net.util.fromNetEndian(sa.ipv4.port),
-        ),
-        else => return .err(.inval),
-    }) catch |err| return switch (err) {
+    SocketFs.bind(file, ep) catch |err| return switch (err) {
         fs.Error.NotSocket => .err(.inval),
         else => .err(.addrinuse),
     };
@@ -152,12 +130,12 @@ pub fn sysListen(fd: usize, backlog: i32) ReturnType {
 // accept
 
 /// syscall: accept
-pub fn sysAccept(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32) ReturnType {
+pub fn sysAccept(fd: usize, addr: ?*anyopaque, addrlen: ?*align(1) u32) ReturnType {
     return accept(fd, addr, addrlen, .{});
 }
 
 /// syscall: accept4
-pub fn sysAccept4(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32, flags: Accept4Flags) ReturnType {
+pub fn sysAccept4(fd: usize, addr: ?*anyopaque, addrlen: ?*align(1) u32, flags: Accept4Flags) ReturnType {
     if (flags._0 != 0 or flags._12 != 0 or flags._20 != 0) {
         return .err(.inval);
     }
@@ -166,7 +144,7 @@ pub fn sysAccept4(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32,
 }
 
 /// Common implementation of accept.
-fn accept(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32, flags: Accept4Flags) ReturnType {
+fn accept(fd: usize, addr: ?*anyopaque, addrlen: ?*align(1) u32, flags: Accept4Flags) ReturnType {
     const file = getFile(fd) catch return .err(.badf);
     defer file.unref();
 
@@ -212,17 +190,17 @@ const Accept4Flags = packed struct(u32) {
 // getsockname / getpeername
 
 /// syscall: getsockname
-pub fn sysGetSockName(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32) ReturnType {
+pub fn sysGetSockName(fd: usize, addr: ?*anyopaque, addrlen: ?*align(1) u32) ReturnType {
     return getEndpoint(fd, addr, addrlen, .local);
 }
 
 /// syscall: getpeername
-pub fn sysGetPeerName(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32) ReturnType {
+pub fn sysGetPeerName(fd: usize, addr: ?*anyopaque, addrlen: ?*align(1) u32) ReturnType {
     return getEndpoint(fd, addr, addrlen, .remote);
 }
 
 /// Common implementation of getsockname and getpeername.
-fn getEndpoint(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32, host: SocketFs.Host) ReturnType {
+fn getEndpoint(fd: usize, addr: ?*anyopaque, addrlen: ?*align(1) u32, host: SocketFs.Host) ReturnType {
     const file = getFile(fd) catch return .err(.badf);
     defer file.unref();
 
@@ -244,28 +222,11 @@ fn getEndpoint(fd: usize, addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32, ho
     return .success(0);
 }
 
-/// Write the endpoint information to the user buffer.
-fn putSockAddr(addr: ?*align(1) SockAddr, addrlen: ?*align(1) u32, ep: SocketFs.Endpoint) uaccess.Error!void {
-    const sa = addr orelse return;
-    const lenp = addrlen orelse return error.Fault;
-
-    const cap = try uaccess.getUser(u32, lenp);
-    const ksa: SockAddr = .{ .ipv4 = .{
-        .port = urd.net.util.toNetEndian(ep.port),
-        .addr = ep.addr.toBytes(),
-    } };
-    try uaccess.copyToUser(
-        sa,
-        std.mem.asBytes(&ksa)[0..@min(cap, @sizeOf(SockAddr))],
-    );
-    try uaccess.putUser(u32, lenp, @sizeOf(SockAddr));
-}
-
 // =============================================================
 // sendto
 
 /// syscall: sendto
-pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*SockAddr, addrlen: u32) ReturnType {
+pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*const anyopaque, addrlen: u32) ReturnType {
     const file = getFile(fd) catch return .err(.badf);
     defer file.unref();
 
@@ -277,22 +238,12 @@ pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*SockAd
     ) catch return .err(.fault);
 
     // If a destination is explicitly provided, use the address.
-    var kaddr: SockAddr = undefined;
-    const dest: ?SocketFs.Endpoint = if (addr) |sa| blk: {
-        kaddr = urd.uaccess.getUser(
-            SockAddr,
-            sa,
-        ) catch return .err(.fault);
-
-        if (addrlen < @sizeOf(SockAddr) or kaddr.general.family != .inet) {
-            return .err(.inval);
+    const dest: ?SocketFs.Endpoint = if (addr) |sa|
+        getSockAddr(sa, addrlen) catch |err| {
+            return mapSockAddrError(err);
         }
-
-        break :blk .{
-            .addr = .from(&kaddr.ipv4.addr),
-            .port = urd.net.util.fromNetEndian(kaddr.ipv4.port),
-        };
-    } else null;
+    else
+        null;
 
     const written = SocketFs.sendTo(
         file,
@@ -313,7 +264,7 @@ pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*SockAd
 // recvfrom
 
 /// syscall: recvfrom
-pub fn sysRecvFrom(sockfd: usize, buf: [*]u8, len: usize, _: i32, addr: ?*SockAddr, addrlen: ?*u32) ReturnType {
+pub fn sysRecvFrom(sockfd: usize, buf: [*]u8, len: usize, _: i32, addr: ?*anyopaque, addrlen: ?*align(1) u32) ReturnType {
     const file = getFile(sockfd) catch return .err(.badf);
     defer file.unref();
     if (!urd.uaccess.accessOk(@intFromPtr(buf), len)) return .err(.fault);
@@ -333,22 +284,9 @@ pub fn sysRecvFrom(sockfd: usize, buf: [*]u8, len: usize, _: i32, addr: ?*SockAd
     ) catch return .err(.fault);
 
     // Fill in the sender's address if requested.
-    if (addr) |sa| {
-        const ksa: SockAddr = .{ .ipv4 = .{
-            .port = urd.net.util.toNetEndian(result.port),
-            .addr = result.addr.toBytes(),
-        } };
-        urd.uaccess.putUser(
-            SockAddr,
-            sa,
-            ksa,
-        ) catch return .err(.fault);
-        if (addrlen) |al| urd.uaccess.putUser(
-            u32,
-            al,
-            @sizeOf(SockAddr),
-        ) catch return .err(.fault);
-    }
+    putSockAddr(addr, addrlen, result.from) catch {
+        return .err(.fault);
+    };
     return .success(@bitCast(result.len));
 }
 
@@ -369,7 +307,7 @@ const Iovec = extern struct {
 
 /// Message header.
 const MsgHdr = extern struct {
-    name: ?*align(1) SockAddr,
+    name: ?*anyopaque,
     namelen: u32,
     iov: [*]const Iovec,
     iovlen: usize,
@@ -424,16 +362,12 @@ pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, _: i32) ReturnType {
 
     // Fill in the sender's address if requested.
     if (kmsg.name) |addr| {
-        const ksa: SockAddr = .{ .ipv4 = .{
-            .port = urd.net.util.toNetEndian(result.port),
-            .addr = result.addr.toBytes(),
-        } };
-        urd.uaccess.putUser(
-            SockAddr,
-            addr,
-            ksa,
-        ) catch return .err(.fault);
-        kmsg.namelen = @sizeOf(SockAddr);
+        const storage: SockAddrStorage = .from(result.from);
+        const bytes = storage.slice();
+        urd.uaccess.copyToUser(addr, bytes[0..@min(kmsg.namelen, bytes.len)]) catch {
+            return .err(.fault);
+        };
+        kmsg.namelen = @intCast(bytes.len);
     }
     kmsg.flags = 0;
     urd.uaccess.putUser(
@@ -1129,6 +1063,83 @@ const SockAddr = extern union {
         } };
     }
 };
+
+/// Socket address of any family.
+const SockAddrStorage = struct {
+    /// Address data.
+    buf: [@sizeOf(SockAddr)]u8 = undefined,
+    /// Valid length of data in the buffer.
+    len: usize,
+
+    /// Construct a socket address storage from any endpoint.
+    fn from(ep: SocketFs.Endpoint) SockAddrStorage {
+        var self: SockAddrStorage = .{ .len = 0 };
+        switch (ep) {
+            .inet => |inet| self.set(SockAddr{ .ipv4 = .{
+                .port = net.util.toNetEndian(inet.port),
+                .addr = inet.addr.toBytes(),
+            } }),
+        }
+        return self;
+    }
+
+    fn set(self: *SockAddrStorage, sa: anytype) void {
+        const bytes = std.mem.asBytes(&sa);
+        @memcpy(self.buf[0..bytes.len], bytes);
+        self.len = bytes.len;
+    }
+
+    fn slice(self: *const SockAddrStorage) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
+
+/// Errors when reading a socket address from the user.
+const SockAddrError = uaccess.Error || error{InvalidArgument};
+
+/// Read the socket address of `addrlen` bytes from the user address.
+fn getSockAddr(uaddr: *const anyopaque, addrlen: u32) SockAddrError!SocketFs.Endpoint {
+    if (addrlen < @sizeOf(AddressFamily)) {
+        return error.InvalidArgument;
+    }
+
+    switch (try uaccess.getUser(AddressFamily, uaddr)) {
+        .inet => {
+            if (addrlen < @sizeOf(SockAddr)) {
+                return error.InvalidArgument;
+            }
+            const sa = try uaccess.getUser(SockAddr, uaddr);
+            return .{ .inet = .{
+                .addr = .from(&sa.ipv4.addr),
+                .port = net.util.fromNetEndian(sa.ipv4.port),
+            } };
+        },
+        _ => return error.InvalidArgument,
+    }
+}
+
+/// Write the endpoint information to the user buffer.
+///
+/// The address is truncated to the capacity `addrlen`,
+/// and `addrlen` is updated to the actual size of the address.
+fn putSockAddr(addr: ?*anyopaque, addrlen: ?*align(1) u32, ep: SocketFs.Endpoint) uaccess.Error!void {
+    const sa = addr orelse return;
+    const lenp = addrlen orelse return error.Fault;
+
+    const cap = try uaccess.getUser(u32, lenp);
+    const storage: SockAddrStorage = .from(ep);
+    const bytes = storage.slice();
+    try uaccess.copyToUser(sa, bytes[0..@min(cap, bytes.len)]);
+    try uaccess.putUser(u32, lenp, @intCast(bytes.len));
+}
+
+/// Convert the error of reading a socket address.
+fn mapSockAddrError(err: SockAddrError) ReturnType {
+    return switch (err) {
+        error.Fault => .err(.fault),
+        error.InvalidArgument => .err(.inval),
+    };
+}
 
 // =============================================================
 // Internal

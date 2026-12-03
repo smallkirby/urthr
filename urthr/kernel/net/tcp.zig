@@ -1029,8 +1029,10 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
     const remote = sock_table.get(desc).remote;
     return .{
         .len = got.len,
-        .addr = remote.ip,
-        .port = remote.port,
+        .from = .{ .inet = .{
+            .addr = remote.ip,
+            .port = remote.port,
+        } },
     };
 }
 
@@ -1118,15 +1120,15 @@ fn sockGetEndpoint(desc: usize, host: fs.SocketFs.Host) fs.Error!fs.SocketFs.End
     defer sock.unlock();
 
     return switch (host) {
-        .local => .{
+        .local => .{ .inet = .{
             .addr = sock.local.ip,
             .port = sock.local.port,
-        },
+        } },
         .remote => switch (sock.state) {
-            .syn_received, .established, .fin_wait1, .fin_wait2, .close_wait, .closing, .last_ack, .time_wait => .{
+            .syn_received, .established, .fin_wait1, .fin_wait2, .close_wait, .closing, .last_ack, .time_wait => .{ .inet = .{
                 .addr = sock.remote.ip,
                 .port = sock.remote.port,
-            },
+            } },
             else => fs.Error.NotConnected,
         },
     };
@@ -1152,10 +1154,14 @@ fn sockRelease(desc: usize) void {
 }
 
 /// Connect a TCP socket to the given remote endpoint.
-fn sockConnect(desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void {
+fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
+    const inet = switch (ep) {
+        .inet => |inet| inet,
+    };
+
     connect(
         desc,
-        .{ .ip = ip, .port = port },
+        .{ .ip = inet.addr, .port = inet.port },
     ) catch |err| return switch (err) {
         error.Unavailable => fs.Error.ConnectionRefused,
         error.Interrupted => fs.Error.Interrupted,
@@ -1164,10 +1170,14 @@ fn sockConnect(desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void {
 }
 
 /// Bind a TCP socket to the given local endpoint.
-fn sockBind(desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void {
+fn sockBind(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
+    const inet = switch (ep) {
+        .inet => |inet| inet,
+    };
+
     bind(desc, .{
-        .ip = ip,
-        .port = port,
+        .ip = inet.addr,
+        .port = inet.port,
     }) catch return fs.Error.Unsupported;
 }
 

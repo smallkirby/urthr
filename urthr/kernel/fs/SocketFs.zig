@@ -36,9 +36,9 @@ pub const Backend = struct {
     /// Called only once when the file is destroyed.
     release: *const fn (desc: usize) void,
     /// Connect the socket identified by `desc` to the given remote endpoint.
-    connect: *const fn (desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void,
+    connect: *const fn (desc: usize, ep: Endpoint) fs.Error!void,
     /// Bind the socket identified by `desc` to the given local endpoint.
-    bind: *const fn (desc: usize, ip: net.ip.IpAddr, port: u16) fs.Error!void,
+    bind: *const fn (desc: usize, ep: Endpoint) fs.Error!void,
     /// Mark the socket identified by `desc` as listening for incoming connections.
     ///
     /// Accepted connections must be queued up to `qlen` connections.
@@ -51,12 +51,18 @@ pub const Backend = struct {
     getEndpoint: *const fn (desc: usize, host: Host) fs.Error!Endpoint,
 };
 
-/// A remote endpoint address.
-pub const Endpoint = struct {
-    /// Address of the endpoint.
-    addr: net.ip.IpAddr,
-    /// Port of the endpoint.
-    port: u16,
+/// Address of a socket endpoint.
+pub const Endpoint = union(enum) {
+    /// IPv4 endpoint.
+    inet: Inet,
+
+    /// IPv4 address and port.
+    pub const Inet = struct {
+        /// Address of the endpoint.
+        addr: net.ip.IpAddr,
+        /// Port of the endpoint.
+        port: u16,
+    };
 };
 
 /// Host kind.
@@ -71,10 +77,8 @@ pub const Host = enum {
 pub const RecvResult = struct {
     /// Number of bytes received.
     len: usize,
-    /// Address of the endpoint the data was received from.
-    addr: net.ip.IpAddr,
-    /// Port of the endpoint the data was received from.
-    port: u16,
+    /// Endpoint the data was received from.
+    from: Endpoint,
 };
 
 /// Memory allocator.
@@ -146,19 +150,15 @@ pub fn createSocket(self: *Self, backend: *const Backend, desc: usize) fs.Error!
 }
 
 /// Connect the given socket file to the given remote endpoint.
-///
-/// TODO: should not limit the address family to IPv4.
-pub fn connect(file: *fs.File, ip: net.ip.IpAddr, port: u16) fs.Error!void {
+pub fn connect(file: *fs.File, ep: Endpoint) fs.Error!void {
     const ctx = try ctxFromFile(file);
-    return ctx.backend.connect(ctx.desc, ip, port);
+    return ctx.backend.connect(ctx.desc, ep);
 }
 
 /// Bind the given socket file to the given local endpoint.
-///
-/// TODO: should not limit the address family to IPv4.
-pub fn bind(file: *fs.File, ip: net.ip.IpAddr, port: u16) fs.Error!void {
+pub fn bind(file: *fs.File, ep: Endpoint) fs.Error!void {
     const ctx = try ctxFromFile(file);
-    return ctx.backend.bind(ctx.desc, ip, port);
+    return ctx.backend.bind(ctx.desc, ep);
 }
 
 /// Mark the given socket file as listening for incoming connections.
