@@ -1157,6 +1157,7 @@ fn sockRelease(desc: usize) void {
 fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
     const inet = switch (ep) {
         .inet => |inet| inet,
+        else => return fs.Error.InvalidArgument,
     };
 
     connect(
@@ -1173,6 +1174,7 @@ fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
 fn sockBind(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
     const inet = switch (ep) {
         .inet => |inet| inet,
+        else => return fs.Error.InvalidArgument,
     };
 
     bind(desc, .{

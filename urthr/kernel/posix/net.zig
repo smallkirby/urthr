@@ -5,19 +5,20 @@
 
 /// syscall: socket
 pub fn sysSocket(domain: AddressFamily, typ: SockType, protocol: i32) ReturnType {
-    if (protocol != 0) {
-        return .err(.inval);
-    }
-
     // Dispatch to appropriate socket creator based on the domain.
     return switch (domain) {
-        .inet => socketInet(typ),
+        .inet => socketInet(typ, protocol),
+        .packet => socketPacket(typ, protocol),
         else => .err(.eafnosupport),
     };
 }
 
 /// Create an IPv4 socket and return its file descriptor.
-fn socketInet(typ: SockType) ReturnType {
+fn socketInet(typ: SockType, protocol: i32) ReturnType {
+    if (protocol != 0) {
+        return .err(.inval);
+    }
+
     const open: *const fn () urd.net.Error!usize = switch (typ.kind) {
         .stream => urd.net.tcp.open,
         .dgram => urd.net.udp.open,
@@ -30,6 +31,34 @@ fn socketInet(typ: SockType) ReturnType {
     };
 
     const desc = open() catch return .err(.nomem);
+    return createSocket(backend, desc, typ);
+}
+
+/// Create a packet socket and return its file descriptor.
+///
+/// Needs privileged access.
+fn socketPacket(typ: SockType, protocol: i32) ReturnType {
+    if (!isPrivileged()) {
+        return .err(.perm);
+    }
+    if (typ.kind != .dgram) {
+        return .err(.socktnosupport);
+    }
+
+    const pint: u16 = @truncate(@as(u32, @bitCast(protocol)));
+    const ethertype: net.ether.EtherType = @fromBackingInt(net.util.fromNetEndian(pint));
+    const desc = net.packet.open(ethertype) catch {
+        return .err(.nomem);
+    };
+
+    const backend = &net.packet.socket_backend;
+    return createSocket(backend, desc, typ);
+}
+
+// =============================================================
+
+/// Create a socket file for the socket and install it in the file descriptor table.
+fn createSocket(backend: *const SocketFs.Backend, desc: usize, typ: SockType) ReturnType {
     const file = urd.fs.createSocket(backend, desc) catch {
         backend.close(desc);
         backend.release(desc);
@@ -72,6 +101,7 @@ pub fn sysConnect(fd: usize, addr: *const anyopaque, addrlen: u32) ReturnType {
 
     SocketFs.connect(file, ep) catch |err| return switch (err) {
         fs.Error.NotSocket => .err(.inval),
+        fs.Error.InvalidArgument => .err(.inval),
         fs.Error.ConnectionRefused => .err(.econnrefused),
         fs.Error.Interrupted => .err(.restartsys),
         else => .err(.again),
@@ -96,6 +126,8 @@ pub fn sysBind(fd: usize, addr: *const anyopaque, addrlen: u32) ReturnType {
 
     SocketFs.bind(file, ep) catch |err| return switch (err) {
         fs.Error.NotSocket => .err(.inval),
+        fs.Error.InvalidArgument => .err(.inval),
+        fs.Error.NotFound => .err(.nodev),
         else => .err(.addrinuse),
     };
 
@@ -255,6 +287,11 @@ pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*const 
         fs.Error.BadAccess => .err(.badf),
         fs.Error.Unsupported => .err(.opnotsupp),
         fs.Error.BrokenPipe => .err(.pipe),
+        fs.Error.InvalidArgument => .err(.inval),
+        fs.Error.NotFound => .err(.nxio),
+        fs.Error.NetworkDown => .err(.netdown),
+        fs.Error.MessageTooLong => .err(.msgsize),
+        fs.Error.OutOfMemory => .err(.nomem),
         else => .err(.again),
     };
     return .success(@bitCast(written));
@@ -595,10 +632,7 @@ fn ifGet(req: SioReq, arg: usize) ReturnType {
         },
         .gifhwaddr => {
             var hwaddr: IfReq.HwAddr = .{
-                .family = switch (dev.dev_type) {
-                    .ether => .ether,
-                    .loopback => .loopback,
-                },
+                .family = .from(dev.dev_type),
             };
             const addr = dev.getAddr();
             const len = @min(addr.len, hwaddr.data.len);
@@ -905,6 +939,13 @@ const IfReq = extern struct {
         loopback = 772,
 
         _,
+
+        fn from(dev_type: net.Device.Type) HwType {
+            return switch (dev_type) {
+                .ether => .ether,
+                .loopback => .loopback,
+            };
+        }
     };
 
     /// Interface flags.
@@ -1008,6 +1049,8 @@ const ifname_size = 16;
 const AddressFamily = enum(u16) {
     /// IP protocol family.
     inet = 2,
+    /// Low-level packet interface.
+    packet = 17,
 
     _,
 };
@@ -1065,10 +1108,70 @@ const SockAddr = extern union {
     }
 };
 
+/// Link-layer socket address.
+const SockAddrLink = extern struct {
+    /// Address family.
+    family: AddressFamily = .packet,
+    /// Physical-layer protocol in network byte order.
+    protocol: u16,
+    /// Interface index.
+    ifindex: i32,
+    /// ARP hardware type.
+    hatype: IfReq.HwType,
+    /// Packet type.
+    pkttype: PacketType,
+    /// Length of the address.
+    halen: u8,
+    /// Physical-layer address.
+    addr: [8]u8,
+
+    /// Packet type.
+    const PacketType = enum(u8) {
+        /// Destined to this host.
+        host = 0,
+        /// Broadcast to all hosts.
+        broadcast = 1,
+
+        _,
+    };
+
+    /// Convert the link-layer address to kernel representation.
+    fn to(self: SockAddrLink) net.packet.Address {
+        var addr: net.packet.Address = .{
+            .ifindex = std.math.cast(usize, self.ifindex) orelse std.math.maxInt(usize),
+            .protocol = @fromBackingInt(net.util.fromNetEndian(self.protocol)),
+            .hwaddr_len = @min(self.halen, self.addr.len),
+        };
+        @memcpy(addr.hwaddr[0..addr.hwaddr_len], self.addr[0..addr.hwaddr_len]);
+        return addr;
+    }
+
+    /// Convert the link-layer address from kernel representation.
+    fn from(addr: net.packet.Address) SockAddrLink {
+        var sll: SockAddrLink = .{
+            .protocol = net.util.toNetEndian(@backingInt(addr.protocol)),
+            .ifindex = @intCast(addr.ifindex),
+            .hatype = if (addr.dev_type) |t|
+                .from(t)
+            else
+                @fromBackingInt(0),
+            .pkttype = switch (addr.pkttype) {
+                .host => .host,
+                .broadcast => .broadcast,
+            },
+            .halen = 0, // filled later
+            .addr = @splat(0), // filled later
+        };
+        sll.halen = @intCast(@min(addr.hwaddr_len, sll.addr.len));
+        @memcpy(sll.addr[0..sll.halen], addr.hwaddr[0..sll.halen]);
+        return sll;
+    }
+};
+
 /// Socket address of any family.
 const SockAddrStorage = struct {
     /// Address data.
-    buf: [@sizeOf(SockAddr)]u8 = undefined,
+    buf: [@max(@sizeOf(SockAddr), @sizeOf(SockAddrLink))]u8 = undefined,
     /// Valid length of data in the buffer.
     len: usize,
 
@@ -1080,6 +1183,7 @@ const SockAddrStorage = struct {
                 .port = net.util.toNetEndian(inet.port),
                 .addr = inet.addr.toBytes(),
             } }),
+            .packet => |addr| self.set(SockAddrLink.from(addr)),
         }
         return self;
     }
@@ -1114,6 +1218,13 @@ fn getSockAddr(uaddr: *const anyopaque, addrlen: u32) SockAddrError!SocketFs.End
                 .addr = .from(&sa.ipv4.addr),
                 .port = net.util.fromNetEndian(sa.ipv4.port),
             } };
+        },
+        .packet => {
+            if (addrlen < @sizeOf(SockAddrLink)) {
+                return error.InvalidArgument;
+            }
+            const sll = try uaccess.getUser(SockAddrLink, uaddr);
+            return .{ .packet = sll.to() };
         },
         _ => return error.InvalidArgument,
     }

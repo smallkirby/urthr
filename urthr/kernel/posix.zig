@@ -77,6 +77,8 @@ pub const ErrorEnum = enum(i64) {
     intr = -4,
     /// I/O error.
     io = -5,
+    /// No such device or address.
+    nxio = -6,
     /// Too large.
     toobig = -7,
     /// Exec format error.
@@ -127,8 +129,12 @@ pub const ErrorEnum = enum(i64) {
     loop = -40,
     /// Socket operation on non-socket.
     notsock = -88,
+    /// Message too long.
+    msgsize = -90,
     /// Protocol not available.
     noprotoopt = -92,
+    /// Socket type not supported.
+    socktnosupport = -94,
     /// Operation not supported.
     opnotsupp = -95,
     /// Address family not supported.
@@ -137,6 +143,8 @@ pub const ErrorEnum = enum(i64) {
     addrinuse = -98,
     /// Address not available.
     addrnotavail = -99,
+    /// Network is down.
+    netdown = -100,
     /// Network unreachable.
     netunreach = -101,
     /// Socket is not connected.

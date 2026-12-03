@@ -284,6 +284,7 @@ fn sockWrite(desc: usize, buf: []const u8, dest: ?fs.SocketFs.Endpoint, _: bool)
 
     const remote: Endpoint = if (dest) |d| switch (d) {
         .inet => |inet| .{ .ip = inet.addr, .port = inet.port },
+        else => return fs.Error.InvalidArgument,
     } else sock.remote;
     sendto(desc, buf, remote) catch return fs.Error.Unsupported;
 
@@ -320,6 +321,7 @@ fn sockRelease(_: usize) void {}
 fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
     const inet = switch (ep) {
         .inet => |inet| inet,
+        else => return fs.Error.InvalidArgument,
     };
     connect(desc, .{
         .ip = inet.addr,
@@ -331,6 +333,7 @@ fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
 fn sockBind(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
     const inet = switch (ep) {
         .inet => |inet| inet,
+        else => return fs.Error.InvalidArgument,
     };
     bind(desc, .{
         .ip = inet.addr,

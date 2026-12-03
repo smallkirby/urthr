@@ -62,6 +62,10 @@ pub const Error = error{
     CrossDevice,
     /// Too many symbolic links were encountered while resolving a path.
     Loop,
+    /// The network is down.
+    NetworkDown,
+    /// The message is too large to be sent at once.
+    MessageTooLong,
 } || block.Error;
 
 pub const max_fds: usize = FdTable.max_fds;

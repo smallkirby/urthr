@@ -55,6 +55,8 @@ pub const Backend = struct {
 pub const Endpoint = union(enum) {
     /// IPv4 endpoint.
     inet: Inet,
+    /// L2 endpoint.
+    packet: net.packet.Address,
 
     /// IPv4 address and port.
     pub const Inet = struct {

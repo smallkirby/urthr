@@ -92,8 +92,10 @@ const EtherHeader = extern struct {
 };
 
 /// Ethernet frame EtherType field.
-const EtherType = enum(u16) {
+pub const EtherType = enum(u16) {
+    /// IPv4.
     ipv4 = 0x0800,
+    /// ARP.
     arp = 0x0806,
 
     _,
@@ -108,7 +110,7 @@ const EtherType = enum(u16) {
     }
 
     /// Convert the EtherType to the corresponding network protocol.
-    fn into(self: EtherType) net.Protocol {
+    pub fn into(self: EtherType) net.Protocol {
         return switch (self) {
             .ipv4 => .ipv4,
             .arp => .arp,
@@ -130,6 +132,8 @@ pub fn prependHeader(dev: *net.Device, dest: []const u8, prot: net.Protocol, buf
 }
 
 /// Input Ethernet frame data.
+///
+/// The packet is delivered both to a packet socket and to L3 protocol handlers.
 pub fn inputFrame(dev: *net.Device, data: []const u8) void {
     // Check length of the frame.
     if (data.len < @sizeOf(EtherHeader)) {
@@ -144,11 +148,23 @@ pub fn inputFrame(dev: *net.Device, data: []const u8) void {
         return;
     }
 
+    // Deliver a copy to packet sockets.
+    const ethertype = io.read(.type);
+    const payload = data[@sizeOf(EtherHeader)..];
+    const src = io.read(.src);
+    net.packet.input(
+        dev,
+        ethertype,
+        &src.value,
+        if (dest.eql(.broadcast)) .broadcast else .host,
+        payload,
+    );
+
     // Process the input frame.
     net.handleInput(
         dev,
-        io.read(.type).into(),
-        data[@sizeOf(EtherHeader)..],
+        ethertype.into(),
+        payload,
     ) catch |err| {
         log.warn("Failed to handle input: {}", .{err});
     };

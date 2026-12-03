@@ -2,7 +2,7 @@ test "SIOCGIFINDEX and SIOCGIFNAME convert between name and index" {
     const fd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(fd);
 
-    var ifr = newIfReq("lo");
+    var ifr = net.newIfReq("lo");
     try expectIoctl(.SUCCESS, fd, linux.SIOCGIFINDEX, &ifr);
     try testing.expectEqual(1, ifr.ifru.ivalue);
 
@@ -15,7 +15,7 @@ test "reports the loopback interface" {
     const fd = try net.newSocket(linux.SOCK.STREAM);
     defer _ = linux.close(fd);
 
-    var ifr = newIfReq("lo");
+    var ifr = net.newIfReq("lo");
     try expectIoctl(.SUCCESS, fd, linux.SIOCGIFFLAGS, &ifr);
     try testing.expectEqual(true, ifr.ifru.flags.UP);
     try testing.expectEqual(true, ifr.ifru.flags.RUNNING);
@@ -23,7 +23,7 @@ test "reports the loopback interface" {
     try testing.expectEqual(false, ifr.ifru.flags.BROADCAST);
 
     try expectIoctl(.SUCCESS, fd, linux.SIOCGIFHWADDR, &ifr);
-    try testing.expectEqual(arphrd_loopback, ifr.ifru.hwaddr.family);
+    try testing.expectEqual(net.arphrd_loopback, ifr.ifru.hwaddr.family);
     try testing.expectEqualSlices(u8, &@as([6]u8, @splat(0)), ifr.ifru.hwaddr.data[0..6]);
 
     try expectAddr(fd, linux.SIOCGIFADDR, "lo", .{ 127, 0, 0, 1 });
@@ -39,7 +39,7 @@ test "reports the ethernet interface" {
     const fd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(fd);
 
-    var ifr = newIfReq("eth0");
+    var ifr = net.newIfReq("eth0");
     try expectIoctl(.SUCCESS, fd, linux.SIOCGIFINDEX, &ifr);
     try testing.expect(ifr.ifru.ivalue > 1); // first one is loopback
 
@@ -50,7 +50,7 @@ test "reports the ethernet interface" {
     try testing.expectEqual(false, ifr.ifru.flags.LOOPBACK);
 
     try expectIoctl(.SUCCESS, fd, linux.SIOCGIFHWADDR, &ifr);
-    try testing.expectEqual(arphrd_ether, ifr.ifru.hwaddr.family);
+    try testing.expectEqual(net.arphrd_ether, ifr.ifru.hwaddr.family);
     try testing.expect(!std.mem.allEqual(u8, ifr.ifru.hwaddr.data[0..6], 0));
 
     // The addresses are assigned by DHCP, so check the relations among them.
@@ -94,7 +94,7 @@ test "with an unknown interface fails with ENODEV" {
     const fd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(fd);
 
-    var ifr = newIfReq("dne0");
+    var ifr = net.newIfReq("dne0");
     try expectIoctl(.NODEV, fd, linux.SIOCGIFINDEX, &ifr);
     try expectIoctl(.NODEV, fd, linux.SIOCGIFFLAGS, &ifr);
 
@@ -135,7 +135,7 @@ test "SIOCSIFADDR with 0.0.0.0 removes the address" {
 
     try setAddr(fd, linux.SIOCSIFADDR, "lo", .{ 0, 0, 0, 0 });
 
-    var ifr = newIfReq("lo");
+    var ifr = net.newIfReq("lo");
     try expectIoctl(.ADDRNOTAVAIL, fd, linux.SIOCGIFADDR, &ifr);
 }
 
@@ -173,14 +173,14 @@ test "SIOCSIFBRDADDR sets the broadcast address" {
 test "SIOCSIFFLAGS changes the state of the interface" {
     const fd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(fd);
-    defer setState(fd, true) catch unreachable;
+    defer net.setInterfaceState(fd, "lo", true) catch unreachable;
 
-    try setState(fd, false);
-    var ifr = newIfReq("lo");
+    try net.setInterfaceState(fd, "lo", false);
+    var ifr = net.newIfReq("lo");
     try expectIoctl(.SUCCESS, fd, linux.SIOCGIFFLAGS, &ifr);
     try testing.expectEqual(false, ifr.ifru.flags.UP);
 
-    try setState(fd, true);
+    try net.setInterfaceState(fd, "lo", true);
     try expectIoctl(.SUCCESS, fd, linux.SIOCGIFFLAGS, &ifr);
     try testing.expectEqual(true, ifr.ifru.flags.UP);
 }
@@ -277,20 +277,10 @@ test "without the privilege fails with EPERM" {
 // =============================================================
 // Helpers
 
-const arphrd_ether = 1;
-const arphrd_loopback = 772;
-
 const IfConf = extern struct {
     len: i32,
     buf: ?[*]linux.ifreq,
 };
-
-/// Construct a new `ifreq` with its name filled.
-fn newIfReq(name: []const u8) linux.ifreq {
-    var ifr = std.mem.zeroes(linux.ifreq);
-    @memcpy(ifr.ifrn.name[0..name.len], name);
-    return ifr;
-}
 
 /// Issue ioctl and expect the given result.
 fn expectIoctl(expected: linux.E, fd: i32, request: u32, arg: anytype) !void {
@@ -309,7 +299,7 @@ fn expectAddr(fd: i32, request: u32, name: []const u8, expected: [4]u8) !void {
 
 /// Get the IPv4 address of the specified interface in network byte order.
 fn getAddr(fd: i32, request: u32, name: []const u8) !u32 {
-    var ifr = newIfReq(name);
+    var ifr = net.newIfReq(name);
     try expectIoctl(.SUCCESS, fd, request, &ifr);
 
     const addr: *const linux.sockaddr.in = @ptrCast(@alignCast(&ifr.ifru.addr));
@@ -355,7 +345,7 @@ fn inet(addr: [4]u8) linux.sockaddr.in {
 
 /// Construct a new `ifreq` with its name and IPv4 address filled.
 fn newAddrReq(name: []const u8, addr: [4]u8) linux.ifreq {
-    var ifr = newIfReq(name);
+    var ifr = net.newIfReq(name);
     const sin: *linux.sockaddr.in = @ptrCast(@alignCast(&ifr.ifru.addr));
     sin.* = inet(addr);
     return ifr;
@@ -365,14 +355,6 @@ fn newAddrReq(name: []const u8, addr: [4]u8) linux.ifreq {
 fn setAddr(fd: i32, request: u32, name: []const u8, addr: [4]u8) !void {
     var ifr = newAddrReq(name, addr);
     try expectIoctl(.SUCCESS, fd, request, &ifr);
-}
-
-/// Set the state of the loopback interface.
-fn setState(fd: i32, up: bool) !void {
-    var ifr = newIfReq("lo");
-    try expectIoctl(.SUCCESS, fd, linux.SIOCGIFFLAGS, &ifr);
-    ifr.ifru.flags.UP = up;
-    try expectIoctl(.SUCCESS, fd, linux.SIOCSIFFLAGS, &ifr);
 }
 
 /// Restore the default configuration of the loopback interface.
