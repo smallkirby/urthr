@@ -481,12 +481,16 @@ const SocketOptName = enum(i32) {
     reuseaddr = 2,
     /// Get the last socket error.
     socket_error = 4,
+    /// Datagram sockets are allowed to send packets to a broadcast address.
+    broadcast = 6,
     /// Total per-socket buffer space reserved for sends.
     sndbuf = 7,
     /// Total per-socket buffer space reserved for receives.
     rcvbuf = 8,
     /// Enables keep-alive for a socket connection.
     keepalive = 9,
+    /// Bind this socket to a particular device.
+    bindtodevice = 25,
 
     _,
 };
@@ -506,7 +510,7 @@ const TcpOptName = enum(i32) {
 };
 
 /// syscall: setsockopt
-pub fn sysSetSockOpt(fd: usize, level: SockOptLevel, optname: i32, _: ?*const anyopaque, _: u32) ReturnType {
+pub fn sysSetSockOpt(fd: usize, level: SockOptLevel, optname: i32, optval: ?*const anyopaque, optlen: u32) ReturnType {
     const file = getFile(fd) catch return .err(.badf);
     defer file.unref();
     if (file.getType() != .socket) return .err(.inval);
@@ -517,7 +521,11 @@ pub fn sysSetSockOpt(fd: usize, level: SockOptLevel, optname: i32, _: ?*const an
             .sndbuf,
             .rcvbuf,
             .keepalive,
+            .broadcast,
             => .success(0),
+            .bindtodevice,
+            => bindToDevice(optval, optlen),
+
             else => .err(.noprotoopt),
         },
         .tcp => switch (@as(TcpOptName, @fromBackingInt(@intCast(optname)))) {
@@ -526,10 +534,35 @@ pub fn sysSetSockOpt(fd: usize, level: SockOptLevel, optname: i32, _: ?*const an
             .keepintvl,
             .keepcnt,
             => .success(0),
+
             else => .err(.noprotoopt),
         },
         else => .err(.noprotoopt),
     };
+}
+
+/// Set SO_BINDTODEVICE option.
+///
+/// The interface is only validated, and the binding is not recorded.
+fn bindToDevice(optval: ?*const anyopaque, optlen: u32) ReturnType {
+    var name: [urd.net.Device.max_name_len]u8 = @splat(0);
+    const len = @min(optlen, name.len - 1);
+    if (len != 0) {
+        const uptr = optval orelse {
+            return .err(.fault);
+        };
+        uaccess.copyFromUser(name[0..len], uptr) catch {
+            return .err(.fault);
+        };
+    }
+
+    // An empty name removes the binding.
+    const ifname = std.mem.sliceTo(&name, 0);
+    if (ifname.len != 0 and net.findByName(ifname) == null) {
+        return .err(.nodev);
+    }
+
+    return .success(0);
 }
 
 /// syscall: getsockopt
