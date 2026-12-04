@@ -33,6 +33,7 @@ if [ ! -f "$defconfig" ]; then
 fi
 
 export URTHR_BUSYBOX_CONFIG="$repo_root/scripts/buildroot/busybox.config"
+export URTHR_ROOTFS_OVERLAY="$repo_root/scripts/buildroot/overlay"
 if [ ! -f "$URTHR_BUSYBOX_CONFIG" ]; then
   echo_error "BusyBox config not found: $URTHR_BUSYBOX_CONFIG"
   exit 1
