@@ -4,6 +4,7 @@ pub const ether = @import("net/ether.zig");
 pub const icmp = @import("net/icmp.zig");
 pub const ip = @import("net/ip.zig");
 pub const packet = @import("net/packet.zig");
+pub const raw = @import("net/raw.zig");
 pub const tcp = @import("net/tcp.zig");
 pub const udp = @import("net/udp.zig");
 pub const util = @import("net/util.zig");

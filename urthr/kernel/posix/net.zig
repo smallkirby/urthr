@@ -15,11 +15,15 @@ pub fn sysSocket(domain: AddressFamily, typ: SockType, protocol: i32) ReturnType
 
 /// Create an IPv4 socket and return its file descriptor.
 fn socketInet(typ: SockType, protocol: i32) ReturnType {
+    if (typ.kind == .raw) {
+        return socketRaw(typ, protocol);
+    }
+
     // Check if the protocol matches the expected one for the socket type.
     const expected: IpProtocol = switch (typ.kind) {
         .stream => .tcp,
         .dgram => .udp,
-        else => return .err(.inval),
+        else => return .err(.socktnosupport),
     };
     if (protocol != 0 and protocol != @backingInt(expected)) {
         return .err(.protonosupport);
@@ -38,6 +42,23 @@ fn socketInet(typ: SockType, protocol: i32) ReturnType {
 
     const desc = open() catch return .err(.nomem);
     return createSocket(backend, desc, typ);
+}
+
+/// Create a raw IPv4 socket and return its file descriptor.
+///
+/// Needs privileged access.
+fn socketRaw(typ: SockType, protocol: i32) ReturnType {
+    if (!isPrivileged()) {
+        return .err(.perm);
+    }
+    if (protocol != @backingInt(IpProtocol.raw)) {
+        return .err(.protonosupport);
+    }
+
+    const desc = urd.net.raw.open() catch {
+        return .err(.nomem);
+    };
+    return createSocket(&urd.net.raw.socket_backend, desc, typ);
 }
 
 /// Create a packet socket and return its file descriptor.
@@ -1100,6 +1121,8 @@ const IpProtocol = enum(i32) {
     tcp = 6,
     /// User Datagram Protocol.
     udp = 17,
+    /// Raw IP packet.
+    raw = 255,
 
     _,
 };
@@ -1123,6 +1146,7 @@ const SockType = packed struct(u32) {
     const Kind = enum(u11) {
         stream = 1,
         dgram = 2,
+        raw = 3,
 
         _,
     };

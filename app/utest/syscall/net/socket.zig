@@ -17,13 +17,39 @@ test "with an unsupported domain fails with EAFNOSUPPORT" {
     try testing.expectEqual(.AFNOSUPPORT, linux.errno(fd));
 }
 
-test "with an unsupported type fails with EINVAL" {
+test "with an unsupported type fails with ESOCKTNOSUPPORT" {
+    const fd = linux.socket(
+        linux.AF.INET,
+        linux.SOCK.SEQPACKET,
+        0,
+    );
+    try testing.expectEqual(.SOCKTNOSUPPORT, linux.errno(fd));
+}
+
+test "with SOCK_RAW and IPPROTO_RAW can be used for ioctl" {
     const fd = linux.socket(
         linux.AF.INET,
         linux.SOCK.RAW,
-        0,
+        linux.IPPROTO.RAW,
     );
-    try testing.expectEqual(.INVAL, linux.errno(fd));
+    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    defer _ = linux.close(@intCast(fd));
+
+    var ifr = utest.net.newIfReq("lo");
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.ioctl(@intCast(fd), linux.SIOCGIFINDEX, @intFromPtr(&ifr)),
+    ));
+}
+
+test "with SOCK_RAW and a protocol other than IPPROTO_RAW fails with EPROTONOSUPPORT" {
+    for ([_]u32{ 0, linux.IPPROTO.ICMP }) |protocol| {
+        const fd = linux.socket(
+            linux.AF.INET,
+            linux.SOCK.RAW,
+            protocol,
+        );
+        try testing.expectEqual(.PROTONOSUPPORT, linux.errno(fd));
+    }
 }
 
 test "syscall: socket with SOCK_DGRAM" {
@@ -117,3 +143,4 @@ test "can repeatedly create and close sockets" {
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");
