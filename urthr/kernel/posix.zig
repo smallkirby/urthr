@@ -133,6 +133,8 @@ pub const ErrorEnum = enum(i64) {
     msgsize = -90,
     /// Protocol not available.
     noprotoopt = -92,
+    /// Protocol not supported.
+    protonosupport = -93,
     /// Socket type not supported.
     socktnosupport = -94,
     /// Operation not supported.

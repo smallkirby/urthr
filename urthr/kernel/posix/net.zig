@@ -15,14 +15,20 @@ pub fn sysSocket(domain: AddressFamily, typ: SockType, protocol: i32) ReturnType
 
 /// Create an IPv4 socket and return its file descriptor.
 fn socketInet(typ: SockType, protocol: i32) ReturnType {
-    if (protocol != 0) {
-        return .err(.inval);
+    // Check if the protocol matches the expected one for the socket type.
+    const expected: IpProtocol = switch (typ.kind) {
+        .stream => .tcp,
+        .dgram => .udp,
+        else => return .err(.inval),
+    };
+    if (protocol != 0 and protocol != @backingInt(expected)) {
+        return .err(.protonosupport);
     }
 
     const open: *const fn () urd.net.Error!usize = switch (typ.kind) {
         .stream => urd.net.tcp.open,
         .dgram => urd.net.udp.open,
-        else => return .err(.inval),
+        else => unreachable,
     };
     const backend = switch (typ.kind) {
         .stream => &urd.net.tcp.socket_backend,
@@ -1051,6 +1057,16 @@ const AddressFamily = enum(u16) {
     inet = 2,
     /// Low-level packet interface.
     packet = 17,
+
+    _,
+};
+
+/// IP protocol number.
+const IpProtocol = enum(i32) {
+    /// Transmission Control Protocol.
+    tcp = 6,
+    /// User Datagram Protocol.
+    udp = 17,
 
     _,
 };

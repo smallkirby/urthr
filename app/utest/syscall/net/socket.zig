@@ -36,6 +36,33 @@ test "syscall: socket with SOCK_DGRAM" {
     _ = linux.close(@intCast(fd));
 }
 
+test "with the protocol explicitly given" {
+    const tcp = linux.socket(
+        linux.AF.INET,
+        linux.SOCK.STREAM,
+        linux.IPPROTO.TCP,
+    );
+    try testing.expectEqual(.SUCCESS, linux.errno(tcp));
+    _ = linux.close(@intCast(tcp));
+
+    const udp = linux.socket(
+        linux.AF.INET,
+        linux.SOCK.DGRAM,
+        linux.IPPROTO.UDP,
+    );
+    try testing.expectEqual(.SUCCESS, linux.errno(udp));
+    _ = linux.close(@intCast(udp));
+}
+
+test "with a protocol not matching the socket type fails with EPROTONOSUPPORT" {
+    const fd = linux.socket(
+        linux.AF.INET,
+        linux.SOCK.STREAM,
+        linux.IPPROTO.UDP,
+    );
+    try testing.expectEqual(.PROTONOSUPPORT, linux.errno(fd));
+}
+
 test "with SOCK_NONBLOCK sets O_NONBLOCK on the fd" {
     const fd = linux.socket(
         linux.AF.INET,
