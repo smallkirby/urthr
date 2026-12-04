@@ -129,7 +129,10 @@ pub fn run() (Error || urd.task.Error)!void {
             if (device.findInterface(.ipv4)) |iface| {
                 // Query DHCP server on this interface.
                 log.info("Starting DHCP query...", .{});
-                const result = try dhcp.query(iface);
+                const result = dhcp.query(iface) catch |err| {
+                    log.warn("DHCP query failed: {}", .{err});
+                    continue;
+                };
                 log.info(
                     "I/F got: {f}, subnet={f}, gateway={f}",
                     .{ result.yip, result.subnet_mask, result.router },

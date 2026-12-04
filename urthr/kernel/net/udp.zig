@@ -149,7 +149,7 @@ pub fn connect(desc: usize, remote: Endpoint) net.Error!void {
     sock.remote = remote;
 }
 
-const RecvResult = struct {
+pub const RecvResult = struct {
     /// Data received from the socket.
     ///
     /// Points to the buffer passed to `recvfrom()`.

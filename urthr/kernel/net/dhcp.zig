@@ -20,6 +20,9 @@ const QueryResult = struct {
 ///
 /// This function blocks until the handshake is complete or an error occurs.
 pub fn query(iface: *const net.Interface) net.Error!QueryResult {
+    const timeout_ms = 5000;
+    const deadline = urd.time.getCurrentTimestamp() + timeout_ms * std.time.ns_per_ms;
+
     // Set up UDP socket.
     var recvbuf: [512]u8 = undefined;
     const sock = try udp.open();
@@ -36,7 +39,7 @@ pub fn query(iface: *const net.Interface) net.Error!QueryResult {
     try discover(sock, &entry);
 
     // Receive DHCPOFFER message.
-    const offer = try udp.recvfrom(sock, &recvbuf, false);
+    const offer = try receive(sock, &recvbuf, deadline);
     const result = try parseOffer(offer.data, &entry);
     trace("Server offered: {f}, subnet={f}, router={f}, dns={f}", .{ result.yip, result.subnet_mask, result.router, result.dns });
 
@@ -44,10 +47,28 @@ pub fn query(iface: *const net.Interface) net.Error!QueryResult {
     try request(sock, &entry, result);
 
     // Receive DHCPACK message.
-    const ack = try udp.recvfrom(sock, &recvbuf, false);
+    const ack = try receive(sock, &recvbuf, deadline);
     try validateAck(ack.data, &entry);
 
     return result;
+}
+
+/// Receive a message from the UDP socket with timeout.
+fn receive(sock: usize, buf: []u8, deadline: Ktimestamp) net.Error!udp.RecvResult {
+    const poll_interval_ms = 10;
+    while (true) {
+        return udp.recvfrom(sock, buf, true) catch |err| switch (err) {
+            net.Error.WouldBlock => {
+                if (urd.time.getCurrentTimestamp() >= deadline) {
+                    return net.Error.Timeout;
+                } else {
+                    urd.time.sleepUs(poll_interval_ms * std.time.us_per_ms, .uninterruptible);
+                    continue;
+                }
+            },
+            else => err,
+        };
+    }
 }
 
 /// Send DHCPDISCOVER message on all interfaces to acquire an IP address.
@@ -591,6 +612,7 @@ const trace = urd.trace.scoped(.net, .dhcp);
 const common = @import("common");
 const urd = @import("urthr");
 const SpinLock = urd.sync.SpinLock;
+const Ktimestamp = urd.time.Ktimestamp;
 const net = urd.net;
 const udp = net.udp;
 const IpAddr = net.ip.IpAddr;
