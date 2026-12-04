@@ -175,21 +175,6 @@ const MkImage = struct {
         var wbuf: [4096]u8 = undefined;
         var writer = self.output.writer(self.io, &wbuf);
 
-        // Size check
-        if (self.mode == .single) {
-            var total: usize = 0;
-
-            total += (try self.wyrd.?.stat(self.io)).size;
-            total += @sizeOf(UrthrHeader);
-            total += (try self.urthr.stat(self.io)).size;
-
-            if (@hasDecl(memmap, "loader_reserved")) {
-                if (memmap.loader_reserved.start - memmap.loader < total) {
-                    return error.ImageTooLarge;
-                }
-            }
-        }
-
         // Write Wyrd binary.
         switch (self.mode) {
             .single => _ = try self.copy(&self.wyrd.?, &writer.interface),
@@ -206,6 +191,13 @@ const MkImage = struct {
         // Write Urthr header.
         try writer.seekTo(header_start);
         try self.writeHeader(&writer.interface, urthr_size);
+
+        // Size check
+        if (self.mode == .single and @hasDecl(memmap, "loader_reserved")) {
+            if (memmap.loader_reserved.start - memmap.loader < urthr_start + urthr_size) {
+                return error.ImageTooLarge;
+            }
+        }
     }
 
     /// Deinitialize to release resources.
