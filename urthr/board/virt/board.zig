@@ -114,6 +114,18 @@ pub fn initPeripherals1() common.mem.Error!void {
         devices.ecam = dd.pci.EcamHost.init(pci);
     }
 
+    // PL031 RTC.
+    {
+        const base = try urd.mem.phys.reserveAndRemap(
+            "PL031",
+            memmap.pl031.start,
+            memmap.pl031.size(),
+            null,
+            .device,
+        );
+        dd.pl031.setBase(base);
+    }
+
     // QEMU fw_cfg
     {
         const base = try urd.mem.phys.reserveAndRemap(
@@ -384,10 +396,8 @@ pub fn getRandom(buf: []u8) void {
 }
 
 /// Get the wall-clock time in seconds since the UNIX epoch.
-///
-/// TODO: returns null since no RTC is supported.
 pub fn readRtc() ?u64 {
-    return null;
+    return dd.pl031.getEpochSeconds();
 }
 
 /// Get the block device interface.

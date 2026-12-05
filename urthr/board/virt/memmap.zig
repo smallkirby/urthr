@@ -68,6 +68,12 @@ pub const pl011 = Range{
     .end = 0x0900_1000,
 };
 
+/// PL031 RTC.
+pub const pl031 = Range{
+    .start = 0x0901_0000,
+    .end = 0x0901_1000,
+};
+
 /// fw_cfg device.
 pub const fw_cfg = Range{
     .start = 0x0902_0000,
