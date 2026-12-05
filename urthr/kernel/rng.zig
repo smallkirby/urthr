@@ -1,14 +1,14 @@
 /// Length of the seed for RNG.
 const seed_length: usize = std.Random.Ascon.secret_seed_length;
+/// Reseed the RNG if the feed counter exceeds the threshold.
+const reseed_threshold: usize = 1024;
 
 /// RNG instance.
 var rng: std.Random.Ascon = undefined;
-
 /// Number of bytes generated so far, used for reseeding.
 var feed_counter: usize = 0;
-
-/// Reseed the RNG if the feed counter exceeds the threshold.
-const reseed_threshold: usize = 1024;
+/// Lock protecting resources.
+var lock: SpinLock = .{};
 
 /// Initialize RNG subsystem.
 pub fn init() void {
@@ -20,6 +20,9 @@ pub fn init() void {
 
 /// Fill the given buffer with random data.
 pub fn getRandom(buf: []u8) void {
+    const ie = lock.lockDisableIrq();
+    defer lock.unlockRestoreIrq(ie);
+
     feed_counter += buf.len;
     rng.fill(buf);
 
@@ -42,3 +45,5 @@ fn reseed() void {
 
 const std = @import("std");
 const board = @import("board").impl;
+const urd = @import("urthr");
+const SpinLock = urd.sync.SpinLock;
