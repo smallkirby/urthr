@@ -14,6 +14,48 @@ pub fn sysClockGetTime(clock: ClockType, tp: *Timespec) ReturnType {
     return .success(0);
 }
 
+/// syscall: clock_settime
+pub fn sysClockSetTime(clock: ClockType, tp: *align(1) const Timespec) ReturnType {
+    if (std.enums.tagName(@TypeOf(clock), clock) == null) {
+        return .err(.inval);
+    }
+    if (clock != .realtime) {
+        return .err(.inval);
+    }
+    if (!sched.getCurrent().group.getCredential().isPrivileged()) {
+        return .err(.perm);
+    }
+
+    const ts = uaccess.getUser(Timespec, tp) catch {
+        return .err(.fault);
+    };
+    const ns = ts.toNs() orelse {
+        return .err(.inval);
+    };
+
+    urd.time.setRealtime(ns) catch {
+        return .err(.inval);
+    };
+
+    return .success(0);
+}
+
+/// syscall: gettimeofday
+pub fn sysGetTimeOfDay(tv: ?*align(1) TimeVal, tz: ?*align(1) Timezone) ReturnType {
+    if (tv) |out| {
+        uaccess.putUser(TimeVal, out, .fromNs(urd.time.getRealtime())) catch {
+            return .err(.fault);
+        };
+    }
+    if (tz) |out| {
+        uaccess.putUser(Timezone, out, .{}) catch {
+            return .err(.fault);
+        };
+    }
+
+    return .success(0);
+}
+
 /// syscall: clock_nanosleep
 pub fn sysClockNanoSleep(clock: ClockType, flags: SleepFlags, rqtp: *const Timespec, rmtp: ?*Timespec) ReturnType {
     if (std.enums.tagName(@TypeOf(clock), clock) == null) {
@@ -218,6 +260,14 @@ const ClockType = enum(u32) {
             _ => unreachable,
         };
     }
+};
+
+/// Obsolete timezone information.
+const Timezone = extern struct {
+    /// Minutes west of Greenwich.
+    minuteswest: i32 = 0,
+    /// Type of DST correction.
+    dsttime: i32 = 0,
 };
 
 const SleepFlags = enum(u32) {

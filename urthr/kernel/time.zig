@@ -14,13 +14,13 @@ pub const Clock = enum {
     monotonic,
 };
 
-/// Offset of the wall-clock time from the kernel timestamp in nanoseconds.
-var realtime_offset: Ktimestamp = 0;
+/// Offset of the wall-clock time from the monotonic timestamp in nanoseconds.
+var realtime_offset: std.atomic.Value(Ktimestamp) = .init(0);
 
 /// Initialize the timer subsystem.
 pub fn initGlobal() void {
     if (board.readRtc()) |sec| {
-        realtime_offset = sec * std.time.ns_per_s -| getMonotonic();
+        realtime_offset.store(sec * std.time.ns_per_s -| getMonotonic(), .release);
     }
 
     urd.exception.setHandler(arch.timer.ppi_intid, .{
@@ -185,7 +185,19 @@ pub fn getMonotonic() Ktimestamp {
 ///
 /// Falls back to the time since boot if no RTC is available.
 pub fn getRealtime() Ktimestamp {
-    return getMonotonic() + realtime_offset;
+    return getMonotonic() + realtime_offset.load(.acquire);
+}
+
+/// Set the current wall-clock time in nanoseconds since the UNIX epoch.
+///
+/// Fails if the given time is earlier than the monotonic timestamp.
+pub fn setRealtime(ns: Ktimestamp) error{InvalidArgument}!void {
+    const now = getMonotonic();
+    if (ns < now) {
+        return error.InvalidArgument;
+    }
+
+    realtime_offset.store(ns - now, .release);
 }
 
 /// Get the monotonic timestamp after the specified duration in nanoseconds.
