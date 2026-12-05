@@ -372,11 +372,15 @@ pub fn wakeSubcore(core: usize, entry: usize, stack: usize) urd.mem.Error!void {
 /// Fill the given buffer with random data.
 pub fn getRandom(buf: []u8) void {
     rtt.expect(devices.virtio_rng != null);
+    const rng = &devices.virtio_rng.?;
 
-    const random = devices.virtio_rng.?.read(buf.len, urd.mem.page) catch {
-        @panic("Failed to read from virtio RNG device.");
-    };
-    @memcpy(buf, random);
+    var count: usize = 0;
+    while (count < buf.len) {
+        const random = rng.read(buf[count..], urd.mem.page) catch {
+            @panic("Failed to read from virtio RNG device.");
+        };
+        count += random.len;
+    }
 }
 
 /// Get the block device interface.

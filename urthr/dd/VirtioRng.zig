@@ -31,11 +31,12 @@ pub fn init(dev: virtio.Device, dma: DmaAllocator) Error!Self {
     return .{ .dev = dev };
 }
 
-/// Read random data from the device.
+/// Read random data from the device into the given buffer.
 ///
+/// This function does not guarantee to fill the entire buffer.
 /// Returns a slice to the buffer containing the random data.
-/// The buffer can be freed using the given allocator's `freeBytesV()` after use.
-pub fn read(self: *Self, size: usize, allocator: PageAllocator) Error![]u8 {
+pub fn read(self: *Self, buf: []u8, allocator: PageAllocator) Error![]u8 {
+    const size = buf.len;
     const dev = self.dev;
 
     // Enqueue the request.
@@ -44,7 +45,7 @@ pub fn read(self: *Self, size: usize, allocator: PageAllocator) Error![]u8 {
         PageAllocator.Error.InvalidArgument => Error.DeviceError,
         PageAllocator.Error.OutOfMemory => Error.OutOfMemory,
     };
-    errdefer allocator.freeBytesV(out);
+    defer allocator.freeBytesV(out);
 
     // Send request.
     const requests = [_]virtio.Buffer{
@@ -62,12 +63,14 @@ pub fn read(self: *Self, size: usize, allocator: PageAllocator) Error![]u8 {
     // Wait for completion.
     var timer = arch.timer.createTimer();
     timer.start(.ms(500));
-    while (vq.getUsed() == null) {
+    const written = while (true) {
+        if (vq.getUsed()) |used| break @min(used[1], size);
         if (timer.expired()) @panic("virtio RNG read timed out");
         std.atomic.spinLoopHint();
-    }
+    };
 
-    return out;
+    @memcpy(buf[0..written], out[0..written]);
+    return buf[0..written];
 }
 
 // =============================================================

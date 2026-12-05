@@ -812,11 +812,12 @@ pub fn getRandom(buf: []u8) void {
         @panic("CPU does not support RNG");
     }
 
-    for (buf) |*byte| {
-        if (arch.rng.getRandom()) |val| {
-            byte.* = @truncate(val);
-            break;
-        }
+    var filled: usize = 0;
+    while (filled < buf.len) {
+        const val = arch.rng.getRandom() orelse continue;
+        const n = @min(@sizeOf(u64), buf.len - filled);
+        @memcpy(buf[filled..][0..n], std.mem.asBytes(&val)[0..n]);
+        filled += n;
     }
 }
 
