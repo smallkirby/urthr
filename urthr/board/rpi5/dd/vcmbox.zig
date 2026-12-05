@@ -72,10 +72,14 @@ pub const props = struct {
         get_max_clock_rate = 0x0003_0004,
         /// Get the minimum supported clock rate for the given clock.
         get_min_clock_rate = 0x0003_0007,
+        /// Get RTC value.
+        get_rtc = 0x0003_0087,
         /// Set the clock state.
         set_clock_state = 0x0003_8001,
         /// Set the clock rate.
         set_clock_rate = 0x0003_8002,
+        /// Set RTC value.
+        set_rtc = 0x0003_8087,
         /// Allocate buffer.
         alloc_buf = 0x0004_0001,
         /// Get pitch.
@@ -291,6 +295,20 @@ pub const props = struct {
     fn clockProperty(dma: DmaAllocator, tag: Tag, values: anytype) Error!u32 {
         const res = try property(dma, tag, values);
         rtt.expectEqual(values[0], res[0]);
+        return res[1];
+    }
+
+    // =============================================================
+    // RTC
+
+    const RtcRegister = enum(u32) {
+        /// Current time.
+        time = 0,
+    };
+
+    /// Get the current RTC value in seconds since the UNIX epoch.
+    pub fn getRtc(dma: DmaAllocator) Error!u64 {
+        const res = try property(dma, .get_rtc, .{ @backingInt(RtcRegister.time), 0 });
         return res[1];
     }
 };

@@ -366,10 +366,20 @@ pub fn getRandom(buf: []u8) void {
 }
 
 /// Get the wall-clock time in seconds since the UNIX epoch.
-///
-/// TODO: returns null since no RTC is supported.
 pub fn readRtc() ?u64 {
-    return null;
+    const value = rdd.vcmbox.props.getRtc(urd.mem.dma.interface(0)) catch |err| {
+        log.err("Failed to read RTC: {t}", .{err});
+        return null;
+    };
+
+    // Check if the value is valid.
+    const base = 1_577_836_800; // 2020-01-01T00:00:00Z
+    if (value < base) {
+        log.warn("RTC value is invalid: {d}", .{value});
+        return null;
+    }
+
+    return value;
 }
 
 /// Get the block device interface.
