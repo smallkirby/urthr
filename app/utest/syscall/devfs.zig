@@ -37,6 +37,29 @@ test "/dev/null" {
     try writer.interface.writeAll(&buf);
 }
 
+test "/dev/random and /dev/urandom" {
+    const init = utest.getInit();
+
+    for ([_][]const u8{ "/dev/random", "/dev/urandom" }) |path| {
+        const dev = try std.Io.Dir.openFileAbsolute(
+            init.io,
+            path,
+            .{ .mode = .read_write },
+        );
+        defer dev.close(init.io);
+
+        var buf1: [32]u8 = undefined;
+        var buf2: [32]u8 = undefined;
+        var reader = dev.reader(init.io, &.{});
+        try reader.interface.readSliceAll(&buf1);
+        try reader.interface.readSliceAll(&buf2);
+        try std.testing.expect(!std.mem.eql(u8, &buf1, &buf2));
+
+        var writer = dev.writer(init.io, &.{});
+        try writer.interface.writeAll(&buf1);
+    }
+}
+
 test "process blocked in /dev/tty read is terminated by SIGTERM" {
     const ret = linux.fork();
     if (ret == 0) {

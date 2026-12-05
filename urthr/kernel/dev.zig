@@ -9,6 +9,8 @@ pub const tty = @import("dev/tty.zig");
 const staticdevs = StaticDevices(&.{
     @import("dev/console.zig"),
     @import("dev/null.zig"),
+    @import("dev/random.zig"),
+    @import("dev/urandom.zig"),
     @import("dev/zero.zig"),
 
     tty,
