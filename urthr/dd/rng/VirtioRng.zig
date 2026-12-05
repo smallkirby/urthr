@@ -83,4 +83,5 @@ const common = @import("common");
 const PageAllocator = common.mem.PageAllocator;
 const DmaAllocator = common.mem.DmaAllocator;
 const arch = @import("arch").impl;
-const virtio = @import("virtio.zig");
+const dd = @import("dd");
+const virtio = dd.virtio;

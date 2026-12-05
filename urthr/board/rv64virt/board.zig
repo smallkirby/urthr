@@ -10,9 +10,9 @@ var virtio_base: usize = undefined;
 /// Peripheral devices on the board.
 var devices = struct {
     /// Virtio block device.
-    virtio_blk: ?dd.VirtioBlk = null,
+    virtio_blk: ?dd.block.VirtioBlk = null,
     /// Virtio GPU device.
-    virtio_gpu: ?dd.VirtioGpu = null,
+    virtio_gpu: ?dd.video.VirtioGpu = null,
 
     /// Framebuffer console instance.
     fb_console: FbConsole = undefined,
@@ -161,14 +161,14 @@ pub fn initPeripherals3() common.mem.Error!void {
         const dev = if (dd.virtio.mmio.init(
             base,
             .block,
-            dd.VirtioBlk.Features{ .flush = true },
+            dd.block.VirtioBlk.Features{ .flush = true },
             urd.mem.bin,
         )) |result| if (result) |dev| dev else {
             continue;
         } else |_| {
             continue;
         };
-        devices.virtio_blk = dd.VirtioBlk.init(
+        devices.virtio_blk = dd.block.VirtioBlk.init(
             dev.interface(),
             urd.mem.dma.interface(0),
             urd.mem.bin,
@@ -190,14 +190,14 @@ pub fn initPeripherals3() common.mem.Error!void {
         const dev = if (dd.virtio.mmio.init(
             base,
             .gpu,
-            dd.VirtioGpu.Features{},
+            dd.video.VirtioGpu.Features{},
             urd.mem.bin,
         )) |result| if (result) |dev| dev else {
             continue;
         } else |_| {
             continue;
         };
-        devices.virtio_gpu = dd.VirtioGpu.init(
+        devices.virtio_gpu = dd.video.VirtioGpu.init(
             dev.interface(),
             urd.mem.dma.interface(0),
             urd.mem.bin,
@@ -319,7 +319,7 @@ fn smpHartIdOf(logical: usize) usize {
 
 /// Fill the given buffer with random data.
 pub fn getRandom(buf: []u8) void {
-    _ = dd.fake_rng.read(buf);
+    _ = dd.rng.fake_rng.read(buf);
 }
 
 /// Get the wall-clock time in seconds since the UNIX epoch.

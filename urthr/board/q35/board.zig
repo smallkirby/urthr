@@ -10,9 +10,9 @@ var boot_info: BootInfo = undefined;
 /// Peripheral devices on the board.
 var devices = struct {
     /// Virtio block device instance.
-    virtio_blk: ?dd.VirtioBlk = null,
+    virtio_blk: ?dd.block.VirtioBlk = null,
     /// Virtio GPU device instance.
-    virtio_gpu: ?dd.VirtioGpu = null,
+    virtio_gpu: ?dd.video.VirtioGpu = null,
     /// xHC device.
     xhc: ?*dd.usb.Xhc = null,
     /// PCIe ECAM.
@@ -512,12 +512,12 @@ pub fn initPeripherals3() (urd.mem.Error || net.Error)!void {
         const vector = @backingInt(irq.IntVector.virtio_blk);
         const result = (try bringUpVirtioPci(
             hc,
-            &.{ dd.VirtioBlk.pci_device_id_legacy, dd.VirtioBlk.pci_device_id_modern },
-            dd.VirtioBlk.Features{ .flush = true },
+            &.{ dd.block.VirtioBlk.pci_device_id_legacy, dd.block.VirtioBlk.pci_device_id_modern },
+            dd.block.VirtioBlk.Features{ .flush = true },
         )) orelse break :outer;
 
         // Initialize virtio-blk device.
-        devices.virtio_blk = dd.VirtioBlk.init(
+        devices.virtio_blk = dd.block.VirtioBlk.init(
             result.dev.interface(),
             getDmaAllocator(result.addr),
             urd.mem.bin,
@@ -601,12 +601,12 @@ pub fn initPeripherals3() (urd.mem.Error || net.Error)!void {
         const vector = @backingInt(irq.IntVector.virtio_gpu);
         const result = (try bringUpVirtioPci(
             hc,
-            &.{dd.VirtioGpu.pci_device_id},
+            &.{dd.video.VirtioGpu.pci_device_id},
             0,
         )) orelse break :outer;
 
         // Initialize virtio-gpu device.
-        devices.virtio_gpu = dd.VirtioGpu.init(
+        devices.virtio_gpu = dd.video.VirtioGpu.init(
             result.dev.interface(),
             getDmaAllocator(result.addr),
             urd.mem.bin,

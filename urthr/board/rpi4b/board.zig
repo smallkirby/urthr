@@ -174,8 +174,8 @@ pub fn initPeripherals3() common.mem.Error!void {
             null,
             .device,
         );
-        dd.sdhc.setBase(base);
-        dd.sdhc.init(
+        dd.block.sdhc.setBase(base);
+        dd.block.sdhc.init(
             50_000_000, // 50 MHz
             urd.mem.dma.interface(0),
         );
@@ -250,7 +250,7 @@ pub fn wakeSubcore(core: usize, entry: usize, stack: usize) urd.mem.Error!void {
 
 /// Fill the given buffer with random data.
 pub fn getRandom(buf: []u8) void {
-    _ = dd.fake_rng.read(buf);
+    _ = dd.rng.fake_rng.read(buf);
 }
 
 /// De-initialize loader resources.
@@ -265,7 +265,7 @@ pub fn readRtc() ?u64 {
 
 /// Get the block device interface.
 pub fn getBlockDevice() ?common.block.Device {
-    return dd.sdhc.interface();
+    return dd.block.sdhc.interface();
 }
 
 /// Get console instance.

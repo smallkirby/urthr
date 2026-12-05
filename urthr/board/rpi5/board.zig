@@ -216,8 +216,8 @@ pub fn initPeripherals3() (urd.mem.Error || net.Error)!void {
             .device,
         );
 
-        dd.sdhc.setBase(sdbase);
-        dd.sdhc.init(
+        dd.block.sdhc.setBase(sdbase);
+        dd.block.sdhc.init(
             50_000_000, // 50 MHz PLL base clock
             urd.mem.dma.interface(0),
         );
@@ -384,7 +384,7 @@ pub fn readRtc() ?u64 {
 
 /// Get the block device interface.
 pub fn getBlockDevice() ?common.block.Device {
-    return dd.sdhc.interface();
+    return dd.block.sdhc.interface();
 }
 
 /// Get console instance.

@@ -14,9 +14,9 @@ var virtio_base: usize = undefined;
 /// Peripheral devices on the board.
 var devices = struct {
     /// Virtio block device instance.
-    virtio_blk: ?dd.VirtioBlk = null,
+    virtio_blk: ?dd.block.VirtioBlk = null,
     /// Virtio RNG device instance.
-    virtio_rng: ?dd.VirtioRng = null,
+    virtio_rng: ?dd.rng.VirtioRng = null,
     /// xHC device.
     xhc: ?*dd.usb.Xhc = null,
     /// PCIe ECAM.
@@ -170,7 +170,7 @@ pub fn initPeripherals2() urd.mem.Error!void {
             } else |_| {
                 continue;
             };
-            devices.virtio_rng = dd.VirtioRng.init(
+            devices.virtio_rng = dd.rng.VirtioRng.init(
                 dev.interface(),
                 mem.dma.interface(0),
             ) catch continue;
@@ -197,14 +197,14 @@ pub fn initPeripherals3() common.mem.Error!void {
             const dev = if (dd.virtio.mmio.init(
                 base,
                 .block,
-                dd.VirtioBlk.Features{ .flush = true },
+                dd.block.VirtioBlk.Features{ .flush = true },
                 urd.mem.bin,
             )) |result| if (result) |dev| dev else {
                 continue;
             } else |_| {
                 continue;
             };
-            devices.virtio_blk = dd.VirtioBlk.init(
+            devices.virtio_blk = dd.block.VirtioBlk.init(
                 dev.interface(),
                 mem.dma.interface(0),
                 urd.mem.bin,

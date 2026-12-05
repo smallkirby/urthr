@@ -234,6 +234,6 @@ const mmio = common.io.mmio;
 const Reg = common.io.Reg;
 const rtt = common.rtt;
 const dd = @import("dd");
-const sdhc = dd.sdhc;
+const sdhc = dd.block.sdhc;
 const arch = @import("arch").impl;
 const gpio = @import("gpio.zig");

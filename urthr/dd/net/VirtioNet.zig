@@ -266,4 +266,5 @@ const DmaMemory = DmaAllocator.DmaMemory;
 const urd = @import("urthr");
 const net = urd.net;
 const MacAddr = net.ether.MacAddr;
-const virtio = @import("../virtio.zig");
+const dd = @import("dd");
+const virtio = dd.virtio;

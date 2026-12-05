@@ -670,4 +670,5 @@ const rtt = common.rtt;
 const urd = @import("urthr");
 const Event = urd.sync.Event;
 const Mutex = urd.sync.Mutex;
-const virtio = @import("virtio.zig");
+const dd = @import("dd");
+const virtio = dd.virtio;
