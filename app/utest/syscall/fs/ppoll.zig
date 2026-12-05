@@ -175,6 +175,77 @@ test "ppoll on a disarmed timer fails with EINTR even with SA_RESTART" {
     });
 }
 
+test "poll on a pipe returns as soon as data is written" {
+    var pipe: [2]i32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&pipe, .{})));
+    defer for (pipe) |fd| {
+        _ = linux.close(fd);
+    };
+
+    const child = linux.fork();
+    if (child == 0) {
+        utest.sleepMs(100);
+        const ret = linux.write(pipe[1], "x", 1);
+        linux.exit_group(if (ret == 1) 0 else 1);
+    }
+
+    try expectPollReturnsEarly(pipe[0], linux.POLL.IN);
+    try utest.expectWaitChild(@intCast(child), 0);
+}
+
+test "poll on a full pipe returns as soon as data is read" {
+    var pipe: [2]i32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&pipe, .{ .NONBLOCK = true })));
+    defer for (pipe) |fd| {
+        _ = linux.close(fd);
+    };
+
+    // Fill the pipe.
+    var buf: [4096]u8 = @splat(0);
+    while (true) {
+        const ret = linux.write(pipe[1], &buf, buf.len);
+        if (linux.errno(ret) == .AGAIN) break;
+        try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    }
+
+    const child = linux.fork();
+    if (child == 0) {
+        utest.sleepMs(100);
+        const ret = linux.read(pipe[0], &buf, buf.len);
+        linux.exit_group(if (ret == buf.len) 0 else 1);
+    }
+
+    try expectPollReturnsEarly(pipe[1], linux.POLL.OUT);
+    try utest.expectWaitChild(@intCast(child), 0);
+}
+
+test "poll on a pipe returns as soon as the write-end is closed" {
+    var pipe: [2]i32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&pipe, .{})));
+    defer _ = linux.close(pipe[0]);
+
+    const child = linux.fork();
+    if (child == 0) {
+        utest.sleepMs(100);
+        linux.exit_group(0);
+    }
+    _ = linux.close(pipe[1]);
+
+    try expectPollReturnsEarly(pipe[0], linux.POLL.IN);
+    try utest.expectWaitChild(@intCast(child), 0);
+}
+
+/// Expect that poll on the fd reports the events before its timeout.
+fn expectPollReturnsEarly(fd: i32, events: i16) !void {
+    const timeout_ms = 5000;
+    const start = utest.nowMs();
+    var fds = [_]linux.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
+    var timeout: linux.timespec = .{ .sec = timeout_ms / 1000, .nsec = 0 };
+    try testing.expectEqual(1, linux.ppoll(&fds, fds.len, &timeout, null));
+    try testing.expect(fds[0].revents & events != 0);
+    try testing.expect(utest.nowMs() - start < timeout_ms / 2);
+}
+
 // =============================================================
 // Imports
 // =============================================================

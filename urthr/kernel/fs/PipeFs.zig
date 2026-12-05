@@ -50,6 +50,10 @@ const InodeImpl = struct {
     rcv: CondVar = .{},
     /// Signaled when buffer space becomes available.
     wcv: CondVar = .{},
+    /// Signaled to wake pollers on the read-end.
+    rpoll: Event = .{},
+    /// Signaled to wake pollers on the write-end.
+    wpoll: Event = .{},
 
     /// Number of open read-end file objects.
     readers: usize = 1,
@@ -287,6 +291,7 @@ fn frRead(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
 
     const n = pipe.read(buf);
     pipe.wcv.broadcast();
+    pipe.wpoll.wakeAll();
     return n;
 }
 
@@ -320,6 +325,7 @@ fn frWrite(file: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
 
     const n = pipe.write(buf);
     pipe.rcv.broadcast();
+    pipe.rpoll.wakeAll();
     return n;
 }
 
@@ -331,11 +337,17 @@ fn fClose(context: *anyopaque, allocator: Allocator) void {
     switch (ctx.end) {
         .read => {
             pipe.readers -= 1;
-            if (pipe.readers == 0) pipe.wcv.broadcast();
+            if (pipe.readers == 0) {
+                pipe.wcv.broadcast();
+                pipe.wpoll.wakeAll();
+            }
         },
         .write => {
             pipe.writers -= 1;
-            if (pipe.writers == 0) pipe.rcv.broadcast();
+            if (pipe.writers == 0) {
+                pipe.rcv.broadcast();
+                pipe.rpoll.wakeAll();
+            }
         },
     }
     pipe.lock.unlock();
@@ -355,6 +367,7 @@ fn frPoll(file: *fs.File) fs.Error!fs.PollResult {
         .events = .{
             .in = pipe.buf_len > 0 or pipe.writers == 0,
         },
+        .wait = &pipe.rpoll,
     };
 }
 
@@ -366,9 +379,12 @@ fn fwPoll(file: *fs.File) fs.Error!fs.PollResult {
     pipe.lock.lock();
     defer pipe.lock.unlock();
 
-    return .{ .events = .{
-        .out = pipe.buf_len < buf_size and pipe.readers > 0,
-    } };
+    return .{
+        .events = .{
+            .out = pipe.buf_len < buf_size and pipe.readers > 0,
+        },
+        .wait = &pipe.wpoll,
+    };
 }
 
 // =============================================================
@@ -384,3 +400,4 @@ const fs = urd.fs;
 const signal = urd.task.signal;
 const Mutex = urd.sync.Mutex;
 const CondVar = urd.sync.CondVar;
+const Event = urd.sync.Event;
