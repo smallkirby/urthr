@@ -83,6 +83,7 @@ pub fn close(desc: usize) void {
         break :blk pending;
     };
     sock.cv.broadcast();
+    sock.ev.wakeAll();
 
     while (pending.popFirst()) |entry| {
         free(entry);
@@ -255,10 +256,13 @@ fn sockWrite(desc: usize, buf: []const u8, dest: ?fs.SocketFs.Endpoint, _: bool)
 }
 
 /// Polls a packet socket for readability and writability.
-fn sockPoll(desc: usize) fs.PollEvents {
+fn sockPoll(desc: usize) fs.PollResult {
     return .{
-        .in = hasPending(desc),
-        .out = true,
+        .events = .{
+            .in = hasPending(desc),
+            .out = true,
+        },
+        .wait = &get(desc).ev,
     };
 }
 
@@ -349,6 +353,8 @@ const Socket = struct {
 
     /// Wait queue for the receivers.
     cv: CondVar = .{},
+    /// Event signaled to wake pollers when a socket state changes.
+    ev: Event = .{},
     /// Lock protecting the socket.
     lock: SpinLock = .{},
 
@@ -392,6 +398,7 @@ const Socket = struct {
         }
 
         self.cv.signal();
+        self.ev.wakeAll();
     }
 
     /// Check if the socket accepts the packet.
@@ -428,6 +435,7 @@ const rtt = common.rtt;
 const urd = @import("urthr");
 const fs = urd.fs;
 const CondVar = urd.sync.CondVar;
+const Event = urd.sync.Event;
 const SpinLock = urd.sync.SpinLock;
 const net = urd.net;
 const Device = net.Device;

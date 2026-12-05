@@ -36,8 +36,8 @@ fn sockWrite(_: usize, _: []const u8, _: ?fs.SocketFs.Endpoint, _: bool) fs.Erro
 }
 
 /// TODO: raw sockets are never ready for I/O.
-fn sockPoll(_: usize) fs.PollEvents {
-    return .{};
+fn sockPoll(_: usize) fs.PollResult {
+    return .{ .events = .{} };
 }
 
 /// Raw sockets have nothing to close.

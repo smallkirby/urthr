@@ -292,15 +292,18 @@ fn sockWrite(desc: usize, buf: []const u8, dest: ?fs.SocketFs.Endpoint, _: bool)
 }
 
 /// Polls a UDP socket for readability and writability.
-fn sockPoll(desc: usize) fs.PollEvents {
+fn sockPoll(desc: usize) fs.PollResult {
     const sock = sock_table.get(desc);
     const ie = sock.lock.lockDisableIrq();
     defer sock.lock.unlockRestoreIrq(ie);
 
     return .{
-        .in = sock.pending_data.first != null,
-        // Sending a UDP datagram never blocks on socket state.
-        .out = true,
+        .events = .{
+            .in = sock.pending_data.first != null,
+            // Sending a UDP datagram never blocks on socket state.
+            .out = true,
+        },
+        .wait = &sock.ev,
     };
 }
 
@@ -412,6 +415,8 @@ const Socket = struct {
     pending_data: std.DoublyLinkedList,
     /// Wait queue to wake the receiver thread.
     cv: CondVar = .{},
+    /// Event signaled to wake pollers when socket state has changed.
+    ev: Event = .{},
     /// Lock to protect the socket state and pending data.
     lock: SpinLock = .{},
 
@@ -449,6 +454,7 @@ const Socket = struct {
 
         // Wake a receiver thread.
         self.cv.signal();
+        self.ev.wakeAll();
     }
 
     /// Free given pending entry data.
@@ -506,6 +512,9 @@ const SocketTable = struct {
             const pending: *const PendingEntry = @fieldParentPtr("_node", node);
             allocator.free(pending.data);
         }
+
+        // Wake pollers before the entry is reset.
+        sock.ev.wakeAll();
 
         // Invalidate the socket entry.
         sock.* = .{
@@ -611,6 +620,7 @@ const rtt = common.rtt;
 const urd = @import("urthr");
 const fs = urd.fs;
 const CondVar = urd.sync.CondVar;
+const Event = urd.sync.Event;
 const SpinLock = urd.sync.SpinLock;
 const net = urd.net;
 const IpAddr = net.ip.IpAddr;

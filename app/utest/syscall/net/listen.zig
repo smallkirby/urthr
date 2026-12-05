@@ -154,6 +154,34 @@ test "a listening socket is readable once a connection is pending" {
     try testing.expect(fds[0].revents & linux.POLL.IN != 0);
 }
 
+test "poll on a connected socket returns as soon as data arrives" {
+    try utest.skipIfNetUnsupported();
+
+    const server = try net.listenOn(41009, 0);
+    defer _ = linux.close(server);
+    const client = try net.connectTo(41009);
+    defer _ = linux.close(client);
+    const conn = try net.acceptOn(server);
+    defer _ = linux.close(conn);
+
+    const peer = linux.fork();
+    if (peer == 0) {
+        // Send after the parent starts blocking in poll.
+        utest.sleepMs(100);
+        const sent = linux.sendto(client, "x", 1, 0, null, 0);
+        linux.exit_group(if (sent == 1) 0 else 1);
+    }
+
+    const timeout_ms = 5000;
+    const start = utest.nowMs();
+    var fds = [_]linux.pollfd{.{ .fd = conn, .events = linux.POLL.IN, .revents = 0 }};
+    try testing.expectEqual(1, linux.poll(&fds, 1, timeout_ms));
+    try testing.expect(fds[0].revents & linux.POLL.IN != 0);
+    try testing.expect(utest.nowMs() - start < timeout_ms / 2);
+
+    try utest.expectWaitChild(@intCast(peer), 0);
+}
+
 test "recv returns zero after the peer closes the connection" {
     try utest.skipIfNetUnsupported();
 

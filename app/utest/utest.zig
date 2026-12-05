@@ -42,6 +42,14 @@ pub fn sleepMs(ms: u64) void {
     _ = linux.nanosleep(&req, null);
 }
 
+/// Get the current monotonic time in milliseconds.
+pub fn nowMs() u64 {
+    var ts: linux.timespec = undefined;
+    _ = time.clockGetTime(time.CLOCK_MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) * std.time.ms_per_s +
+        @as(u64, @intCast(ts.nsec)) / std.time.ns_per_ms;
+}
+
 /// Set the SIGUSR1 handler and spawn a child that sends the signal to the caller.
 ///
 /// Returns the PID of the spawned child.

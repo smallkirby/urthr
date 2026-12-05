@@ -21,7 +21,7 @@ pub const Backend = struct {
     /// Point-to-point protocols ignore `dest` and always send to the connected peer.
     write: *const fn (desc: usize, buf: []const u8, dest: ?Endpoint, nonblock: bool) fs.Error!usize,
     /// Return the current I/O readiness of the socket identified by `desc`.
-    poll: *const fn (desc: usize) fs.PollEvents,
+    poll: *const fn (desc: usize) fs.PollResult,
     /// Close the connection of the socket identified by `desc`.
     ///
     /// The descriptor remains valid until explicitly released.
@@ -334,7 +334,7 @@ fn fClose(context: *anyopaque, allocator: Allocator) void {
 
 fn fPoll(file: *fs.File) fs.Error!fs.PollResult {
     const ctx: *FileCtx = @ptrCast(@alignCast(file.ctx));
-    return .{ .events = ctx.backend.poll(ctx.desc) };
+    return ctx.backend.poll(ctx.desc);
 }
 
 // =============================================================

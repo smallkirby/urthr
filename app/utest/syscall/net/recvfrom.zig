@@ -131,6 +131,39 @@ test "recvmsg receives a datagram and fills in the sender's address" {
     try testing.expectEqualSlices(u8, &utest.net.dns_answer_ip, resp[resp.len - 4 ..]);
 }
 
+test "poll on a UDP socket returns as soon as a datagram arrives" {
+    try utest.skipIfNetUnsupported();
+
+    const fd = linux.socket(
+        linux.AF.INET,
+        linux.SOCK.DGRAM,
+        0,
+    );
+    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    defer _ = linux.close(@intCast(fd));
+
+    const dest: linux.sockaddr.in = .{
+        .port = std.mem.nativeToBig(u16, test_port),
+        .addr = test_addr,
+    };
+    const sent = linux.sendto(
+        @intCast(fd),
+        &query,
+        query.len,
+        0,
+        @ptrCast(&dest),
+        @sizeOf(linux.sockaddr.in),
+    );
+    try testing.expectEqual(query.len, sent);
+
+    const timeout_ms = 5000;
+    const start = utest.nowMs();
+    var fds = [_]linux.pollfd{.{ .fd = @intCast(fd), .events = linux.POLL.IN, .revents = 0 }};
+    try testing.expectEqual(1, linux.poll(&fds, 1, timeout_ms));
+    try testing.expect(fds[0].revents & linux.POLL.IN != 0);
+    try testing.expect(utest.nowMs() - start < timeout_ms / 2);
+}
+
 // =============================================================
 // Imports
 // =============================================================

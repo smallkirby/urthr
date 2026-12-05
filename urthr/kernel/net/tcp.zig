@@ -1053,10 +1053,13 @@ fn sockWrite(desc: usize, buf: []const u8, _: ?fs.SocketFs.Endpoint, nonblock: b
 }
 
 /// Polls a TCP socket for readability and writability.
-fn sockPoll(desc: usize) fs.PollEvents {
+fn sockPoll(desc: usize) fs.PollResult {
     return .{
-        .in = pollReadable(desc),
-        .out = pollWritable(desc),
+        .events = .{
+            .in = pollReadable(desc),
+            .out = pollWritable(desc),
+        },
+        .wait = &sock_table.get(desc).ev,
     };
 }
 
@@ -1348,6 +1351,7 @@ const SocketTable = struct {
 
         // Notify the waiting threads if any to unblock them.
         socket.cv.broadcast();
+        socket.ev.wakeAll();
 
         // Free the queue.
         socket.rtpurge();
@@ -1563,6 +1567,8 @@ const Socket = struct {
     rq: std.DoublyLinkedList,
     /// Wait queue.
     cv: CondVar,
+    /// Event signaled to wake pollers when the socket state has changed.
+    ev: Event,
     /// Serializes socket state access.
     _lock: Mutex,
 
@@ -1570,6 +1576,7 @@ const Socket = struct {
     pub fn wake(self: *Socket) void {
         rtt.expect(self.state != .free);
         self.cv.broadcast();
+        self.ev.wakeAll();
     }
 
     /// Check if a segment from the remote to the local endpoint is destined to this socket.
@@ -1969,6 +1976,7 @@ const common = @import("common");
 const rtt = common.rtt;
 const urd = @import("urthr");
 const CondVar = urd.sync.CondVar;
+const Event = urd.sync.Event;
 const SpinLock = urd.sync.SpinLock;
 const Mutex = urd.sync.Mutex;
 const fs = urd.fs;
