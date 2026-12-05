@@ -179,6 +179,32 @@ test "timerfd_settime with a zero value disarms the timer and returns the old se
     ));
 }
 
+test "absolute timer on CLOCK_REALTIME expires at the deadline" {
+    const ret = linux.timerfd_create(.REALTIME, .{ .NONBLOCK = true });
+    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    const fd: i32 = @intCast(ret);
+    defer _ = linux.close(fd);
+
+    // Set an absolute timer that expires in 20 ms.
+    var ts: linux.timespec = undefined;
+    _ = time.clockGetTime(time.CLOCK_REALTIME, &ts);
+    const now: u64 = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    const spec = itimerspec(now + 20 * std.time.ns_per_ms, 0);
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.timerfd_settime(fd, .{ .ABSTIME = true }, &spec, null),
+    ));
+
+    // Wait for the timer to fire.
+    sleepMs(100);
+
+    var count: u64 = undefined;
+    try testing.expectEqual(
+        @sizeOf(u64),
+        linux.read(fd, std.mem.asBytes(&count), @sizeOf(u64)),
+    );
+    try testing.expectEqual(1, count);
+}
+
 // =============================================================
 // Helpers
 // =============================================================

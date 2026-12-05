@@ -35,6 +35,25 @@ test "with TIMER_ABSTIME succeeds for a past deadline" {
     try testing.expectEqual(.SUCCESS, linux.errno(ret));
 }
 
+test "with TIMER_ABSTIME on CLOCK_REALTIME sleeps until the deadline" {
+    var now: linux.timespec = undefined;
+    _ = time.clockGetTime(time.CLOCK_REALTIME, &now);
+    const deadline_ns = @as(u64, @intCast(now.sec)) * std.time.ns_per_s + @as(u64, @intCast(now.nsec)) + 20 * std.time.ns_per_ms;
+    const req: linux.timespec = .{
+        .sec = @intCast(deadline_ns / std.time.ns_per_s),
+        .nsec = @intCast(deadline_ns % std.time.ns_per_s),
+    };
+
+    const TIMER_ABSTIME: u32 = 1;
+    const ret = time.clockNanoSleep(time.CLOCK_REALTIME, TIMER_ABSTIME, &req, null);
+    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+
+    _ = time.clockGetTime(time.CLOCK_REALTIME, &now);
+    const after_ns = @as(u64, @intCast(now.sec)) * std.time.ns_per_s + @as(u64, @intCast(now.nsec));
+    try testing.expect(after_ns >= deadline_ns);
+    try testing.expect(after_ns < deadline_ns + std.time.ns_per_s);
+}
+
 // =============================================================
 // Imports
 // =============================================================

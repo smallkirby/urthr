@@ -805,6 +805,11 @@ pub fn build(b: *std.Build) !void {
                     else => false,
                 };
                 utest_options.addOption(bool, "net_supported", is_net_supported);
+                const is_rtc_supported = switch (board_type) {
+                    .q35 => true,
+                    else => false,
+                };
+                utest_options.addOption(bool, "rtc_supported", is_rtc_supported);
                 utest_options.addOption(bool, "enable_aperf", enable_aperf);
             }
 

@@ -32,6 +32,8 @@ const InodeImpl = struct {
         .callback = fire,
         .fired = true,
     },
+    /// Clock that the absolute time is measured by.
+    clock: time.Clock,
     /// Number of expirations since the last read.
     nexpirations: u64 = 0,
     /// Signaled when the timer has expired.
@@ -71,7 +73,7 @@ const InodeImpl = struct {
 };
 
 /// Allocate a new timerfd and return its file object.
-pub fn createTimer(self: *Self) fs.Error!*fs.File {
+pub fn createTimer(self: *Self, clock: time.Clock) fs.Error!*fs.File {
     const allocator = self.allocator;
 
     // Initialize the timer inode.
@@ -84,6 +86,7 @@ pub fn createTimer(self: *Self) fs.Error!*fs.File {
             .iops = timerfd_iops,
             .fops = undefined,
         },
+        .clock = clock,
         .allocator = allocator,
     };
 
@@ -117,7 +120,7 @@ pub fn createTimer(self: *Self) fs.Error!*fs.File {
 /// Arm or disarm the timer.
 ///
 /// Returns the old setting that was replaced.
-pub fn setTime(file: *fs.File, new: Itimer.Value) fs.Error!Itimer.Value {
+pub fn setTime(file: *fs.File, new: Itimer.Value, absolute: bool) fs.Error!Itimer.Value {
     const timer = from(file) orelse return fs.Error.InvalidArgument;
 
     timer.arm_lock.lock();
@@ -129,7 +132,11 @@ pub fn setTime(file: *fs.File, new: Itimer.Value) fs.Error!Itimer.Value {
     _ = timer.take();
 
     if (new.value_ns != 0) {
-        timer.timer.deadline_ns = now +| new.value_ns;
+        const value_ns = if (absolute)
+            @max(new.value_ns -| time.getTime(timer.clock), 1)
+        else
+            new.value_ns;
+        timer.timer.deadline_ns = now +| value_ns;
         timer.timer.interval_ns = new.interval_ns;
         time.scheduleTimer(&timer.timer);
     }

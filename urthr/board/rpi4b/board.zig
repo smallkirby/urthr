@@ -256,6 +256,13 @@ pub fn getRandom(buf: []u8) void {
 /// De-initialize loader resources.
 pub fn deinitLoader() void {}
 
+/// Get the wall-clock time in seconds since the UNIX epoch.
+///
+/// TODO: returns null since no RTC is supported.
+pub fn readRtc() ?u64 {
+    return null;
+}
+
 /// Get the block device interface.
 pub fn getBlockDevice() ?common.block.Device {
     return dd.sdhc.interface();

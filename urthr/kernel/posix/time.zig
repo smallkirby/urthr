@@ -4,7 +4,7 @@ pub fn sysClockGetTime(clock: ClockType, tp: *Timespec) ReturnType {
         return .err(.inval);
     }
 
-    const ns = urd.time.getCurrentTimestamp();
+    const ns = urd.time.getTime(clock.to());
     const ts = Timespec{
         .sec = @intCast(ns / std.time.ns_per_s),
         .nsec = @intCast(ns % std.time.ns_per_s),
@@ -30,7 +30,7 @@ pub fn sysClockNanoSleep(clock: ClockType, flags: SleepFlags, rqtp: *const Times
     // Block until the absolute deadline.
     if (flags == .abstime) {
         const deadline_ns = req_ns;
-        const now_ns = urd.time.getCurrentTimestamp();
+        const now_ns = urd.time.getTime(clock.to());
         if (deadline_ns > now_ns) {
             const remaining_us = (deadline_ns - now_ns) / std.time.ns_per_us;
             if (sleep(remaining_us) != 0) {
@@ -111,7 +111,7 @@ pub fn sysTimerfdCreate(clock: ClockType, flags: posix.fs.OpenFlags) ReturnType 
     }
 
     // Create a new timer object.
-    const file = fs.createTimer() catch {
+    const file = fs.createTimer(clock.to()) catch {
         return .err(.nomem);
     };
     defer file.unref();
@@ -134,17 +134,14 @@ pub fn sysTimerfdSetTime(fd: usize, flags: TimerfdFlags, new_value: *align(1) co
     const knew_value = uaccess.getUser(Itimerspec, new_value) catch {
         return .err(.fault);
     };
-    var new: Itimer.Value = .{
+    const new: Itimer.Value = .{
         .value_ns = knew_value.value.toNs() orelse return .err(.inval),
         .interval_ns = knew_value.interval.toNs() orelse return .err(.inval),
     };
-    if (flags.abstime and new.value_ns != 0) {
-        new.value_ns = @max(new.value_ns -| urd.time.getCurrentTimestamp(), 1);
-    }
 
     const file = getFile(fd) orelse return .err(.badf);
     defer file.unref();
-    const old = fs.TimerFs.setTime(file, new) catch {
+    const old = fs.TimerFs.setTime(file, new, flags.abstime) catch {
         return .err(.inval);
     };
 
@@ -212,6 +209,15 @@ const ClockType = enum(u32) {
     monotonic = 1,
 
     _,
+
+    /// Convert POSIX clock type to kernel clock representation.
+    fn to(self: ClockType) urd.time.Clock {
+        return switch (self) {
+            .realtime => .realtime,
+            .monotonic => .monotonic,
+            _ => unreachable,
+        };
+    }
 };
 
 const SleepFlags = enum(u32) {

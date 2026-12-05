@@ -316,8 +316,8 @@ pub fn createPipe() Error!PipeFs.PipePair {
 }
 
 /// Create a new timerfd and return its file object.
-pub fn createTimer() Error!*File {
-    return timerfs.createTimer();
+pub fn createTimer(clock: urd.time.Clock) Error!*File {
+    return timerfs.createTimer(clock);
 }
 
 /// Create a new socket file wrapping the given protocol-specific descriptor.

@@ -16,6 +16,11 @@ pub fn skipIfNetUnsupported() !void {
     return if (options.net_supported) {} else error.SkipZigTest;
 }
 
+/// Check if the RTC is supported in the current environment.
+pub fn skipIfRtcUnsupported() !void {
+    return if (options.rtc_supported) {} else error.SkipZigTest;
+}
+
 /// The path of this binary.
 pub const myname = "/bin/utest";
 

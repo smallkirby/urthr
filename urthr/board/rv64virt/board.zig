@@ -313,6 +313,13 @@ pub fn getRandom(buf: []u8) void {
     _ = dd.fake_rng.read(buf);
 }
 
+/// Get the wall-clock time in seconds since the UNIX epoch.
+///
+/// TODO: returns null since no RTC is supported.
+pub fn readRtc() ?u64 {
+    return null;
+}
+
 /// Get the block device interface.
 pub fn getBlockDevice() ?common.block.Device {
     return if (devices.virtio_blk) |*dev|

@@ -6,8 +6,23 @@ pub const Ktimestamp = u64;
 /// Called in IRQ context with the lock of the timer queue held.
 pub const Callback = *const fn (*Timer) void;
 
+/// Kind of clock.
+pub const Clock = enum {
+    /// Wall-clock time since the UNIX epoch.
+    realtime,
+    /// Monotonic time since boot.
+    monotonic,
+};
+
+/// Offset of the wall-clock time from the kernel timestamp in nanoseconds.
+var realtime_offset: Ktimestamp = 0;
+
 /// Initialize the timer subsystem.
 pub fn initGlobal() void {
+    if (board.readRtc()) |sec| {
+        realtime_offset = sec * std.time.ns_per_s -| getCurrentTimestamp();
+    }
+
     urd.exception.setHandler(arch.timer.ppi_intid, .{
         .function = timerHandler,
         .ctx = null,
@@ -148,7 +163,15 @@ pub fn sleepUs(duration_us: u64, mode: urd.sched.BlockMode) void {
     _ = cancelTimer(&entry.timer);
 }
 
-/// Get the current kernel timestamp in nanoseconds.
+/// Get the current time of the given clock in nanoseconds.
+pub fn getTime(clock: Clock) Ktimestamp {
+    return switch (clock) {
+        .realtime => getRealtime(),
+        .monotonic => getCurrentTimestamp(),
+    };
+}
+
+/// Get the current monotonic kernel timestamp in nanoseconds.
 pub fn getCurrentTimestamp() Ktimestamp {
     const count: u64 = arch.timer.getCount();
     const freq: u64 = arch.timer.getFreq();
@@ -160,12 +183,12 @@ pub fn getCurrentTimestamp() Ktimestamp {
 
 /// Get the current wall-clock time in nanoseconds since the UNIX epoch.
 ///
-/// TODO: implement wall-clock.
+/// Falls back to the time since boot if no RTC is available.
 pub fn getRealtime() Ktimestamp {
-    return getCurrentTimestamp();
+    return getCurrentTimestamp() + realtime_offset;
 }
 
-/// Get the timestamp after the specified duration in nanoseconds.
+/// Get the monotonic timestamp after the specified duration in nanoseconds.
 inline fn getTimestampAfter(ns: u64) Ktimestamp {
     return getCurrentTimestamp() +| ns;
 }

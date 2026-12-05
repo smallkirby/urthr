@@ -15,6 +15,17 @@ test "succeeds for CLOCK_REALTIME and CLOCK_MONOTONIC" {
     try testing.expect(tp.nsec >= 0 and tp.nsec < std.time.ns_per_s);
 }
 
+test "CLOCK_REALTIME reflects the RTC" {
+    try utest.skipIfRtcUnsupported();
+
+    var tp: linux.timespec = undefined;
+    const ret = time.clockGetTime(time.CLOCK_REALTIME, &tp);
+    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+
+    // 2026-12-05T00:00:00Z
+    try testing.expect(tp.sec > 1796428800);
+}
+
 // =============================================================
 // Imports
 // =============================================================

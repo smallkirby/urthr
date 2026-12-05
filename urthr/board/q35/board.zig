@@ -195,6 +195,8 @@ pub fn boot() void {
     dd.uart16550.init(1_843_200, 115_200); // 1.8432 MHz, 115200 bps
     // QEMU fw_cfg.
     dd.fwcfg.setBase(0x510);
+    // CMOS RTC.
+    dd.mc146818.setBase(0x70);
 }
 
 /// Map new I/O memory regions.
@@ -819,6 +821,11 @@ pub fn getRandom(buf: []u8) void {
         @memcpy(buf[filled..][0..n], std.mem.asBytes(&val)[0..n]);
         filled += n;
     }
+}
+
+/// Get the wall-clock time in seconds since the UNIX epoch.
+pub fn readRtc() ?u64 {
+    return dd.mc146818.getEpoch();
 }
 
 /// Get a DMA allocator for the PCI device.
