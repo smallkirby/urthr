@@ -72,14 +72,14 @@ pub inline fn getNormalTempMaps() []const common.Range {
 /// Expects all virtual address range is identity-mapped.
 pub fn boot() void {
     // Setup PL011 UART.
-    dd.pl011.setBase(memmap.pl011.start);
-    dd.pl011.init(48_000_000, 921_600); // 48 MHz, 921600 bps
+    dd.uart.pl011.setBase(memmap.pl011.start);
+    dd.uart.pl011.init(48_000_000, 921_600); // 48 MHz, 921600 bps
 }
 
 /// Map new I/O memory regions.
 pub fn remapIo(allocator: IoAllocator) IoAllocator.Error!void {
     // PL011 UART.
-    dd.pl011.setBase(try allocator.reserveAndRemap(
+    dd.uart.pl011.setBase(try allocator.reserveAndRemap(
         "PL011",
         memmap.pl011.start,
         memmap.pl011.size(),
@@ -123,7 +123,7 @@ pub fn initPeripherals1() common.mem.Error!void {
             null,
             .device,
         );
-        dd.pl031.setBase(base);
+        dd.rtc.pl031.setBase(base);
     }
 
     // QEMU fw_cfg
@@ -397,7 +397,7 @@ pub fn getRandom(buf: []u8) void {
 
 /// Get the wall-clock time in seconds since the UNIX epoch.
 pub fn readRtc() ?u64 {
-    return dd.pl031.getEpochSeconds();
+    return dd.rtc.pl031.getEpochSeconds();
 }
 
 /// Get the block device interface.
@@ -475,11 +475,11 @@ pub fn getCmdline() !?[]const []const u8 {
 /// Wrapper functions for console API.
 const console = struct {
     fn putc(_: *anyopaque, c: u8) void {
-        return dd.pl011.putc(c);
+        return dd.uart.pl011.putc(c);
     }
 
     fn flush(_: *anyopaque) void {
-        return dd.pl011.flush();
+        return dd.uart.pl011.flush();
     }
 };
 

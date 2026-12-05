@@ -211,8 +211,8 @@ const MemWyrd = struct {
 const SrWyrd = struct {
     pub fn startReceive() !UrthrHeader {
         defer {
-            dd.pl011.putc('\r');
-            dd.pl011.putc('\n');
+            dd.uart.pl011.putc('\r');
+            dd.uart.pl011.putc('\n');
         }
 
         // Wait for SYNC request.
@@ -267,7 +267,7 @@ const SrWyrd = struct {
         var match_idx: usize = 0;
 
         while (true) {
-            const c = dd.pl011.getc();
+            const c = dd.uart.pl011.getc();
             if (c == s[match_idx]) {
                 match_idx += 1;
                 if (match_idx == s.len) {
@@ -282,14 +282,14 @@ const SrWyrd = struct {
     fn feed(box: []u8) !void {
         var len: usize = 0;
         while (len < box.len) {
-            box[len] = dd.pl011.getc();
+            box[len] = dd.uart.pl011.getc();
             len += 1;
         }
     }
 
     fn ack() !void {
         for ("ACK") |c| {
-            dd.pl011.putc(c);
+            dd.uart.pl011.putc(c);
         }
     }
 };

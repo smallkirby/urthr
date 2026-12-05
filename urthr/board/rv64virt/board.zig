@@ -61,7 +61,7 @@ pub inline fn getNormalTempMaps() []const common.Range {
 /// The UART is already configured by the firmware.
 pub fn boot() void {
     // Init NS16550 UART.
-    dd.uart16550.setBase(memmap.uart.start);
+    dd.uart.uart16550.setBase(memmap.uart.start);
 
     // Set timer frequency.
     arch.timer.setFreq(memmap.timer_freq);
@@ -76,7 +76,7 @@ pub fn boot() void {
 /// Map new I/O memory regions.
 pub fn remapIo(allocator: IoAllocator) IoAllocator.Error!void {
     // Remap UART.
-    dd.uart16550.setBase(try allocator.reserveAndRemap(
+    dd.uart.uart16550.setBase(try allocator.reserveAndRemap(
         "NS16550",
         memmap.uart.start,
         memmap.uart.size(),
@@ -386,11 +386,11 @@ pub fn getCmdline() !?[]const []const u8 {
 /// Wrapper functions for console API.
 const console = struct {
     fn putc(_: *anyopaque, c: u8) void {
-        return dd.uart16550.putc(c);
+        return dd.uart.uart16550.putc(c);
     }
 
     fn flush(_: *anyopaque) void {
-        return dd.uart16550.flush();
+        return dd.uart.uart16550.flush();
     }
 };
 

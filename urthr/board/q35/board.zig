@@ -191,12 +191,12 @@ pub inline fn getNormalTempMaps() []const common.Range {
 /// Expects all virtual address range is identity-mapped.
 pub fn boot() void {
     // NS16550 UART.
-    dd.uart16550.setBase(0x3F8);
-    dd.uart16550.init(1_843_200, 115_200); // 1.8432 MHz, 115200 bps
+    dd.uart.uart16550.setBase(0x3F8);
+    dd.uart.uart16550.init(1_843_200, 115_200); // 1.8432 MHz, 115200 bps
     // QEMU fw_cfg.
     dd.fwcfg.setBase(0x510);
     // CMOS RTC.
-    dd.mc146818.setBase(0x70);
+    dd.rtc.mc146818.setBase(0x70);
 }
 
 /// Map new I/O memory regions.
@@ -825,7 +825,7 @@ pub fn getRandom(buf: []u8) void {
 
 /// Get the wall-clock time in seconds since the UNIX epoch.
 pub fn readRtc() ?u64 {
-    return dd.mc146818.getEpoch();
+    return dd.rtc.mc146818.getEpoch();
 }
 
 /// Get a DMA allocator for the PCI device.
@@ -946,11 +946,11 @@ pub fn getCmdline() !?[]const []const u8 {
 /// Wrapper functions for console API.
 const console = struct {
     fn putc(_: *anyopaque, c: u8) void {
-        return dd.uart16550.putc(c);
+        return dd.uart.uart16550.putc(c);
     }
 
     fn flush(_: *anyopaque) void {
-        return dd.uart16550.flush();
+        return dd.uart.uart16550.flush();
     }
 };
 

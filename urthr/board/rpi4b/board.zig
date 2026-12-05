@@ -58,10 +58,10 @@ pub fn boot() void {
     rdd.gpio.setBase(map.gpio.start);
 
     // Setup PL011 UART.
-    dd.pl011.setBase(map.pl011.start);
+    dd.uart.pl011.setBase(map.pl011.start);
     rdd.gpio.selectAltFn(14, .alt0); // TXD0
     rdd.gpio.selectAltFn(15, .alt0); // RXD0
-    dd.pl011.init(48_000_000, 921_600); // 48 MHz, 921600 bps
+    dd.uart.pl011.init(48_000_000, 921_600); // 48 MHz, 921600 bps
 
     // Setup PM.
     rdd.pm.setBase(map.pm.start);
@@ -79,7 +79,7 @@ pub fn remapIo(allocator: IoAllocator) IoAllocator.Error!void {
     ));
 
     // PL011 UART.
-    dd.pl011.setBase(try allocator.reserveAndRemap(
+    dd.uart.pl011.setBase(try allocator.reserveAndRemap(
         "PL011",
         map.pl011.start,
         map.pl011.size(),
@@ -326,11 +326,11 @@ pub fn getCmdline() !?[]const []const u8 {
 /// Wrapper functions for console API.
 const console = struct {
     fn putc(_: *anyopaque, c: u8) void {
-        return dd.pl011.putc(c);
+        return dd.uart.pl011.putc(c);
     }
 
     fn flush(_: *anyopaque) void {
-        return dd.pl011.flush();
+        return dd.uart.pl011.flush();
     }
 };
 
