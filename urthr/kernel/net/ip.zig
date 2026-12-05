@@ -124,6 +124,16 @@ pub const IpAddr = extern struct {
         return host_bits & (host_bits +% 1) == 0;
     }
 
+    /// Check if the address is a multicast address (224.0.0.0/4).
+    pub fn isMulticast(self: IpAddr) bool {
+        return self._value[0] >> 4 == 0xE;
+    }
+
+    /// Check if the address is a Class E address (240.0.0.0/4).
+    pub fn isClassE(self: IpAddr) bool {
+        return self._value[0] >> 4 == 0xF;
+    }
+
     /// Check equality with another IP address.
     pub fn eql(self: IpAddr, other: IpAddr) bool {
         return std.meta.eql(self._value, other._value);
@@ -177,7 +187,12 @@ pub const Interface = struct {
 
     /// Check if the given address is destined to this interface.
     pub fn isForMe(self: *const Interface, addr: IpAddr) bool {
-        return addr.eql(self.unicast) or addr.eql(.limited_broadcast) or addr.eql(self.broadcast);
+        return addr.eql(self.unicast) or self.isBroadcast(addr);
+    }
+
+    /// Check if the given address is the limited or the directed broadcast address of this interface.
+    pub fn isBroadcast(self: *const Interface, addr: IpAddr) bool {
+        return addr.eql(.limited_broadcast) or addr.eql(self.broadcast);
     }
 
     /// Add a routing entry for this interface.

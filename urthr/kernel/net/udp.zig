@@ -52,10 +52,11 @@ fn inputImpl(
         .port = hdr.read(.src),
     };
     const sock = sock_table.select(local) orelse {
-        const src = iface.unicast;
-        const dest = iphdr.read(.src_addr);
-        trace("No socket found for local endpoint {f}:{d}, remote endpoint {f}:{d}", .{ src, local.port, dest, remote.port });
-        return try net.icmp.output(src, dest, .{ .unreach = {} });
+        trace("No socket found for local endpoint {f}:{d}, remote endpoint {f}:{d}", .{ local.ip, local.port, remote.ip, remote.port });
+        if (!net.icmp.canReplyError(iface, remote.ip, local.ip)) {
+            return;
+        }
+        return try net.icmp.output(iface.unicast, remote.ip, .{ .unreach = {} });
     };
 
     // Push the payloda to the socket's pending data list.

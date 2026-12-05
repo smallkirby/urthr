@@ -57,6 +57,23 @@ pub fn output(src: IpAddr, dest: IpAddr, msg: Message) net.Error!void {
     try net.ip.output(src, dest, .icmp, &nbuf);
 }
 
+/// Check if an ICMP error message is allowed to be sent in response to the datagram.
+///
+/// See RFC 1122.
+pub fn canReplyError(iface: *const net.ip.Interface, src: IpAddr, dest: IpAddr) bool {
+    // A datagram destined to an IP broadcast or IP multicast address.
+    if (iface.isBroadcast(dest) or dest.isMulticast()) {
+        return false;
+    }
+
+    // A datagram whose source address does not define a single host.
+    if (src.eql(.any) or iface.isBroadcast(src) or src.isMulticast() or src.isClassE()) {
+        return false;
+    }
+
+    return true;
+}
+
 /// ICMP messages.
 ///
 /// This struct describes the messages of each type.
