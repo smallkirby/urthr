@@ -20,7 +20,7 @@ var realtime_offset: Ktimestamp = 0;
 /// Initialize the timer subsystem.
 pub fn initGlobal() void {
     if (board.readRtc()) |sec| {
-        realtime_offset = sec * std.time.ns_per_s -| getCurrentTimestamp();
+        realtime_offset = sec * std.time.ns_per_s -| getMonotonic();
     }
 
     urd.exception.setHandler(arch.timer.ppi_intid, .{
@@ -87,7 +87,7 @@ pub fn schedulePeriodic(interval_us: u64, callback: Callback) Allocator.Error!vo
     const timer = try urd.mem.bin.create(Timer);
     const interval_ns = interval_us * std.time.ns_per_us;
     timer.* = .{
-        .deadline_ns = getTimestampAfter(interval_ns),
+        .deadline_ns = getMonotonicAfter(interval_ns),
         .callback = callback,
         .interval_ns = interval_ns,
     };
@@ -145,7 +145,7 @@ pub fn sleepUs(duration_us: u64, mode: urd.sched.BlockMode) void {
     var entry: SleepEntry = .{
         .thread = urd.sched.getCurrent(),
         .timer = .{
-            .deadline_ns = getTimestampAfter(duration_us * std.time.ns_per_us),
+            .deadline_ns = getMonotonicAfter(duration_us * std.time.ns_per_us),
             .callback = wakeSleeper,
         },
     };
@@ -167,12 +167,12 @@ pub fn sleepUs(duration_us: u64, mode: urd.sched.BlockMode) void {
 pub fn getTime(clock: Clock) Ktimestamp {
     return switch (clock) {
         .realtime => getRealtime(),
-        .monotonic => getCurrentTimestamp(),
+        .monotonic => getMonotonic(),
     };
 }
 
 /// Get the current monotonic kernel timestamp in nanoseconds.
-pub fn getCurrentTimestamp() Ktimestamp {
+pub fn getMonotonic() Ktimestamp {
     const count: u64 = arch.timer.getCount();
     const freq: u64 = arch.timer.getFreq();
 
@@ -185,12 +185,12 @@ pub fn getCurrentTimestamp() Ktimestamp {
 ///
 /// Falls back to the time since boot if no RTC is available.
 pub fn getRealtime() Ktimestamp {
-    return getCurrentTimestamp() + realtime_offset;
+    return getMonotonic() + realtime_offset;
 }
 
 /// Get the monotonic timestamp after the specified duration in nanoseconds.
-inline fn getTimestampAfter(ns: u64) Ktimestamp {
-    return getCurrentTimestamp() +| ns;
+inline fn getMonotonicAfter(ns: u64) Ktimestamp {
+    return getMonotonic() +| ns;
 }
 
 // =============================================================
@@ -241,7 +241,7 @@ fn armTimerLocked(timer: *CoreTimer) void {
     const deadline = next orelse return arch.timer.cancelDeadline();
 
     // Re-arm the timer for the next expiration.
-    const ticks = nsToTicks(deadline -| getCurrentTimestamp());
+    const ticks = nsToTicks(deadline -| getMonotonic());
     arch.timer.setDeadline(@intCast(
         std.math.clamp(ticks, 1, std.math.maxInt(u32)),
     ));
@@ -266,7 +266,7 @@ fn timerHandler(_: urd.exception.Vector, _: ?*anyopaque) void {
     timer.lock.lock();
     defer timer.lock.unlock();
 
-    const now = getCurrentTimestamp();
+    const now = getMonotonic();
     var it = timer.queue.iter();
     while (it.next()) |entry| {
         if (now < entry.deadline_ns) continue;

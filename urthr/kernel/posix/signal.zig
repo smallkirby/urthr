@@ -308,7 +308,7 @@ pub fn sysRtSigTimedWait(set: *const signal.Mask, info: ?*SigInfo, timeout: ?*co
         ) catch return .err(.fault);
         if (ts.nsec >= std.time.ns_per_s) return .err(.inval);
         const dur_ns = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-        break :blk urd.time.getCurrentTimestamp() + dur_ns;
+        break :blk urd.time.getMonotonic() + dur_ns;
     } else null;
 
     const kset = urd.uaccess.getUser(

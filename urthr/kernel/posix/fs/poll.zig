@@ -165,7 +165,7 @@ fn selectTimed(
     timeout: ?*align(1) Time,
     ns: ?u64,
 ) ReturnType {
-    const start = urd.time.getCurrentTimestamp();
+    const start = urd.time.getMonotonic();
     const ret = selectImpl(
         nfds,
         readfds,
@@ -192,7 +192,7 @@ fn selectTimed(
 
 /// Get the remaining time of the timeout that started at `start`.
 fn remainingNs(ns: u64, start: u64) u64 {
-    return ns -| (urd.time.getCurrentTimestamp() - start);
+    return ns -| (urd.time.getMonotonic() - start);
 }
 
 /// Shared implementation of select.
@@ -318,7 +318,7 @@ const FdSet = extern struct {
 fn pollFiles(kfds: []PollFd, ns: ?u64) Event.Error!usize {
     // Calculate deadline for blocking.
     const deadline_ns = if (ns) |d|
-        urd.time.getCurrentTimestamp() +| d
+        urd.time.getMonotonic() +| d
     else
         null;
 
@@ -368,7 +368,7 @@ fn pollFiles(kfds: []PollFd, ns: ?u64) Event.Error!usize {
 
         // If it already reached the deadline, return.
         if (deadline_ns) |dl| {
-            if (urd.time.getCurrentTimestamp() >= dl) break @as(usize, 0);
+            if (urd.time.getMonotonic() >= dl) break @as(usize, 0);
         }
 
         if (n_events > 0 or deadline_ns != null) {

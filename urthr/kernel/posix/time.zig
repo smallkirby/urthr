@@ -71,9 +71,9 @@ fn sleepRelative(duration_ns: u64, rmtp: ?*Timespec) ReturnType {
 ///
 /// Returns the time in nanoseconds left.
 fn sleep(duration_us: u64) u64 {
-    const end_ns = urd.time.getCurrentTimestamp() +| duration_us * std.time.ns_per_us;
+    const end_ns = urd.time.getMonotonic() +| duration_us * std.time.ns_per_us;
     urd.time.sleepUs(duration_us, .interruptible);
-    return end_ns -| urd.time.getCurrentTimestamp();
+    return end_ns -| urd.time.getMonotonic();
 }
 
 /// syscall: setitimer

@@ -32,7 +32,7 @@ pub inline fn begin(comptime name: []const u8) AperfHandle {
 
     return .{
         .name = name,
-        .start = urd.time.getCurrentTimestamp(),
+        .start = urd.time.getMonotonic(),
     };
 }
 
@@ -55,7 +55,7 @@ const AperfHandle = if (enabled) struct {
             return;
         }
 
-        const now = urd.time.getCurrentTimestamp();
+        const now = urd.time.getMonotonic();
         const duration = now - self.start;
 
         // Costly operation follows.

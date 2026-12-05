@@ -242,7 +242,7 @@ fn inputImpl(
             // Re-acknowledge a retransmitted FIN and restart the timer.
             if (flags.fin) {
                 try output(sock, .ackn, &.{});
-                sock.shutdown_since = urd.time.getCurrentTimestamp();
+                sock.shutdown_since = urd.time.getMonotonic();
             }
             return;
         },
@@ -788,7 +788,7 @@ pub fn close(desc: usize) void {
         sock_table.release(sock);
     } else {
         if (sock.state == .fin_wait2) {
-            sock.shutdown_since = urd.time.getCurrentTimestamp();
+            sock.shutdown_since = urd.time.getMonotonic();
         }
         sock.orphaned = true;
         sock.wake();
@@ -1598,7 +1598,7 @@ const Socket = struct {
     fn isReapable(self: *const Socket) bool {
         if (!self.orphaned) return false;
 
-        const now = urd.time.getCurrentTimestamp();
+        const now = urd.time.getMonotonic();
         return switch (self.state) {
             .closed => true,
             .time_wait => now - self.shutdown_since >= time_wait_duration,
@@ -1625,7 +1625,7 @@ const Socket = struct {
         errdefer allocator.free(buf);
         @memcpy(buf, data);
 
-        const timestamp = urd.time.getCurrentTimestamp();
+        const timestamp = urd.time.getMonotonic();
         entry.* = .{
             .time_first = timestamp,
             .time_last = timestamp,
@@ -1684,7 +1684,7 @@ const Socket = struct {
         trace("socket#{d} state change: {t} -> {t}", .{ self.id, self.state, state });
         switch (state) {
             .fin_wait2, .time_wait => {
-                self.shutdown_since = urd.time.getCurrentTimestamp();
+                self.shutdown_since = urd.time.getMonotonic();
             },
             else => {},
         }
@@ -1755,7 +1755,7 @@ fn retransmit(sock: *Socket) void {
     var cur = sock.rq.first;
     while (cur) |node| : (cur = node.next) {
         const entry: *RetransmitEntry = @fieldParentPtr("_node", node);
-        const timestamp = urd.time.getCurrentTimestamp();
+        const timestamp = urd.time.getMonotonic();
 
         // Give up the connection when the retransmission deadline has been exceeded.
         if (timestamp -| entry.time_first > retransmit_deadline_sec * std.time.ns_per_s) {

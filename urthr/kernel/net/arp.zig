@@ -228,7 +228,7 @@ pub const cache = struct {
     fn update(ip: IpAddr, mac: MacAddr, state: State) Allocator.Error!void {
         const ie = lock.lockDisableIrq();
         defer lock.unlockRestoreIrq(ie);
-        const ts = urd.time.getCurrentTimestamp();
+        const ts = urd.time.getMonotonic();
 
         if (instance.getPtr(ip)) |entry| {
             // Update existing entry.
@@ -313,7 +313,7 @@ pub const cache = struct {
         const max_stale_count = 16;
         var stale: [max_stale_count]IpAddr = undefined;
         var stale_count: usize = 0;
-        const now = urd.time.getCurrentTimestamp();
+        const now = urd.time.getMonotonic();
 
         // Collect stale IPs first to avoid modifying the HashMap while iterating.
         var it = instance.valueIterator();

@@ -12,7 +12,7 @@ pub fn sysFutex(uaddr: *u32, op: FutexOp, val: i32, timeout: ?*align(1) const Ti
             const utimeout = if (timeout) |t| blk: {
                 const ts = uaccess.getUser(Timespec, t) catch return .err(.fault);
                 const ns = ts.toNs() orelse return .err(.inval);
-                break :blk urd.time.getCurrentTimestamp() +| ns;
+                break :blk urd.time.getMonotonic() +| ns;
             } else null;
 
             const result = sync.futex.wait(

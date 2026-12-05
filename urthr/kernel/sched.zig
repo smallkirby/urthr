@@ -457,7 +457,7 @@ fn updateTick() void {
     const need_tick = getCurrent() != getIdle();
 
     if (need_tick and timer.fired) {
-        timer.deadline_ns = time.getCurrentTimestamp() + timer.interval_ns;
+        timer.deadline_ns = time.getMonotonic() + timer.interval_ns;
         time.scheduleTimer(timer);
     } else if (!need_tick and !timer.fired) {
         _ = time.cancelTimer(timer);

@@ -27,7 +27,7 @@ pub const Value = struct {
 ///
 /// Returns the old setting that was replaced.
 pub fn set(self: *Self, value_ns: u64, interval_ns: u64) Value {
-    const now = time.getCurrentTimestamp();
+    const now = time.getMonotonic();
     const timer = &self.timer;
 
     var old: Value = .{ .value_ns = 0, .interval_ns = 0 };

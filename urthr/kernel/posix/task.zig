@@ -124,7 +124,7 @@ pub fn sysTimes(buf: ?*align(1) Tms) ReturnType {
     }
 
     const ns_per_tick = std.time.ns_per_s / clock_ticks_per_sec;
-    return .success(@intCast(urd.time.getCurrentTimestamp() / ns_per_tick));
+    return .success(@intCast(urd.time.getMonotonic() / ns_per_tick));
 }
 
 /// Process times.

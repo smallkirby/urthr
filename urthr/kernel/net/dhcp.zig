@@ -21,7 +21,7 @@ const QueryResult = struct {
 /// This function blocks until the handshake is complete or an error occurs.
 pub fn query(iface: *const net.Interface) net.Error!QueryResult {
     const timeout_ms = 5000;
-    const deadline = urd.time.getCurrentTimestamp() + timeout_ms * std.time.ns_per_ms;
+    const deadline = urd.time.getMonotonic() + timeout_ms * std.time.ns_per_ms;
 
     // Set up UDP socket.
     var recvbuf: [512]u8 = undefined;
@@ -59,7 +59,7 @@ fn receive(sock: usize, buf: []u8, deadline: Ktimestamp) net.Error!udp.RecvResul
     while (true) {
         return udp.recvfrom(sock, buf, true) catch |err| switch (err) {
             net.Error.WouldBlock => {
-                if (urd.time.getCurrentTimestamp() >= deadline) {
+                if (urd.time.getMonotonic() >= deadline) {
                     return net.Error.Timeout;
                 } else {
                     urd.time.sleepUs(poll_interval_ms * std.time.us_per_ms, .uninterruptible);

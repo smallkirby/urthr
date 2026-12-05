@@ -126,7 +126,7 @@ pub fn setTime(file: *fs.File, new: Itimer.Value, absolute: bool) fs.Error!Itime
     timer.arm_lock.lock();
     defer timer.arm_lock.unlock();
 
-    const now = time.getCurrentTimestamp();
+    const now = time.getMonotonic();
     const old = timer.getSetting(now);
     _ = time.cancelTimer(&timer.timer);
     _ = timer.take();
@@ -148,7 +148,7 @@ pub fn setTime(file: *fs.File, new: Itimer.Value, absolute: bool) fs.Error!Itime
 pub fn getTime(file: *fs.File) fs.Error!Itimer.Value {
     const timer = from(file) orelse return fs.Error.InvalidArgument;
 
-    return timer.getSetting(time.getCurrentTimestamp());
+    return timer.getSetting(time.getMonotonic());
 }
 
 /// Get the timer inode of the file if it is a timerfd.
