@@ -113,6 +113,15 @@ pub fn initPeripherals1() common.mem.Error!void {
         .device,
     );
 
+    // Goldfish RTC.
+    dd.rtc.goldfish.setBase(try urd.mem.phys.reserveAndRemap(
+        "Goldfish RTC",
+        memmap.goldfish_rtc.start,
+        memmap.goldfish_rtc.size(),
+        null,
+        .device,
+    ));
+
     // PLIC.
     try irq.initController();
 
@@ -314,10 +323,8 @@ pub fn getRandom(buf: []u8) void {
 }
 
 /// Get the wall-clock time in seconds since the UNIX epoch.
-///
-/// TODO: returns null since no RTC is supported.
 pub fn readRtc() ?u64 {
-    return null;
+    return dd.rtc.goldfish.getEpoch();
 }
 
 /// Get the block device interface.

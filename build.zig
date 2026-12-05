@@ -806,7 +806,7 @@ pub fn build(b: *std.Build) !void {
                 };
                 utest_options.addOption(bool, "net_supported", is_net_supported);
                 const is_rtc_supported = switch (board_type) {
-                    .q35, .rpi5, .virt => true,
+                    .q35, .rpi5, .virt, .rv64virt => true,
                     else => false,
                 };
                 utest_options.addOption(bool, "rtc_supported", is_rtc_supported);

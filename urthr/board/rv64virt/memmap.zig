@@ -54,6 +54,12 @@ pub const sifive_test = Range{
     .end = 0x0010_1000,
 };
 
+/// Goldfish RTC.
+pub const goldfish_rtc = Range{
+    .start = 0x0010_1000,
+    .end = 0x0010_2000,
+};
+
 /// Platform-Level Interrupt Controller.
 pub const plic = Range{
     .start = 0x0C00_0000,
