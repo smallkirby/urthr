@@ -72,9 +72,9 @@ const InodeImpl = struct {
         rtt.expect(self.lock.isLocked());
 
         const n = @min(out.len, self.buf_len);
-        for (out[0..n], 0..) |*b, i| {
-            b.* = self.data[(self.read_pos + i) % buf_size];
-        }
+        const first = @min(n, buf_size - self.read_pos);
+        @memcpy(out[0..first], self.data[self.read_pos..][0..first]);
+        @memcpy(out[first..n], self.data[0 .. n - first]);
         self.read_pos = (self.read_pos + n) % buf_size;
         self.buf_len -= n;
 
@@ -90,9 +90,9 @@ const InodeImpl = struct {
         const space = buf_size - self.buf_len;
         const n = @min(data.len, space);
         const write_pos = (self.read_pos + self.buf_len) % buf_size;
-        for (data[0..n], 0..) |b, i| {
-            self.data[(write_pos + i) % buf_size] = b;
-        }
+        const first = @min(n, buf_size - write_pos);
+        @memcpy(self.data[write_pos..][0..first], data[0..first]);
+        @memcpy(self.data[0 .. n - first], data[first..n]);
         self.buf_len += n;
 
         return n;
