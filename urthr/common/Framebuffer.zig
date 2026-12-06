@@ -91,11 +91,7 @@ pub fn copyWithin(self: *const Self, dst: usize, src: usize, len: usize) void {
         f(self.ctx, phys + dst, phys + src, len);
     } else {
         const p: [*]u8 = @ptrFromInt(self.base);
-        if (dst <= src) {
-            std.mem.copyForwards(u8, p[dst..][0..len], p[src..][0..len]);
-        } else {
-            std.mem.copyBackwards(u8, p[dst..][0..len], p[src..][0..len]);
-        }
+        @memmove(p[dst..][0..len], p[src..][0..len]);
     }
 }
 
