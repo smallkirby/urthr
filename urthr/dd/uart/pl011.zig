@@ -79,6 +79,8 @@ fn isRxEmpty() bool {
 }
 
 /// Put a character to the PL011 UART.
+///
+/// Caller must call `flush()` to ensure the data is actually transmitted.
 pub fn putc(c: u8) void {
     // Wait until transmit FIFO is not full.
     while (isTxFull()) {
@@ -87,9 +89,6 @@ pub fn putc(c: u8) void {
 
     // Write data.
     pl011.writez(Dr, .{ .data = c });
-
-    // Wait until transmission is complete.
-    flush();
 }
 
 /// Get a character from the PL011 UART.

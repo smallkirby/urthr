@@ -28,6 +28,11 @@ var uart = bus.Module(.{ .natural = u8 }, .{
     Reg(0x07, Scr),
 }){};
 
+/// Depth of the transmit FIFO.
+const tx_fifo_depth = 16;
+/// Number of bytes that can be written to the transmit FIFO without checking LSR.
+var tx_room: usize = 0;
+
 // =============================================================
 
 /// Set the base of the 16550 UART registers.
@@ -62,6 +67,7 @@ pub fn init(clk: anytype, baudrate: u64) void {
         .rxrst = true,
         .txrst = true,
     });
+    tx_room = 0;
 
     // Assert DTR/RTS.
     uart.writez(Mcr, .{
@@ -83,12 +89,16 @@ fn isRxReady() bool {
 /// Put a character to the 16550 UART.
 pub fn putc(c: u8) void {
     // Wait until the transmitter holding register is empty.
-    while (!isTxReady()) {
-        atomic.spinLoopHint();
+    if (tx_room == 0) {
+        while (!isTxReady()) {
+            atomic.spinLoopHint();
+        }
+        tx_room = tx_fifo_depth;
     }
 
     // Write data.
     uart.writez(Thr, .{ .data = c });
+    tx_room -= 1;
 }
 
 /// Get a character from the 16550 UART.
