@@ -9,6 +9,7 @@ comptime {
     _ = @import("net/recvfrom.zig");
     _ = @import("net/sendrecv.zig");
     _ = @import("net/shutdown.zig");
+    _ = @import("net/socketpair.zig");
     _ = @import("net/sockopt.zig");
     _ = @import("net/dns.zig");
 }

@@ -57,6 +57,8 @@ pub const Endpoint = union(enum) {
     inet: Inet,
     /// L2 endpoint.
     packet: net.packet.Address,
+    /// Unix domain endpoint.
+    unix,
 
     /// IPv4 address and port.
     pub const Inet = struct {

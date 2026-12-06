@@ -352,6 +352,7 @@ fn pollFiles(kfds: []PollFd, ns: ?u64) Event.Error!usize {
                 .out = result.events.out,
             });
             pfd.revents = pfd.events.eand(ready);
+            pfd.revents.hup = result.events.hup;
 
             if (pfd.revents != PollEvents.empty) {
                 n_ready += 1;

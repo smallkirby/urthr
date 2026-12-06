@@ -252,6 +252,8 @@ pub const PollEvents = packed struct {
     urgent: bool = false,
     /// Writable data is available.
     out: bool = false,
+    /// Hang up. Both directions are shut down.
+    hup: bool = false,
 
     // No events are ready.
     pub const none = PollEvents{};

@@ -113,6 +113,59 @@ fn installSocket(file: *fs.File, nonblock: bool, cloexec: bool) ReturnType {
 }
 
 // =============================================================
+// socketpair
+
+/// syscall: socketpair
+pub fn sysSocketPair(domain: AddressFamily, typ: SockType, protocol: i32, sv: *align(1) [2]i32) ReturnType {
+    if (domain != .unix or typ.kind != .stream) {
+        return .err(.opnotsupp);
+    }
+    if (protocol != 0) {
+        return .err(.protonosupport);
+    }
+
+    // Create a pair of connected UNIX sockets.
+    const backend = &net.unix.socket_backend;
+    const descs = net.unix.openPair() catch {
+        return .err(.nomem);
+    };
+
+    // Create socket files for both ends of socket.
+    var files: [2]*fs.File = undefined;
+    for (descs, 0..) |desc, i| {
+        files[i] = urd.fs.createSocket(backend, desc) catch {
+            for (files[0..i]) |f| {
+                f.unref();
+            }
+            for (descs[i..]) |d| {
+                backend.close(d);
+                backend.release(d);
+            }
+            return .err(.nomem);
+        };
+    }
+    defer for (files) |f| f.unref();
+
+    // Install both ends in the fd table.
+    const fdtbl = sched.getCurrent().fs.fdtbl;
+    var fds: [2]i32 = undefined;
+    for (files, 0..) |f, i| {
+        const ret = installSocket(f, typ.nonblock, typ.cloexec);
+        fds[i] = if (ret.isSuccess()) @intCast(ret.int().?) else {
+            for (fds[0..i]) |fd| fdtbl.close(@intCast(fd)) catch unreachable;
+            return ret;
+        };
+    }
+
+    uaccess.copySliceToUser(i32, sv, &fds) catch {
+        for (fds) |fd| fdtbl.close(@intCast(fd)) catch unreachable;
+        return .err(.fault);
+    };
+
+    return .success(0);
+}
+
+// =============================================================
 // connect
 
 /// syscall: connect
@@ -1107,6 +1160,8 @@ const ifname_size = 16;
 
 /// Address family.
 const AddressFamily = enum(u16) {
+    /// Local communication.
+    unix = 1,
     /// IP protocol family.
     inet = 2,
     /// Low-level packet interface.
@@ -1241,6 +1296,12 @@ const SockAddrLink = extern struct {
     }
 };
 
+/// Unnamed Unix domain socket address.
+const SockAddrUnix = extern struct {
+    /// Address family.
+    family: AddressFamily = .unix,
+};
+
 /// Socket address of any family.
 const SockAddrStorage = struct {
     /// Address data.
@@ -1257,6 +1318,7 @@ const SockAddrStorage = struct {
                 .addr = inet.addr.toBytes(),
             } }),
             .packet => |addr| self.set(SockAddrLink.from(addr)),
+            .unix => self.set(SockAddrUnix{}),
         }
         return self;
     }
@@ -1299,6 +1361,7 @@ fn getSockAddr(uaddr: *const anyopaque, addrlen: u32) SockAddrError!SocketFs.End
             const sll = try uaccess.getUser(SockAddrLink, uaddr);
             return .{ .packet = sll.to() };
         },
+        .unix => return error.InvalidArgument,
         _ => return error.InvalidArgument,
     }
 }

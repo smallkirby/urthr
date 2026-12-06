@@ -7,6 +7,7 @@ pub const packet = @import("net/packet.zig");
 pub const raw = @import("net/raw.zig");
 pub const tcp = @import("net/tcp.zig");
 pub const udp = @import("net/udp.zig");
+pub const unix = @import("net/unix.zig");
 pub const util = @import("net/util.zig");
 
 pub const Device = @import("net/Device.zig");
