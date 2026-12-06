@@ -124,18 +124,29 @@ pub fn interface(self: *Self) Console {
 
 const vtable = Console.Vtable{
     .putc = putc,
+    .write = write,
     .flush = flush,
     .tick = tick,
 };
 
 /// Put a single character.
 fn putc(ctx: *anyopaque, c: u8) void {
+    write(ctx, &.{c});
+}
+
+/// Put a string.
+fn write(ctx: *anyopaque, s: []const u8) void {
     const self: *Self = @ptrCast(@alignCast(ctx));
 
     // Hide the cursor before touching the screen.
     self.setCursorVisible(false);
     defer self.setCursorVisible(true);
 
+    for (s) |c| self.putcRaw(c);
+}
+
+/// Put a single character while the cursor is hidden.
+fn putcRaw(self: *Self, c: u8) void {
     switch (self.csi.state) {
         .normal => self.putcNormal(c),
         .esc => self.putcEsc(c),

@@ -8,6 +8,10 @@ ctx: *anyopaque,
 pub const Vtable = struct {
     /// Print a single character to the console.
     putc: *const fn (ctx: *anyopaque, c: u8) void,
+    /// Print a string to the console.
+    ///
+    /// When not provided, each character is printed using `putc`.
+    write: ?*const fn (ctx: *anyopaque, s: []const u8) void = null,
     /// Ensure that all previous output has been transmitted.
     flush: *const fn (ctx: *anyopaque) void,
     /// Periodic housekeeping callback.
@@ -16,6 +20,11 @@ pub const Vtable = struct {
 
 /// Print a string to the console.
 pub fn print(self: *Self, s: []const u8) usize {
+    if (self.vtable.write) |f| {
+        f(self.ctx, s);
+        return s.len;
+    }
+
     for (s) |b| {
         self.vtable.putc(self.ctx, b);
     }
