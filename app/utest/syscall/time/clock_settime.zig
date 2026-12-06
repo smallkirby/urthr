@@ -56,7 +56,7 @@ test "sets CLOCK_REALTIME without affecting CLOCK_MONOTONIC" {
     const mono1 = now(time.CLOCK_MONOTONIC);
 
     // Restore the wall clock.
-    ts = .{ .sec = real1.sec - shift, .nsec = real1.nsec };
+    ts = .{ .sec = real1.sec - shift + 1, .nsec = real1.nsec };
     try testing.expectEqual(.SUCCESS, linux.errno(time.clockSetTime(time.CLOCK_REALTIME, &ts)));
 
     try testing.expect(real1.sec >= real0.sec + shift);
