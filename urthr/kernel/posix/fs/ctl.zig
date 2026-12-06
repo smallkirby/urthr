@@ -90,7 +90,7 @@ const FcntlOp = enum(i32) {
 // ioctl
 
 /// syscall: ioctl
-pub fn sysIoctl(fd: i32, request: u64, arg: usize) ReturnType {
+pub fn sysIoctl(fd: i32, request: u32, arg: usize) ReturnType {
     const file = getFile(fd) orelse return .err(.badf);
     defer file.unref();
 
