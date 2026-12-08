@@ -949,7 +949,20 @@ fn resolvePathImpl(base: Path, s: []const u8, allocator: Allocator, follow: bool
 
         // Resolve this component.
         var next: Path = undefined;
-        if (dcache.lookup(cur.dentry, c.name, ci)) |d| {
+        const cached: ?*Dentry = blk: {
+            // Check if the cached dentry is still valid.
+            const d = dcache.lookup(cur.dentry, c.name, ci) orelse break :blk null;
+            const child = if (d.isNegative()) null else d.getInode();
+            if (cur.dentry.getInode().revalidate(c.name, child)) {
+                break :blk d;
+            }
+            // Discard the cache.
+            _ = dcache.mayRemove(cur.dentry, c.name, ci);
+            d.unref();
+            break :blk null;
+        };
+
+        if (cached) |d| {
             if (d.isNegative()) {
                 d.unref();
                 return Error.NotFound;

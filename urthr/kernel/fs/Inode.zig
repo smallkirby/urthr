@@ -16,6 +16,14 @@ pub const Ops = struct {
     /// Returns an inode that is associated with the found file.
     lookup: *const fn (dir: *Inode, name: []const u8) Error!?*Inode,
 
+    /// Check whether a cached dentry under `dir` is still valid.
+    ///
+    /// Called every time the dentry cache hits an entry named `name` under `dir`.
+    /// If this returns false, the cached entry is discarded.
+    ///
+    /// null if cached entries are always valid.
+    revalidate: ?*const fn (dir: *Inode, name: []const u8, child: ?*Inode) bool = null,
+
     /// Deinitialize the inode and release associated resources.
     ///
     /// Called when the reference count of the inode reaches zero.
@@ -122,6 +130,17 @@ pub fn lookup(self: *Self, name: []const u8) Error!?*Inode {
     if (self.ftype != .directory) return Error.NotDirectory;
 
     return self.iops.lookup(self, name);
+}
+
+/// Check whether a cached dentry under this directory is still valid.
+pub fn revalidate(self: *Self, name: []const u8, child: ?*Inode) bool {
+    rtt.expectEqual(.directory, self.ftype);
+
+    if (self.iops.revalidate) |f| {
+        return f(self, name, child);
+    } else {
+        return true;
+    }
 }
 
 /// Increment the reference count of this inode.
