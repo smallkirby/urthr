@@ -755,6 +755,27 @@ pub fn findThread(tid: thread.Id) ?*Thread {
     } else return null;
 }
 
+/// Find the smallest TGID of live processes where TGID >= `min`.
+pub fn findNextTgid(min: thread.Tgid) ?thread.Tgid {
+    const ie = ptable_lock.lockDisableIrq();
+    defer ptable_lock.unlockRestoreIrq(ie);
+
+    const node = ptable.lowerBound(min) orelse return null;
+    return node.container().getTgid();
+}
+
+/// Copy the executable path of the process with the given TGID into the buffer.
+///
+/// Returns the number of bytes written.
+/// Returns null if there's no such process, or executable path is not recorded.
+pub fn getExePathOf(tgid: thread.Tgid, buf: []u8) ?usize {
+    const ie = ptable_lock.lockDisableIrq();
+    defer ptable_lock.unlockRestoreIrq(ie);
+
+    const node = ptable.find(tgid) orelse return null;
+    return node.container().getExePath(buf);
+}
+
 /// Invoke `action` for every live process with the given PGID.
 ///
 /// Returns whether the action is invoked for at least one group.

@@ -189,6 +189,7 @@ test "aperf" {
 
 comptime {
     _ = @import("syscall/devfs.zig");
+    _ = @import("syscall/procfs.zig");
     _ = @import("syscall/fs.zig");
     _ = @import("syscall/mem.zig");
     _ = @import("syscall/net.zig");
