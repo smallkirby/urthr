@@ -134,8 +134,6 @@ pub fn read(buf: []u8) CondVar.Error!usize {
         buf[n] = state.ring[state.r_head % size_ring];
         state.r_head += 1;
         n += 1;
-        // In raw mode, respect VMIN: stop once we've read enough.
-        if (!state.termios.lflag.icanon and n >= state.termios.cc[cc.vmin]) break;
     }
 
     return n;
