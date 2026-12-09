@@ -7,7 +7,10 @@ pub const name = "console";
 pub const fops = tty.generate(open);
 
 /// Singleton of terminal of the system console.
-var console_tty: Tty = .{
+///
+/// TODO: should not export.
+pub var console_tty: Tty = .{
+    .ops = &console_ops,
     .ldisc = .{
         .echo_sink = ldisc.Ldisc.console_sink,
     },
@@ -21,7 +24,7 @@ var console_tty: Tty = .{
 
 /// Open the console terminal.
 pub fn open(_: *fs.Inode, _: Allocator) fs.Error!*anyopaque {
-    console_tty.onOpen();
+    try console_tty.ops.open(&console_tty);
     return @ptrCast(&console_tty);
 }
 
@@ -31,6 +34,26 @@ pub fn pushChar(c: u8) void {
         console_tty.signalFg(signo);
     }
 }
+
+// =============================================================
+// TTY operations
+
+const console_ops: Tty.Ops = .{
+    .open = ttyOpen,
+    .write = ttyWrite,
+    .close = ttyClose,
+};
+
+fn ttyOpen(t: *Tty) fs.Error!void {
+    t.onOpen();
+}
+
+fn ttyWrite(_: *Tty, buf: []const u8, _: bool) fs.Error!usize {
+    urd.console.write(buf);
+    return buf.len;
+}
+
+fn ttyClose(_: *Tty) void {}
 
 // =============================================================
 // Imports

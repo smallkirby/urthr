@@ -60,10 +60,26 @@ test "/dev/random and /dev/urandom" {
     }
 }
 
-test "process blocked in /dev/tty read is terminated by SIGTERM" {
+test "/dev/tty fails with ENXIO without a controlling terminal" {
     const ret = linux.fork();
     if (ret == 0) {
+        // Create a new session with no controlling terminal.
+        if (linux.errno(linux.setsid()) != .SUCCESS) {
+            linux.exit_group(1);
+        }
+        // Check if opening /dev/tty fails with ENXIO.
         const fd = linux.open("/dev/tty", .{}, 0);
+        linux.exit_group(if (linux.errno(fd) == .NXIO) 0 else 2);
+    }
+    const child: linux.pid_t = @intCast(ret);
+    try std.testing.expect(child > 0);
+    try utest.expectWaitChild(child, 0);
+}
+
+test "process blocked in /dev/console read is terminated by SIGTERM" {
+    const ret = linux.fork();
+    if (ret == 0) {
+        const fd = linux.open("/dev/console", .{}, 0);
         if (linux.errno(fd) != .SUCCESS) linux.exit_group(1);
 
         var buf: [1]u8 = undefined;

@@ -14,7 +14,7 @@ next_inum: usize = 2,
 lock: SpinLock = .{},
 
 /// Maximum number of entries in a directory.
-const max_entries = 16;
+const max_entries = 64;
 
 /// Instantiate the device filesystem.
 pub fn init(allocator: Allocator) fs.Error!*Self {

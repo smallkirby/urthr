@@ -288,9 +288,9 @@ pub fn enterUser(
     const allocator = mem.bin;
 
     // Initialize stdin.
-    const tty = try urd.fs.open("/dev/tty", .read_only, allocator, true);
-    defer tty.unref();
-    _ = try current.fs.fdtbl.set(0, tty);
+    const stdin = try urd.fs.open("/dev/console", .read_only, allocator, true);
+    defer stdin.unref();
+    _ = try current.fs.fdtbl.set(0, stdin);
 
     // Initialize stdout and stderr.
     const console = try urd.fs.open("/dev/console", .write_only, allocator, true);

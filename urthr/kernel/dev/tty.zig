@@ -2,15 +2,17 @@
 //!
 //! Implements `fs.File` interface.
 
-/// TODO: should not depend on console.
-pub const fops = generate(console.open);
+/// File operations of /dev/tty.
+///
+/// Opens the controlling terminal of the calling process.
+pub const fops = generate(openCtty);
 
 pub const name = "tty";
 
 /// Open function of a TTY device.
 pub const OpenFn = @FieldType(fs.File.Ops, "open");
 
-/// Generate file operations of a TTY device.
+/// Generate file operations of a common TTY device.
 pub fn generate(open_fn: OpenFn) fs.File.Ops {
     return .{
         .open = open_fn,
@@ -25,6 +27,8 @@ pub fn generate(open_fn: OpenFn) fs.File.Ops {
 
 /// Per-TTY device state shared across all open file descriptors.
 pub const Tty = struct {
+    /// Operations specific to the kind of the terminal.
+    ops: *const Ops,
     /// Line discipline.
     ldisc: ldisc.Ldisc,
     /// Foreground process group of this terminal.
@@ -33,6 +37,16 @@ pub const Tty = struct {
     sid: u32 = 0,
     /// Window size.
     winsize: WinSize = std.mem.zeroes(WinSize),
+
+    /// TTY operations.
+    pub const Ops = struct {
+        /// Called when the terminal is opened.
+        open: *const fn (tty: *Tty) fs.Error!void,
+        /// Write to the terminal.
+        write: *const fn (tty: *Tty, buf: []const u8, nonblock: bool) fs.Error!usize,
+        /// Called when the file referring to the terminal is closed.
+        close: *const fn (tty: *Tty) void,
+    };
 
     /// Called when a process opens the terminal.
     ///
@@ -53,6 +67,8 @@ pub const Tty = struct {
 
     /// Send a signal to all processes in the foreground process group.
     pub fn signalFg(self: *const Tty, signo: Signal) void {
+        if (self.fg_pgid == 0) return;
+
         const send = struct {
             fn send(sig: Signal, group: *task.ThreadGroup) void {
                 task.signal.pushTo(group.getLeader(), sig);
@@ -60,6 +76,25 @@ pub const Tty = struct {
         }.send;
 
         _ = task.forEachProcess(self.fg_pgid, signo, send);
+    }
+
+    /// Send a hangup to the foreground process group and the session leader.
+    ///
+    /// Session leader is ensured to receive a hangup signal
+    /// even if not in the foreground process group.
+    /// Does nothing if no session owns the terminal.
+    pub fn signalHangup(self: *const Tty) void {
+        if (self.sid == 0) return;
+
+        // Signal to the foreground process group.
+        self.signalFg(.hang);
+
+        // Session leader receives a hangup even if not in the foreground process group.
+        if (task.findProcess(self.sid)) |leader| {
+            if (leader.getPgid() != self.fg_pgid) {
+                task.signal.pushTo(leader.getLeader(), .hang);
+            }
+        }
     }
 
     /// Whether the terminal is owned by the given session.
@@ -70,11 +105,37 @@ pub const Tty = struct {
     }
 };
 
-fn write(_: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
-    urd.console.write(buf);
-    return buf.len;
+/// Open the controlling terminal of the current session.
+fn openCtty(_: *fs.Inode, _: Allocator) fs.Error!*anyopaque {
+    const sid = urd.sched.getCurrent().group.getSid();
+    const tty = findBySession(sid) orelse {
+        return fs.Error.NoDevice;
+    };
+
+    try tty.ops.open(tty);
+    return @ptrCast(tty);
 }
 
+/// Find the controlling terminal of the given session.
+fn findBySession(sid: u32) ?*Tty {
+    // TODO: should not change behavior depending on TTY kind.
+    if (console.console_tty.isOwnedBy(sid)) {
+        return &console.console_tty;
+    } else {
+        return pty.findBySession(sid);
+    }
+}
+
+// =============================================================
+// Common TTY file operations
+
+/// Write data to the terminal.
+fn write(file: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
+    const tty = ctx(file);
+    return tty.ops.write(tty, buf, file.status_flags.nonblock);
+}
+
+/// Read data from the terminal.
 fn read(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
     const tty = ctx(file);
     return tty.ldisc.read(buf, file.status_flags.nonblock) catch |err| switch (err) {
@@ -84,7 +145,11 @@ fn read(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
 }
 
 fn ioctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
-    const tty = ctx(file);
+    return ttyIoctl(ctx(file), request, arg);
+}
+
+/// Handle ioctl requests common to the terminal.
+pub fn ttyIoctl(tty: *Tty, request: u64, arg: usize) fs.Error!usize {
     const req: Request = @fromBackingInt(@intCast(request));
 
     switch (req) {
@@ -193,8 +258,9 @@ fn poll(file: *fs.File) fs.Error!fs.PollResult {
     const tty = ctx(file);
     return .{
         .events = .{
-            .in = tty.ldisc.available(),
+            .in = tty.ldisc.available() or tty.ldisc.isHungUp(),
             .out = true,
+            .hup = tty.ldisc.isHungUp(),
         },
         .wait = &tty.ldisc.event,
     };
@@ -204,20 +270,25 @@ fn iterate(_: *fs.File.Iterator, _: Allocator) fs.Error!?fs.File.IterResult {
     return null;
 }
 
-fn close(_: *anyopaque, _: Allocator) void {}
+fn close(c: *anyopaque, _: Allocator) void {
+    const tty: *Tty = @ptrCast(@alignCast(c));
+    tty.ops.close(tty);
+}
 
 inline fn ctx(file: *fs.File) *Tty {
     return @ptrCast(@alignCast(file.ctx));
 }
 
-const WinSize = extern struct {
+/// Window size of the terminal.
+pub const WinSize = extern struct {
     row: u16,
     col: u16,
     xpixel: u16,
     ypixel: u16,
 };
 
-const Request = enum(u64) {
+/// ioctl requests for terminals.
+pub const Request = enum(u64) {
     /// Get the current serial port settings.
     tcgets = 0x5401,
     /// Set the serial port settings.
@@ -248,6 +319,12 @@ const Request = enum(u64) {
     tcsbrk = 0x5409,
     /// Suspend or restart output.
     tcxonc = 0x540A,
+    /// Get the number of the PTY slave.
+    tiocgptn = 0x8004_5430,
+    /// Lock or unlock the slave of the PTY.
+    tiocsptlck = 0x4004_5431,
+    /// Get the lock state of the slave of the PTY.
+    tiocgptlck = 0x8004_5439,
 
     _,
 };
@@ -264,3 +341,4 @@ const task = urd.task;
 const Signal = task.signal.Signal;
 const ldisc = urd.input.ldisc;
 const console = @import("console.zig");
+const pty = @import("pty.zig");

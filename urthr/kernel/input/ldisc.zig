@@ -28,6 +28,8 @@ pub const Ldisc = struct {
 
     /// Terminal settings.
     termios: Termios = .default(),
+    /// Whether the other end of the terminal is closed.
+    hung_up: bool = false,
 
     /// Where echoed characters go.
     echo_sink: EchoSink,
@@ -67,6 +69,29 @@ pub const Ldisc = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
         self.termios = t;
+    }
+
+    /// Reset to the initial state.
+    pub fn reset(self: *Ldisc) void {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+
+        self.line_len = 0;
+        self.r_head = 0;
+        self.r_tail = 0;
+        self.termios = .default();
+        self.hung_up = false;
+    }
+
+    /// Mark the other end as closed and wake all readers.
+    pub fn hangup(self: *Ldisc) void {
+        {
+            const ie = self.lock.lockDisableIrq();
+            defer self.lock.unlockRestoreIrq(ie);
+            self.hung_up = true;
+        }
+        self.cv.broadcast();
+        self.event.wakeAll();
     }
 
     /// Discard the pending input.
@@ -138,6 +163,13 @@ pub const Ldisc = struct {
         return self.ringLen();
     }
 
+    /// Check whether the other end is closed.
+    pub fn isHungUp(self: *Ldisc) bool {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+        return self.hung_up;
+    }
+
     /// Read up to `buf.len` bytes, blocking until data is available.
     ///
     /// Returns the number of bytes read.
@@ -153,6 +185,10 @@ pub const Ldisc = struct {
             @max(1, self.termios.cc[cc.vmin]);
 
         while (self.ringLen() < min) {
+            if (self.hung_up) {
+                if (self.ringLen() == 0) return 0;
+                break;
+            }
             if (nonblock) {
                 if (self.ringLen() > 0) break;
                 return Error.WouldBlock;

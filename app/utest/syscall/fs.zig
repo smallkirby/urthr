@@ -14,6 +14,7 @@ comptime {
     _ = @import("fs/mount.zig");
     _ = @import("fs/open.zig");
     _ = @import("fs/pipe.zig");
+    _ = @import("fs/pty.zig");
     _ = @import("fs/ppoll.zig");
     _ = @import("fs/preadv.zig");
     _ = @import("fs/pwritev.zig");

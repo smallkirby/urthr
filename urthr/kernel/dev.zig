@@ -1,6 +1,7 @@
 //! Devices under /dev filesystem.
 
 pub const console = @import("dev/console.zig");
+pub const pty = @import("dev/pty.zig");
 pub const tty = @import("dev/tty.zig");
 
 // =============================================================
@@ -9,6 +10,7 @@ pub const tty = @import("dev/tty.zig");
 
 const staticdevs = StaticDevices(&.{
     @import("dev/null.zig"),
+    @import("dev/ptmx.zig"),
     @import("dev/random.zig"),
     @import("dev/urandom.zig"),
     @import("dev/zero.zig"),
@@ -28,9 +30,13 @@ var instance: *fs.DevFs = undefined;
 ///
 /// The filesystem is not visible until mounted.
 pub fn create() fs.Error!void {
+    // Initialize devfs.
     const devfs = try fs.DevFs.init(urd.mem.bin);
     try staticdevs.register(devfs);
     instance = devfs;
+
+    // Register PTY slaves to devfs.
+    try pty.register();
 }
 
 /// Mount devfs at /dev.

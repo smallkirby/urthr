@@ -44,6 +44,7 @@ pub fn maperror(err: anyerror) ReturnType {
         Error.CrossDevice => .xdev,
         Error.Unsupported => .perm,
         Error.Loop => .loop,
+        Error.NoDevice => .nxio,
         else => .io,
     });
 }

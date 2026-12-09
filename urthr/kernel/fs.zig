@@ -66,6 +66,8 @@ pub const Error = error{
     NetworkDown,
     /// The message is too large to be sent at once.
     MessageTooLong,
+    /// No such device.
+    NoDevice,
 } || block.Error;
 
 pub const max_fds: usize = FdTable.max_fds;
