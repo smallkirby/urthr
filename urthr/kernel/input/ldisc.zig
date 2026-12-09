@@ -69,6 +69,14 @@ pub const Ldisc = struct {
         self.termios = t;
     }
 
+    /// Discard the pending input.
+    pub fn discardInput(self: *Ldisc) void {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+        self.line_len = 0;
+        self.r_head = self.r_tail;
+    }
+
     /// Push a character.
     ///
     /// Returns the signal to send to the foreground processes.
@@ -121,6 +129,13 @@ pub const Ldisc = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
         return self.r_head != self.r_tail;
+    }
+
+    /// Get the number of bytes ready to read.
+    pub fn pending(self: *Ldisc) usize {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+        return self.ringLen();
     }
 
     /// Read up to `buf.len` bytes, blocking until data is available.

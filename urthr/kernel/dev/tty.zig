@@ -61,6 +61,13 @@ pub const Tty = struct {
 
         _ = task.forEachProcess(self.fg_pgid, signo, send);
     }
+
+    /// Whether the terminal is owned by the given session.
+    ///
+    /// If the session leader is already dead, returns null.
+    fn isOwnedBy(self: *const Tty, sid: u32) bool {
+        return self.sid == sid and task.findProcess(sid) != null;
+    }
 };
 
 fn write(_: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
@@ -78,8 +85,9 @@ fn read(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
 
 fn ioctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
     const tty = ctx(file);
+    const req: Request = @fromBackingInt(@intCast(request));
 
-    switch (@as(Request, @fromBackingInt(@intCast(request)))) {
+    switch (req) {
         .tcgets => {
             urd.uaccess.putUser(
                 ldisc.Termios,
@@ -93,14 +101,55 @@ fn ioctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
                 arg,
             ) catch return fs.Error.InvalidArgument;
             tty.ldisc.setTermios(t);
+
+            // Flush input if requested.
+            if (req == .tcsetsf) {
+                tty.ldisc.discardInput();
+            }
         },
         .tiocgwinsz => {
             urd.uaccess.putUser(WinSize, arg, tty.winsize) catch {
                 return fs.Error.InvalidArgument;
             };
         },
+        .tiocswinsz => {
+            const winsize = urd.uaccess.getUser(WinSize, arg) catch {
+                return fs.Error.InvalidArgument;
+            };
+            if (!std.meta.eql(winsize, tty.winsize)) {
+                tty.winsize = winsize;
+                tty.signalFg(.winch);
+            }
+        },
         .tiocsctty => {
-            // TODO
+            const group = urd.sched.getCurrent().group;
+
+            // Only a session leader can acquire a controlling terminal.
+            if (group.getSid() != group.getTgid()) {
+                return fs.Error.Unsupported;
+            }
+            // The terminal must not be owned by a live session.
+            if (tty.sid != 0 and tty.isOwnedBy(tty.sid) and tty.sid != group.getSid()) {
+                return fs.Error.Unsupported;
+            }
+            tty.sid = group.getSid();
+            tty.fg_pgid = group.getPgid();
+        },
+        .tiocnotty => {
+            const group = urd.sched.getCurrent().group;
+            // Only a session leader can release the controlling terminal.
+            if (tty.sid == group.getSid()) {
+                tty.sid = 0;
+                tty.fg_pgid = 0;
+            }
+        },
+        .tiocgsid => {
+            if (tty.sid == 0) {
+                return fs.Error.InvalidArgument;
+            }
+            urd.uaccess.putUser(u32, arg, tty.sid) catch {
+                return fs.Error.InvalidArgument;
+            };
         },
         .tiocgpgrp => {
             urd.uaccess.putUser(
@@ -114,6 +163,26 @@ fn ioctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
                 u32,
                 arg,
             ) catch return fs.Error.InvalidArgument;
+        },
+        .fionread => {
+            urd.uaccess.putUser(
+                i32,
+                arg,
+                @intCast(tty.ldisc.pending()),
+            ) catch return fs.Error.InvalidArgument;
+        },
+        .tcflsh => {
+            switch (arg) {
+                // TCIFLUSH, TCIOFLUSH
+                0, 2 => tty.ldisc.discardInput(),
+                // TCOFLUSH
+                1 => {},
+                //
+                else => return fs.Error.InvalidArgument,
+            }
+        },
+        .tcsbrk, .tcxonc => {
+            // nop
         },
         else => return fs.Error.Unsupported,
     }
@@ -165,6 +234,20 @@ const Request = enum(u64) {
     tiocspgrp = 0x5410,
     /// Get window size.
     tiocgwinsz = 0x5413,
+    /// Set window size.
+    tiocswinsz = 0x5414,
+    /// Give up this controlling terminal.
+    tiocnotty = 0x5422,
+    /// Get the session ID of the given terminal.
+    tiocgsid = 0x5429,
+    /// Get the number of bytes in the input buffer.
+    fionread = 0x541B,
+    /// Discard pending input and/or output.
+    tcflsh = 0x540B,
+    /// Send a break (a stream of zero bits).
+    tcsbrk = 0x5409,
+    /// Suspend or restart output.
+    tcxonc = 0x540A,
 
     _,
 };

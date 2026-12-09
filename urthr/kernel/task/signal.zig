@@ -44,6 +44,8 @@ pub const Signal = enum(SigInt) {
     ttin = 21,
     /// Background process attempting write.
     ttou = 22,
+    /// Window resize.
+    winch = 28,
 
     _,
 
@@ -1225,7 +1227,7 @@ fn generateTrampoline() Trampoline {
 /// Get a default handler for the given signal number.
 fn getDefaultHandler(signo: Signal) *const fn (Signal) void {
     return switch (signo) {
-        .child => defaultIgnore,
+        .child, .winch => defaultIgnore,
         else => defaultAbort,
     };
 }
