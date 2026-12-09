@@ -1,5 +1,6 @@
 //! Devices under /dev filesystem.
 
+pub const console = @import("dev/console.zig");
 pub const tty = @import("dev/tty.zig");
 
 // =============================================================
@@ -7,12 +8,12 @@ pub const tty = @import("dev/tty.zig");
 // =============================================================
 
 const staticdevs = StaticDevices(&.{
-    @import("dev/console.zig"),
     @import("dev/null.zig"),
     @import("dev/random.zig"),
     @import("dev/urandom.zig"),
     @import("dev/zero.zig"),
 
+    console,
     tty,
 });
 

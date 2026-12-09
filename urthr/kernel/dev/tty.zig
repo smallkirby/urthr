@@ -2,24 +2,37 @@
 //!
 //! Implements `fs.File` interface.
 
-pub const fops = fs.File.Ops{
-    .open = open,
-    .iterate = iterate,
-    .read = read,
-    .write = write,
-    .ioctl = ioctl,
-    .close = close,
-    .poll = poll,
-};
+/// TODO: should not depend on console.
+pub const fops = generate(console.open);
 
 pub const name = "tty";
 
+/// Open function of a TTY device.
+pub const OpenFn = @FieldType(fs.File.Ops, "open");
+
+/// Generate file operations of a TTY device.
+pub fn generate(open_fn: OpenFn) fs.File.Ops {
+    return .{
+        .open = open_fn,
+        .iterate = iterate,
+        .read = read,
+        .write = write,
+        .ioctl = ioctl,
+        .close = close,
+        .poll = poll,
+    };
+}
+
 /// Per-TTY device state shared across all open file descriptors.
 pub const Tty = struct {
+    /// Line discipline.
+    ldisc: ldisc.Ldisc,
     /// Foreground process group of this terminal.
     fg_pgid: u32 = 0,
     /// Session owning this terminal.
     sid: u32 = 0,
+    /// Window size.
+    winsize: WinSize = std.mem.zeroes(WinSize),
 
     /// Called when a process opens the terminal.
     ///
@@ -50,30 +63,17 @@ pub const Tty = struct {
     }
 };
 
-/// Single TTY instance. All opens of /dev/tty share this state.
-///
-/// TODO: each TTY device should have its own instance.
-var instance: Tty = .{};
-
-/// Send a signal to the foreground processes of the terminal.
-///
-/// TODO: should be member function of TTY once multiple TTY instances are supported.
-pub fn signalFg(signo: Signal) void {
-    instance.signalFg(signo);
-}
-
-fn open(_: *fs.Inode, _: Allocator) fs.Error!*anyopaque {
-    instance.onOpen();
-    return @ptrCast(&instance);
-}
-
 fn write(_: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
     urd.console.write(buf);
     return buf.len;
 }
 
-fn read(_: *fs.File, buf: []u8, _: usize) fs.Error!usize {
-    return urd.input.ldisc.read(buf) catch fs.Error.Interrupted;
+fn read(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
+    const tty = ctx(file);
+    return tty.ldisc.read(buf, file.status_flags.nonblock) catch |err| switch (err) {
+        error.WouldBlock => fs.Error.WouldBlock,
+        error.Interrupted => fs.Error.Interrupted,
+    };
 }
 
 fn ioctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
@@ -82,25 +82,22 @@ fn ioctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
     switch (@as(Request, @fromBackingInt(@intCast(request)))) {
         .tcgets => {
             urd.uaccess.putUser(
-                urd.input.ldisc.Termios,
+                ldisc.Termios,
                 arg,
-                urd.input.ldisc.getTermios(),
+                tty.ldisc.getTermios(),
             ) catch return fs.Error.InvalidArgument;
         },
         .tcsets, .tcsetsw, .tcsetsf => {
             const t = urd.uaccess.getUser(
-                urd.input.ldisc.Termios,
+                ldisc.Termios,
                 arg,
             ) catch return fs.Error.InvalidArgument;
-            urd.input.ldisc.setTermios(t);
+            tty.ldisc.setTermios(t);
         },
         .tiocgwinsz => {
-            urd.uaccess.putUser(WinSize, arg, .{
-                .row = 25,
-                .col = 80,
-                .xpixel = 0,
-                .ypixel = 0,
-            }) catch return fs.Error.InvalidArgument;
+            urd.uaccess.putUser(WinSize, arg, tty.winsize) catch {
+                return fs.Error.InvalidArgument;
+            };
         },
         .tiocsctty => {
             // TODO
@@ -123,13 +120,14 @@ fn ioctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
     return 0;
 }
 
-fn poll(_: *fs.File) fs.Error!fs.PollResult {
+fn poll(file: *fs.File) fs.Error!fs.PollResult {
+    const tty = ctx(file);
     return .{
         .events = .{
-            .in = urd.input.ldisc.available(),
+            .in = tty.ldisc.available(),
             .out = true,
         },
-        .wait = &urd.input.ldisc.event,
+        .wait = &tty.ldisc.event,
     };
 }
 
@@ -181,3 +179,5 @@ const urd = @import("urthr");
 const fs = urd.fs;
 const task = urd.task;
 const Signal = task.signal.Signal;
+const ldisc = urd.input.ldisc;
+const console = @import("console.zig");

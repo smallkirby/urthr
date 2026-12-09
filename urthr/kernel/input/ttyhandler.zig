@@ -14,9 +14,7 @@ fn onKey(dev: *Device, key: Key, state: Device.KeyState) void {
         .ctrl = dev.isPressed(.leftctrl) or dev.isPressed(.rightctrl),
     };
     for (keymap.toChars(key, mods)) |c| {
-        if (ldisc.push(c)) |signo| {
-            urd.dev.tty.signalFg(signo);
-        }
+        urd.dev.console.pushChar(c);
     }
 }
 
@@ -30,4 +28,3 @@ const Key = common.input_codes.Key;
 const Device = @import("Device.zig");
 const Handler = @import("Handler.zig");
 const keymap = @import("keymap.zig");
-const ldisc = @import("ldisc.zig");

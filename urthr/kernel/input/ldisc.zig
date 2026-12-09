@@ -7,204 +7,228 @@ const size_line_buf = 256;
 /// Size of the ring buffer (completed lines ready to be read).
 const size_ring = 4096;
 
-/// Event signaled when input data becomes available.
-pub var event: Event = .{};
-
-/// Input state.
-var state: struct {
-    /// Current line (incomplete input until newline).
-    line: [size_line_buf]u8,
-    /// Length in bytes of the current line.
-    line_len: usize,
-
-    /// Completed lines ready to be consumed by readers.
-    ring: [size_ring]u8,
-    /// Read position.
-    r_head: usize,
-    /// Write position.
-    r_tail: usize,
-
-    /// Terminal settings.
-    termios: Termios,
-
-    /// Spinlock to protect the state.
-    lock: SpinLock,
-    /// Condition variable for readers waiting for input.
-    cv: CondVar,
-} = .{
-    .line = undefined,
-    .line_len = 0,
-    .ring = undefined,
-    .r_head = 0,
-    .r_tail = 0,
-    .termios = .default(),
-    .lock = .{},
-    .cv = .{},
+pub const Error = CondVar.Error || error{
+    /// No data is available and the read is non-blocking.
+    WouldBlock,
 };
 
-/// Get the current termios settings.
-pub fn getTermios() Termios {
-    const ie = state.lock.lockDisableIrq();
-    defer state.lock.unlockRestoreIrq(ie);
-    return state.termios;
-}
+/// Line discipline instance.
+pub const Ldisc = struct {
+    /// Current line (incomplete input until newline).
+    line: [size_line_buf]u8 = undefined,
+    /// Length in bytes of the current line.
+    line_len: usize = 0,
 
-/// Update the termios settings.
-pub fn setTermios(t: Termios) void {
-    const ie = state.lock.lockDisableIrq();
-    defer state.lock.unlockRestoreIrq(ie);
-    state.termios = t;
-}
+    /// Completed lines ready to be consumed by readers.
+    ring: [size_ring]u8 = undefined,
+    /// Read position.
+    r_head: usize = 0,
+    /// Write position.
+    r_tail: usize = 0,
 
-/// Push a character.
-///
-/// Returns the signal to send to the foreground processes.
-pub fn push(c: u8) ?Signal {
-    const ie = state.lock.lockDisableIrq();
-    defer state.lock.unlockRestoreIrq(ie);
+    /// Terminal settings.
+    termios: Termios = .default(),
 
-    // Translate CR to NL if ICRNL is set.
-    const ch: u8 = if (c == '\r' and state.termios.iflag.icrnl) '\n' else c;
+    /// Where echoed characters go.
+    echo_sink: EchoSink,
 
-    if (state.termios.lflag.isig) {
-        if (signalOf(ch)) |signo| {
-            // Discard the pending input.
-            if (!state.termios.lflag.noflsh) {
-                state.line_len = 0;
-                state.r_head = state.r_tail;
+    /// Event signaled when input data becomes available.
+    event: Event = .{},
+    /// Spinlock to protect the state.
+    lock: SpinLock = .{},
+    /// Condition variable for readers waiting for input.
+    cv: CondVar = .{},
+
+    /// Sink of echoed characters.
+    pub const EchoSink = struct {
+        ctx: ?*anyopaque,
+        write: *const fn (ctx: ?*anyopaque, s: []const u8) void,
+    };
+
+    /// Sink that echoes to the system console.
+    pub const console_sink = EchoSink{
+        .ctx = null,
+        .write = struct {
+            fn f(_: ?*anyopaque, s: []const u8) void {
+                console.write(s);
             }
-            // Echo control characters prefixed with '^'.
-            if (state.termios.lflag.echo and ch < ' ') {
-                console.write(&.{ '^', ch + '@' });
+        }.f,
+    };
+
+    /// Get the current termios settings.
+    pub fn getTermios(self: *Ldisc) Termios {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+        return self.termios;
+    }
+
+    /// Update the termios settings.
+    pub fn setTermios(self: *Ldisc, t: Termios) void {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+        self.termios = t;
+    }
+
+    /// Push a character.
+    ///
+    /// Returns the signal to send to the foreground processes.
+    pub fn push(self: *Ldisc, c: u8) ?Signal {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+
+        // Translate CR to NL if ICRNL is set.
+        const ch: u8 = if (c == '\r' and self.termios.iflag.icrnl) '\n' else c;
+
+        if (self.termios.lflag.isig) {
+            if (self.signalOf(ch)) |signo| {
+                // Discard the pending input.
+                if (!self.termios.lflag.noflsh) {
+                    self.line_len = 0;
+                    self.r_head = self.r_tail;
+                }
+                // Echo control characters prefixed with '^'.
+                if (self.termios.lflag.echo and ch < ' ') {
+                    self.echo(&.{ '^', ch + '@' });
+                }
+                return signo;
             }
-            return signo;
+        }
+
+        if (self.termios.lflag.icanon) {
+            // If canonical mode, push to the line buffer.
+            self.pushCanonical(ch);
+        } else {
+            // If raw mode, push directly to the ring buffer.
+            self.ringPush(ch);
+            self.notifyReaders();
+        }
+
+        return null;
+    }
+
+    /// Get the signal generated by the character.
+    fn signalOf(self: *const Ldisc, ch: u8) ?Signal {
+        if (ch == 0) return null;
+
+        if (ch == self.termios.cc[cc.vintr]) return .interrupt;
+        if (ch == self.termios.cc[cc.vquit]) return .quit;
+
+        return null;
+    }
+
+    /// Return true if there is data in the ring buffer ready to read without blocking.
+    pub fn available(self: *Ldisc) bool {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+        return self.r_head != self.r_tail;
+    }
+
+    /// Read up to `buf.len` bytes, blocking until data is available.
+    ///
+    /// Returns the number of bytes read.
+    /// Returns an error if interrupted before any data is available,
+    /// or if `nonblock` is set and no data is available.
+    pub fn read(self: *Ldisc, buf: []u8, nonblock: bool) Error!usize {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
+
+        const min: usize = if (self.termios.lflag.icanon)
+            1
+        else
+            @max(1, self.termios.cc[cc.vmin]);
+
+        while (self.ringLen() < min) {
+            if (nonblock) {
+                if (self.ringLen() > 0) break;
+                return Error.WouldBlock;
+            }
+            self.cv.wait(&self.lock, .interruptible) catch |err| {
+                if (self.ringLen() > 0) break else return err;
+            };
+        }
+
+        var n: usize = 0;
+        while (n < buf.len and self.ringLen() > 0) {
+            buf[n] = self.ring[self.r_head % size_ring];
+            self.r_head += 1;
+            n += 1;
+        }
+
+        return n;
+    }
+
+    /// Line discipline in canonical mode.
+    fn pushCanonical(self: *Ldisc, c: u8) void {
+        rtt.expect(self.lock.isLocked());
+
+        const should_echo = self.termios.lflag.echo;
+        const echoe = self.termios.lflag.echoe;
+
+        switch (c) {
+            // Newline.
+            '\n' => {
+                self.flushLine('\n');
+                if (should_echo) self.echo("\r\n");
+                self.notifyReaders();
+            },
+            // Backspace or DEL.
+            0x08, 0x7F => {
+                if (self.line_len > 0) {
+                    self.line_len -= 1;
+                    if (echoe) self.echo("\x08 \x08");
+                }
+            },
+            // Ctrl+D
+            0x04 => {
+                self.flushLine(0);
+                self.notifyReaders();
+            },
+            // Normal character.
+            else => {
+                if (c >= 0x20 and self.line_len < size_line_buf - 1) {
+                    self.line[self.line_len] = c;
+                    self.line_len += 1;
+                    if (should_echo) self.echo(self.line[self.line_len - 1 .. self.line_len]);
+                }
+            },
         }
     }
 
-    if (state.termios.lflag.icanon) {
-        // If canonical mode, push to the line buffer.
-        pushCanonical(ch);
-    } else {
-        // If raw mode, push directly to the ring buffer.
-        ringPush(ch);
-        notifyReaders();
+    /// Flush the line buffer into the ring buffer, appending `terminator`.
+    fn flushLine(self: *Ldisc, terminator: u8) void {
+        rtt.expect(self.lock.isLocked());
+
+        for (self.line[0..self.line_len]) |c| {
+            self.ringPush(c);
+        }
+        self.ringPush(terminator);
+        self.line_len = 0;
     }
 
-    return null;
-}
-
-/// Get the signal generated by the character.
-fn signalOf(ch: u8) ?Signal {
-    if (ch == 0) return null;
-
-    if (ch == state.termios.cc[cc.vintr]) return .interrupt;
-    if (ch == state.termios.cc[cc.vquit]) return .quit;
-
-    return null;
-}
-
-/// Return true if there is data in the ring buffer ready to read without blocking.
-pub fn available() bool {
-    const ie = state.lock.lockDisableIrq();
-    defer state.lock.unlockRestoreIrq(ie);
-    return state.r_head != state.r_tail;
-}
-
-/// Read up to `buf.len` bytes, blocking until data is available.
-///
-/// Returns the number of bytes read.
-/// Returns an error if interrupted before any data is available.
-pub fn read(buf: []u8) CondVar.Error!usize {
-    const ie = state.lock.lockDisableIrq();
-    defer state.lock.unlockRestoreIrq(ie);
-
-    const min: usize = if (state.termios.lflag.icanon)
-        1
-    else
-        @max(1, state.termios.cc[cc.vmin]);
-
-    while (ringLen() < min) {
-        state.cv.wait(&state.lock, .interruptible) catch |err| {
-            if (ringLen() > 0) break else return err;
-        };
+    /// Get the number of bytes currently in the ring buffer.
+    fn ringLen(self: *const Ldisc) usize {
+        return self.r_tail - self.r_head;
     }
 
-    var n: usize = 0;
-    while (n < buf.len and ringLen() > 0) {
-        buf[n] = state.ring[state.r_head % size_ring];
-        state.r_head += 1;
-        n += 1;
+    /// Push a character into the ring buffer, if there is space.
+    fn ringPush(self: *Ldisc, c: u8) void {
+        if (self.ringLen() < size_ring) {
+            self.ring[self.r_tail % size_ring] = c;
+            self.r_tail += 1;
+        }
     }
 
-    return n;
-}
-
-/// Line discipline in canonical mode.
-fn pushCanonical(c: u8) void {
-    rtt.expect(state.lock.isLocked());
-
-    const echo = state.termios.lflag.echo;
-    const echoe = state.termios.lflag.echoe;
-
-    switch (c) {
-        // Newline.
-        '\n' => {
-            flushLine('\n');
-            if (echo) console.write("\r\n");
-            notifyReaders();
-        },
-        // Backspace or DEL.
-        0x08, 0x7F => {
-            if (state.line_len > 0) {
-                state.line_len -= 1;
-                if (echoe) console.write("\x08 \x08");
-            }
-        },
-        // Ctrl+D
-        0x04 => {
-            flushLine(0);
-            notifyReaders();
-        },
-        // Normal character.
-        else => {
-            if (c >= 0x20 and state.line_len < size_line_buf - 1) {
-                state.line[state.line_len] = c;
-                state.line_len += 1;
-                if (echo) console.write(state.line[state.line_len - 1 .. state.line_len]);
-            }
-        },
+    /// Echo the string to the sink.
+    fn echo(self: *Ldisc, s: []const u8) void {
+        self.echo_sink.write(self.echo_sink.ctx, s);
     }
-}
 
-/// Flush the line buffer into the ring buffer, appending `terminator`.
-fn flushLine(terminator: u8) void {
-    rtt.expect(state.lock.isLocked());
-
-    for (state.line[0..state.line_len]) |c| {
-        ringPush(c);
+    /// Notify readers that data is available.
+    fn notifyReaders(self: *Ldisc) void {
+        self.cv.signal();
+        self.event.wakeAll();
     }
-    ringPush(terminator);
-    state.line_len = 0;
-}
-
-/// Get the number of bytes currently in the ring buffer.
-fn ringLen() usize {
-    return state.r_tail - state.r_head;
-}
-
-/// Push a character into the ring buffer, if there is space.
-fn ringPush(c: u8) void {
-    if (ringLen() < size_ring) {
-        state.ring[state.r_tail % size_ring] = c;
-        state.r_tail += 1;
-    }
-}
-
-/// Notify readers that data is available.
-fn notifyReaders() void {
-    state.cv.signal();
-    event.wakeAll();
-}
+};
 
 // =============================================================
 // termios
