@@ -1,6 +1,6 @@
 //! /proc/meminfo
 
-pub const fops = seq.fops(generate);
+pub const node: Node = .file("meminfo", &seq.fops(generate));
 
 fn generate(_: ?Tgid, writer: *Writer) Writer.Error!void {
     const stats = urd.mem.getStats();
@@ -24,5 +24,6 @@ const Writer = std.Io.Writer;
 const common = @import("common");
 const units = common.units;
 const urd = @import("urthr");
+const Node = urd.fs.ProcFs.Node;
 const Tgid = urd.task.thread.Tgid;
 const seq = @import("seq.zig");

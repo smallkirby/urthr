@@ -84,6 +84,19 @@ pub fn set(self: *Self, fd: usize, file: *File) Error!void {
     self.entries[fd] = file;
 }
 
+/// Find the smallest open file descriptor where fd >= `min`.
+pub fn find(self: *Self, min: usize) ?usize {
+    if (min >= max_fds) return null;
+
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    for (self.entries[min..], min..) |slot, fd| {
+        if (slot != null) return fd;
+    }
+    return null;
+}
+
 /// Allocate the lowest available file descriptor for the given file.
 ///
 /// Increment the reference count on the file.

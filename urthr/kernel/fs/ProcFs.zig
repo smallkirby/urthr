@@ -5,14 +5,13 @@
 const Self = @This();
 
 /// Tree of the process file system.
-const root_node: Node = .unnamed(&.{
-    .file("meminfo", &meminfo.fops),
-    .symlink("self", procself.read),
-});
-
-/// Tree under each PID directory.
-const pid_node: Node = .unnamed(&.{
-    .symlink("exe", pid.readExe),
+const root_node: Node = .dyndir("", &.{
+    @import("procfs/meminfo.zig").node,
+    @import("procfs/self.zig").node,
+}, .{
+    .child = &@import("procfs/pid.zig").node,
+    .next = dPidNext,
+    .scope = dPidScope,
 });
 
 /// Inode number of the root directory.
@@ -32,7 +31,7 @@ pub fn init(allocator: Allocator) fs.Error!*Self {
         .allocator = allocator,
         .root_inode = undefined,
     };
-    self.root_inode = try self.createInode(&root_node, root_inum, null);
+    self.root_inode = try self.createInode(&root_node, root_inum, .root);
 
     return self;
 }
@@ -48,18 +47,44 @@ pub fn filesystem(self: *Self) fs.FileSystem {
 
 /// Get the TGID of the PID directory the inode belongs to.
 pub fn tgidOf(inode: *fs.Inode) ?Tgid {
-    return InodeImpl.from(inode).tgid;
+    return InodeImpl.from(inode).scope.tgid();
 }
+
+/// Position of an inode in the tree.
+pub const Scope = union(enum) {
+    /// Root directory of procfs.
+    root,
+    /// /proc/<pid> entries, other than /proc/<pid>/fd/N.
+    pid: Tgid,
+    /// /proc/<pid>/fd/N entries.
+    fd: Fd,
+
+    pub const Fd = struct {
+        /// TGID of the process.
+        tgid: Tgid,
+        /// File descriptor number.
+        fd: usize,
+    };
+
+    /// Get the TGID of the PID directory the scope belongs to.
+    pub fn tgid(self: Scope) ?Tgid {
+        return switch (self) {
+            .root => null,
+            .pid => |t| t,
+            .fd => |f| f.tgid,
+        };
+    }
+};
 
 // =============================================================
 // Tree structure
 // =============================================================
 
 /// Function to read the target of a symbolic link.
-const ReadlinkFn = *const fn (tgid: ?Tgid, buf: []u8) fs.Error!usize;
+const ReadlinkFn = *const fn (scope: Scope, buf: []u8) fs.Error!usize;
 
 /// Process filesystem node descriptor.
-const Node = struct {
+pub const Node = struct {
     /// Node name.
     name: []const u8,
     /// Node kind.
@@ -70,27 +95,50 @@ const Node = struct {
         file: *const File.Ops,
         /// Symbolic link backed by a readlink function.
         symlink: ReadlinkFn,
-        /// Subdirectory holding more nodes.
-        dir: []const Node,
+        /// Directory holding more nodes.
+        dir: Dir,
     };
 
+    /// Directory node.
+    const Dir = struct {
+        /// Statically defined children.
+        children: []const Node,
+        /// Dynamically generated children.
+        dynamic: ?Dynamic = null,
+    };
+
+    /// Entries of a directory that are generated at runtime.
+    const Dynamic = struct {
+        /// Node of each entry.
+        child: *const Node,
+        /// Find the smallest key of the existing entries where key >= `min`.
+        next: *const fn (parent: Scope, min: usize) ?usize,
+        /// Get the scope of the entry with the key.
+        scope: *const fn (parent: Scope, key: usize) Scope,
+    };
+
+    /// Constructor for a regular file node.
     pub fn file(name: []const u8, fops: *const File.Ops) Node {
         return .{ .name = name, .kind = .{ .file = fops } };
     }
-
+    /// Constructor for a symbolic link node.
     pub fn symlink(name: []const u8, readlink_fn: ReadlinkFn) Node {
         return .{ .name = name, .kind = .{ .symlink = readlink_fn } };
     }
-
+    /// Constructor for a static-only directory node.
     pub fn dir(name: []const u8, children: []const Node) Node {
-        return .{ .name = name, .kind = .{ .dir = children } };
+        return .{ .name = name, .kind = .{ .dir = .{ .children = children } } };
     }
-
-    /// Directory whose name is not determined by the node.
+    /// Constructor for a dynamic directory node.
+    pub fn dyndir(name: []const u8, children: []const Node, dynamic: Dynamic) Node {
+        return .{ .name = name, .kind = .{ .dir = .{ .children = children, .dynamic = dynamic } } };
+    }
+    /// Constructor for an unnamed static-only directory node.
     pub fn unnamed(children: []const Node) Node {
         return .dir("", children);
     }
 
+    /// Get a file type of the node.
     pub fn fileType(self: *const Node) fs.FileType {
         return switch (self.kind) {
             .file => .regular,
@@ -98,7 +146,41 @@ const Node = struct {
             .dir => .directory,
         };
     }
+
+    /// Get the static children of the node.
+    pub fn staticChildren(self: *const Node) []const Node {
+        return switch (self.kind) {
+            .dir => |d| d.children,
+            else => &.{},
+        };
+    }
+    /// Get the dynamic entries of the directory node.
+    pub fn dynamicChildren(self: *const Node) ?Dynamic {
+        return switch (self.kind) {
+            .dir => |d| d.dynamic,
+            else => null,
+        };
+    }
 };
+
+// =============================================================
+// vtable implementation for dynamic PID entries under /proc
+
+/// Find the smallest TGID of live processes where TGID >= `min`.
+fn dPidNext(_: Scope, min: usize) ?usize {
+    const tgid = std.math.cast(Tgid, min) orelse {
+        return null;
+    };
+    const found = task.findNextTgid(tgid) orelse {
+        return null;
+    };
+    return found;
+}
+
+/// Get the scope of the PID directory.
+fn dPidScope(_: Scope, key: usize) Scope {
+    return .{ .pid = @intCast(key) };
+}
 
 // =============================================================
 // Filesystem vtable
@@ -117,10 +199,8 @@ const InodeImpl = struct {
     procfs: *Self,
     /// Node this inode represents.
     node: *const Node,
-    /// TGID of the PID directory this inode belongs to.
-    ///
-    /// null if the inode is outside PID directories.
-    tgid: ?Tgid,
+    /// Position of this inode in the tree.
+    scope: Scope,
 
     pub fn from(inode: *fs.Inode) *InodeImpl {
         return @fieldParentPtr("common", inode);
@@ -142,7 +222,7 @@ fn childInum(dir: fs.Inode.Number, name: []const u8) fs.Inode.Number {
 /// Create an inode for the node.
 ///
 /// Caller owns the returned reference.
-fn createInode(self: *Self, node: *const Node, number: fs.Inode.Number, tgid: ?Tgid) fs.Error!*InodeImpl {
+fn createInode(self: *Self, node: *const Node, number: fs.Inode.Number, scope: Scope) fs.Error!*InodeImpl {
     const inode = try self.allocator.create(InodeImpl);
     inode.* = .{
         .common = .{
@@ -158,7 +238,7 @@ fn createInode(self: *Self, node: *const Node, number: fs.Inode.Number, tgid: ?T
         },
         .procfs = self,
         .node = node,
-        .tgid = tgid,
+        .scope = scope,
     };
 
     return inode;
@@ -175,61 +255,49 @@ fn iLookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
     const inum = childInum(dir.number, name);
 
     // Search static directory.
-    for (ctx.node.kind.dir) |*child| {
+    for (ctx.node.staticChildren()) |*child| {
         if (std.mem.eql(u8, child.name, name)) {
-            const inode = try self.createInode(child, inum, ctx.tgid);
+            const inode = try self.createInode(child, inum, ctx.scope);
             return &inode.common;
         }
     }
 
     // Search dynamic directory.
-    if (ctx.node == &root_node) {
-        const tgid = parseTgid(name) orelse {
-            return null;
-        };
-        if (task.findProcess(tgid) == null) {
-            return null;
-        }
-
-        const inode = try self.createInode(&pid_node, inum, tgid);
-        return &inode.common;
+    const dynamic = ctx.node.dynamicChildren() orelse {
+        return null;
+    };
+    const key = parseKey(name) orelse {
+        return null;
+    };
+    if (dynamic.next(ctx.scope, key) != key) {
+        return null;
     }
 
-    return null;
+    const scope = dynamic.scope(ctx.scope, key);
+    const inode = try self.createInode(dynamic.child, inum, scope);
+    return &inode.common;
 }
 
 /// Check if the cached inode is valid for the given name.
 ///
-/// Positive entry of a dead process is invalid.
-/// Negative entry of a new process is invalid.
+/// Positive entry of a dynamic entry that does not exist anymore is invalid.
+/// Negative entry of a dynamic entry that is newly created is invalid.
 /// Other entries are always valid.
 fn iRevalidate(dir: *fs.Inode, name: []const u8, child: ?*fs.Inode) bool {
-    if (InodeImpl.from(dir).node != &root_node) {
-        return true;
-    }
-    const tgid = parseTgid(name) orelse {
+    const ctx = InodeImpl.from(dir);
+    const dynamic = ctx.node.dynamicChildren() orelse {
         return true;
     };
-    return (task.findProcess(tgid) != null) == (child != null);
-}
-
-/// Parse the name of a PID directory.
-///
-/// Returns null if the name is not a valid TGID.
-fn parseTgid(name: []const u8) ?Tgid {
-    if (name.len == 0 or name[0] == '0') {
-        return null;
-    }
-    for (name) |c| {
-        if (!std.ascii.isDigit(c)) return null;
-    }
-    return std.fmt.parseInt(Tgid, name, 10) catch null;
+    const key = parseKey(name) orelse {
+        return true;
+    };
+    return (dynamic.next(ctx.scope, key) == key) == (child != null);
 }
 
 /// Read the target of a symbolic link.
 fn iReadlink(inode: *fs.Inode, buf: []u8) fs.Error!usize {
     const ctx = InodeImpl.from(inode);
-    return ctx.node.kind.symlink(ctx.tgid, buf);
+    return ctx.node.kind.symlink(ctx.scope, buf);
 }
 
 /// Deinitialize the inode and release its resources.
@@ -260,10 +328,11 @@ fn fDirOpen(_: *fs.Inode, _: Allocator) fs.Error!*anyopaque {
 /// Iterate over the entries of a directory file.
 fn fDirIterate(iter: *File.Iterator, allocator: Allocator) fs.Error!?File.IterResult {
     const dir = iter.file.path.dentry.getInode();
-    const node = InodeImpl.from(dir).node;
-    const children = node.kind.dir;
+    const ctx = InodeImpl.from(dir);
+    const node = ctx.node;
 
     // Get a static child entry.
+    const children = node.staticChildren();
     if (iter.offset < children.len) {
         const child = &children[iter.offset];
         iter.offset += 1;
@@ -274,25 +343,21 @@ fn fDirIterate(iter: *File.Iterator, allocator: Allocator) fs.Error!?File.IterRe
             .type = child.fileType(),
         };
     }
-    // Only the root directory can have dynamic entries.
-    if (node != &root_node) {
-        return null;
-    }
 
-    // Get a dynamic PID child entry.
-    const min = std.math.cast(Tgid, iter.offset - children.len) orelse {
+    // Get a dynamic child entry.
+    const dynamic = node.dynamicChildren() orelse {
         return null;
     };
-    const tgid = task.findNextTgid(min) orelse {
+    const key = dynamic.next(ctx.scope, iter.offset - children.len) orelse {
         return null;
     };
-    iter.offset = children.len + @as(usize, tgid) + 1;
+    iter.offset = children.len + key + 1;
 
-    const name = try std.fmt.allocPrint(allocator, "{d}", .{tgid});
+    const name = try std.fmt.allocPrint(allocator, "{d}", .{key});
     return .{
         .name = name,
         .inum = childInum(dir.number, name),
-        .type = .directory,
+        .type = dynamic.child.fileType(),
     };
 }
 
@@ -345,6 +410,23 @@ fn fLinkPoll(_: *File) fs.Error!fs.PollResult {
 }
 
 // =============================================================
+// Helpers
+// =============================================================
+
+/// Parse the name of a dynamic entry.
+///
+/// Returns null if the name is not a number without leading zeros.
+fn parseKey(name: []const u8) ?usize {
+    if (name.len == 0 or (name.len > 1 and name[0] == '0')) {
+        return null;
+    }
+    for (name) |c| {
+        if (!std.ascii.isDigit(c)) return null;
+    }
+    return std.fmt.parseInt(usize, name, 10) catch null;
+}
+
+// =============================================================
 // Imports
 // =============================================================
 
@@ -355,6 +437,3 @@ const fs = urd.fs;
 const File = fs.File;
 const task = urd.task;
 const Tgid = task.thread.Tgid;
-const meminfo = @import("procfs/meminfo.zig");
-const pid = @import("procfs/pid.zig");
-const procself = @import("procfs/self.zig");

@@ -1,17 +1,21 @@
 //! /proc/<pid>/
 
+/// Tree under each PID directory.
+pub const node: Node = .unnamed(&.{
+    .symlink("exe", readExe),
+    @import("fd.zig").node,
+});
+
 /// /proc/<pid>/exe
-pub fn readExe(tgid: ?Tgid, buf: []u8) fs.Error!usize {
-    rtt.expect(tgid != null);
-    return urd.task.getExePathOf(tgid.?, buf) orelse fs.Error.NotFound;
+fn readExe(scope: Scope, buf: []u8) fs.Error!usize {
+    return urd.task.getExePathOf(scope.pid, buf) orelse fs.Error.NotFound;
 }
 
 // =============================================================
 // Imports
 // =============================================================
 
-const common = @import("common");
-const rtt = common.rtt;
 const urd = @import("urthr");
 const fs = urd.fs;
-const Tgid = urd.task.thread.Tgid;
+const Node = fs.ProcFs.Node;
+const Scope = fs.ProcFs.Scope;

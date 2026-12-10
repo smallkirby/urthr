@@ -93,6 +93,70 @@ test "/proc/<pid> exists only while the process is alive" {
     try testing.expectEqual(.NOENT, linux.errno(dead));
 }
 
+test "/proc/self/fd/<fd> is a link to the open file" {
+    const fd = linux.open("/proc/meminfo", .{ .ACCMODE = .RDONLY }, 0);
+    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+
+    var path_buf: [32]u8 = undefined;
+    const path = try fdpath(fd, &path_buf);
+
+    // The link points to the opened file.
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const opened = linux.readlink(path, &buf, buf.len);
+    try testing.expectEqual(.SUCCESS, linux.errno(opened));
+    try testing.expectEqualStrings("/proc/meminfo", buf[0..opened]);
+
+    // The link no longer exists after the descriptor is closed.
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(@intCast(fd))));
+    const closed = linux.readlink(path, &buf, buf.len);
+    try testing.expectEqual(.NOENT, linux.errno(closed));
+}
+
+test "/proc/self/fd lists the open descriptors" {
+    const fd = linux.fcntl(0, linux.F.DUPFD, 32);
+    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    var opened = true;
+    defer if (opened) {
+        _ = linux.close(@intCast(fd));
+    };
+
+    var expected_buf: [16]u8 = undefined;
+    const expected = try std.fmt.bufPrint(&expected_buf, "{d}", .{fd});
+
+    // Listed while the descriptor is open.
+    try testing.expectEqual(1, try countFdEntry(expected));
+
+    // Not listed after the descriptor is closed.
+    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(@intCast(fd))));
+    opened = false;
+    try testing.expectEqual(0, try countFdEntry(expected));
+}
+
+// =============================================================
+// Helpers
+// =============================================================
+
+/// Construct a path /proc/self/fd/<fd>.
+fn fdpath(fd: usize, buf: []u8) ![*:0]const u8 {
+    return try std.fmt.bufPrintSentinel(buf, "/proc/self/fd/{d}", .{fd}, 0);
+}
+
+/// Count the entries named `name` in /proc/self/fd.
+fn countFdEntry(name: []const u8) !usize {
+    const io = utest.getInit().io;
+    const dir = try std.Io.Dir.openDirAbsolute(io, "/proc/self/fd", .{
+        .iterate = true,
+    });
+    defer dir.close(io);
+
+    var found: usize = 0;
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| {
+        if (std.mem.eql(u8, entry.name, name)) found += 1;
+    }
+    return found;
+}
+
 // =============================================================
 // Imports
 // =============================================================
