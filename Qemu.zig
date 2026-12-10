@@ -226,7 +226,7 @@ fn peripherals(self: Self, ab: *ArgBuilder) !void {
             if (self.iommu) try ab.device("amd-iommu", .{ .@"dma-remap" = true, .intremap = true });
             try ab.device("nec-usb-xhci", .{ .id = "xhci" });
             try ab.device("usb-kbd", .{});
-            try ab.netdev("user", .{ .id = "net0" });
+            try ab.netdev("user", .{ .id = "net0", .hostfwd = "tcp:127.0.0.1:2222-:22" });
             try self.virtio(ab, "virtio-net-pci", .{ .netdev = "net0" });
             try self.virtio(ab, "virtio-gpu-pci", .{});
         },
