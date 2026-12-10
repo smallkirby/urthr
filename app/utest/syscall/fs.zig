@@ -25,6 +25,7 @@ comptime {
     _ = @import("fs/select.zig");
     _ = @import("fs/sendfile.zig");
     _ = @import("fs/stat.zig");
+    _ = @import("fs/statfs.zig");
     _ = @import("fs/symlink.zig");
     _ = @import("fs/sync.zig");
     _ = @import("fs/tmpfs.zig");
@@ -78,6 +79,25 @@ pub const Test = struct {
             std.log.err("Failed to delete test file: {t}", .{err});
             std.process.exit(1);
         };
+    }
+};
+
+/// Helper to mount a fresh tmpfs for a test.
+pub const Tmpfs = struct {
+    /// Mount point for the tmpfs.
+    pub const mnt = "/mytmpfs";
+
+    /// Mount a fresh tmpfs.
+    pub fn setup() !void {
+        try utest.expectSuccess(linux.mkdir(mnt, 0o755));
+        errdefer _ = linux.rmdir(mnt);
+        try utest.expectSuccess(linux.mount("tmpfs", mnt, "tmpfs", 0, 0));
+    }
+
+    /// Unmount the tmpfs and remove the mount point.
+    pub fn deinit() void {
+        _ = linux.umount2(mnt, 0);
+        _ = linux.rmdir(mnt);
     }
 };
 

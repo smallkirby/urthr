@@ -154,6 +154,70 @@ fn statxFromFile(file: *fs.File) Statx {
     };
 }
 
+/// syscall: statfs
+pub fn sysStatfs(pathname: [*:0]const u8, buf: *align(1) Statfs) ReturnType {
+    var upath: helper.UserPath = .{};
+    const path = upath.copyFrom(pathname) orelse return .err(.fault);
+
+    const resolved = fs.resolve(path, urd.mem.bin, true) catch |err| {
+        return maperror(err);
+    };
+    defer resolved.put();
+
+    const stat = if (resolved.mount) |mnt|
+        mnt.filesystem.statfs() catch |err| return maperror(err)
+    else
+        fs.FileSystem.Stat{};
+
+    return putStatfs(stat, buf);
+}
+
+/// syscall: fstatfs
+pub fn sysFstatfs(fd: i32, buf: *align(1) Statfs) ReturnType {
+    const file = getFile(fd) orelse return .err(.badf);
+    defer file.unref();
+
+    const stat = if (file.path.mount) |mnt|
+        mnt.filesystem.statfs() catch |err| return maperror(err)
+    else
+        fs.FileSystem.Stat{};
+
+    return putStatfs(stat, buf);
+}
+
+/// Get the magic number of the filesystem type.
+fn fsmagic(fs_type: fs.FileSystem.Type) i64 {
+    return switch (fs_type) {
+        .unknown => 0,
+        .devfs => 0x01021994,
+        .devpts => 0x00001CD1,
+        .fat32 => 0x00004D44,
+        .pipefs => 0x50495045,
+        .procfs => 0x00009FA0,
+        .rootfs => 0x858458F6,
+        .sockfs => 0x534F434B,
+        .timerfs => 0x09041934,
+        .tmpfs => 0x01021994,
+    };
+}
+
+/// Put the filesystem statistics into the user buffer.
+fn putStatfs(stat: fs.FileSystem.Stat, buf: *align(1) Statfs) ReturnType {
+    uaccess.putUser(Statfs, buf, .{
+        .f_type = fsmagic(stat.fs_type),
+        .f_bsize = stat.block_size,
+        .f_blocks = stat.blocks,
+        .f_bfree = stat.blocks_free,
+        .f_bavail = stat.blocks_free,
+        .f_files = stat.files,
+        .f_ffree = stat.files_free,
+        .f_namelen = stat.name_max,
+        .f_frsize = stat.block_size,
+    }) catch return .err(.fault);
+
+    return .success(0);
+}
+
 const Stat = switch (builtin.cpu.arch) {
     .aarch64, .riscv64 => extern struct {
         /// Device ID.
@@ -330,6 +394,33 @@ const Statx = extern struct {
         /// Reserved.
         __pad1: u32 = 0,
     };
+};
+
+const Statfs = extern struct {
+    /// Type of filesystem.
+    f_type: i64,
+    /// Optimal transfer block size.
+    f_bsize: i64,
+    /// Total data blocks in filesystem.
+    f_blocks: u64,
+    /// Free blocks in filesystem.
+    f_bfree: u64,
+    /// Free blocks available to unprivileged user.
+    f_bavail: u64,
+    /// Total inodes in filesystem.
+    f_files: u64,
+    /// Free inodes in filesystem.
+    f_ffree: u64,
+    /// Filesystem ID.
+    f_fsid: [2]i32 = .{ 0, 0 },
+    /// Maximum length of filenames.
+    f_namelen: i64,
+    /// Fragment size.
+    f_frsize: i64,
+    /// Mount flags of filesystem.
+    f_flags: i64 = 0,
+    /// Padding bytes reserved for future use.
+    f_spare: [4]i64 = @splat(0),
 };
 
 // =============================================================

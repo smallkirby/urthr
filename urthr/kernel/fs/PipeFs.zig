@@ -9,6 +9,8 @@ const Self = @This();
 /// Size in bytes of the pipe ring buffer in bytes.
 const buf_size = 64 * 1024;
 
+/// Mount of this filesystem.
+mount: *fs.Mount,
 /// Memory allocator.
 allocator: Allocator,
 
@@ -21,12 +23,13 @@ pub const PipePair = struct {
 };
 
 /// Initialize a pipe filesystem instance.
-pub fn init(allocator: Allocator) error{OutOfMemory}!*Self {
+pub fn init(allocator: Allocator) fs.Error!*Self {
     const self = try allocator.create(Self);
     errdefer allocator.destroy(self);
 
     self.* = .{
         .allocator = allocator,
+        .mount = try fs.Mount.createAnon(self, &pipe_fsops, allocator),
     };
 
     return self;
@@ -182,7 +185,7 @@ pub fn createPipe(self: *Self) fs.Error!PipePair {
     const read_file = try allocator.create(fs.File);
     errdefer allocator.destroy(read_file);
     read_file.* = .{
-        .path = .{ .dentry = rdentry, .mount = null },
+        .path = .{ .dentry = rdentry, .mount = self.mount },
         .offset = 0,
         .access = .read_only,
         .seekable = false,
@@ -195,7 +198,7 @@ pub fn createPipe(self: *Self) fs.Error!PipePair {
     const write_file = try allocator.create(fs.File);
     errdefer allocator.destroy(write_file);
     write_file.* = .{
-        .path = .{ .dentry = wdentry, .mount = null },
+        .path = .{ .dentry = wdentry, .mount = self.mount },
         .offset = 0,
         .access = .write_only,
         .seekable = false,
@@ -210,6 +213,18 @@ pub fn createPipe(self: *Self) fs.Error!PipePair {
 /// Whether the file is an end of a pipe.
 pub fn isPipe(file: *const fs.File) bool {
     return file.ops.close == &fClose;
+}
+
+// =============================================================
+// FS vtable
+// =============================================================
+
+const pipe_fsops = fs.FileSystem.Vtable{
+    .statfs = &fsStatfs,
+};
+
+fn fsStatfs(_: *const anyopaque) fs.Error!fs.FileSystem.Stat {
+    return .{ .fs_type = .pipefs };
 }
 
 // =============================================================

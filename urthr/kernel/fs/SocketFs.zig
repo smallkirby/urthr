@@ -85,16 +85,19 @@ pub const RecvResult = struct {
     from: Endpoint,
 };
 
+/// Mount of this filesystem.
+mount: *fs.Mount,
 /// Memory allocator.
 allocator: Allocator,
 
 /// Initialize a socket filesystem instance.
-pub fn init(allocator: Allocator) error{OutOfMemory}!*Self {
+pub fn init(allocator: Allocator) fs.Error!*Self {
     const self = try allocator.create(Self);
     errdefer allocator.destroy(self);
 
     self.* = .{
         .allocator = allocator,
+        .mount = try fs.Mount.createAnon(self, &socket_fsops, allocator),
     };
 
     return self;
@@ -141,7 +144,7 @@ pub fn createSocket(self: *Self, backend: *const Backend, desc: usize) fs.Error!
     const file = try allocator.create(fs.File);
     errdefer allocator.destroy(file);
     file.* = .{
-        .path = .{ .dentry = dentry, .mount = null },
+        .path = .{ .dentry = dentry, .mount = self.mount },
         .offset = 0,
         .access = .{},
         .seekable = false,
@@ -231,6 +234,17 @@ pub const ShutdownOption = enum {
 pub fn shutdown(file: *fs.File, how: ShutdownOption) fs.Error!void {
     const ctx = try ctxFromFile(file);
     return ctx.backend.shutdown(ctx.desc, how);
+}
+
+// =============================================================
+// FS implementation
+
+const socket_fsops = fs.FileSystem.Vtable{
+    .statfs = &fsStatfs,
+};
+
+fn fsStatfs(_: *const anyopaque) fs.Error!fs.FileSystem.Stat {
+    return .{ .fs_type = .sockfs };
 }
 
 // =============================================================

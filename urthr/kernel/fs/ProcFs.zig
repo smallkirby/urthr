@@ -186,7 +186,14 @@ fn dPidScope(_: Scope, key: usize) Scope {
 // Filesystem vtable
 // =============================================================
 
-const fs_vtable = fs.FileSystem.Vtable{};
+const fs_vtable = fs.FileSystem.Vtable{
+    .statfs = &fsStatfs,
+};
+
+/// statfs implementation.
+fn fsStatfs(_: *const anyopaque) fs.Error!fs.FileSystem.Stat {
+    return .{ .fs_type = .procfs };
+}
 
 // =============================================================
 // Inode interface

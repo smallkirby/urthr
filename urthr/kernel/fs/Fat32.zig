@@ -93,6 +93,7 @@ pub fn filesystem(self: *Self) fs.FileSystem {
 const fs_vtable = fs.FileSystem.Vtable{
     .getLabel = fsGetLabel,
     .sync = fsSync,
+    .statfs = fsStatfs,
 };
 
 fn fsGetLabel(ctx: *const anyopaque, allocator: Allocator) fs.Error![]const u8 {
@@ -108,6 +109,55 @@ fn fsSync(ctx: *anyopaque) fs.Error!void {
 
     try self.cache.flushAll(self);
     return self.device.flush() catch fs.Error.IoError;
+}
+
+fn fsStatfs(ctx: *const anyopaque) fs.Error!fs.FileSystem.Stat {
+    const self: *Self = @ptrCast(@alignCast(@constCast(ctx)));
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    const total = self.bpb.numDataClusters();
+    return .{
+        .fs_type = .fat32,
+        .block_size = @as(u32, self.bpb.sec_per_clus) * sector_size,
+        .blocks = total,
+        .blocks_free = try self.countFreeClusters(total),
+        .name_max = LongNameEntry.max_name_len,
+    };
+}
+
+/// Count the number of free data clusters in the volume.
+///
+/// This function scans the entire FAT to count free clusters.
+fn countFreeClusters(self: *Self, total: u64) fs.Error!u64 {
+    var buf: [sector_size]u8 = undefined;
+    var current_fat_sector: u64 = std.math.maxInt(u64);
+    var free: u64 = 0;
+
+    const first = self.bpb.root_clus;
+    for (first..first + total) |clus| {
+        const fat_offset = clus * fat_entry_size;
+        const fat_sector = @as(u64, self.bpb.rsvd_sec_cnt) + fat_offset / sector_size;
+
+        // When the current sector changes, read the entire sector.
+        if (fat_sector != current_fat_sector) {
+            try self.readBlocks(fat_sector, &buf);
+            current_fat_sector = fat_sector;
+        }
+
+        // Check if the cluster is marked as free.
+        const entry = std.mem.readInt(
+            u32,
+            buf[fat_offset % sector_size ..][0..fat_entry_size],
+            .little,
+        ) & fat_mask;
+        if (entry == fat_free_cluster) {
+            free += 1;
+        }
+    }
+
+    return free;
 }
 
 // =============================================================
@@ -2224,6 +2274,8 @@ const BpbInfo = struct {
     label: [11]u8,
     /// Cluster number of the first cluster of the root directory.
     root_clus: Cluster,
+    /// Total number of sectors in the volume.
+    total_sec: u32,
 
     /// Parse BPB from boot sector buffer.
     fn parse(buf: *const [sector_size]u8) fs.Error!BpbInfo {
@@ -2257,10 +2309,17 @@ const BpbInfo = struct {
             .num_fats = bpb.num_fats,
             .fat_sz32 = bpb.fat_sz32,
             .root_clus = bpb.root_clus,
+            .total_sec = bpb.tot_sec32,
             .label = undefined,
         };
         @memcpy(&info.label, &bpb.vol_lab);
         return info;
+    }
+
+    /// Get the number of clusters in the volume.
+    fn numDataClusters(self: BpbInfo) u64 {
+        const meta = @as(u64, self.rsvd_sec_cnt) + @as(u64, self.num_fats) * self.fat_sz32;
+        return (self.total_sec - meta) / self.sec_per_clus;
     }
 };
 

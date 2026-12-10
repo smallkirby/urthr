@@ -53,7 +53,14 @@ pub fn filesystem(self: *Self) fs.FileSystem {
 // Filesystem vtable
 // =============================================================
 
-const fs_vtable = fs.FileSystem.Vtable{};
+const fs_vtable = fs.FileSystem.Vtable{
+    .statfs = &fsStatfs,
+};
+
+/// statfs implementation.
+fn fsStatfs(_: *const anyopaque) fs.Error!fs.FileSystem.Stat {
+    return .{ .fs_type = .rootfs };
+}
 
 const DirEntry = struct {
     /// Name of the directory entry.

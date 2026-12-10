@@ -56,7 +56,22 @@ pub fn filesystem(self: *Self) fs.FileSystem {
 // Filesystem vtable
 // =============================================================
 
-const fs_vtable = fs.FileSystem.Vtable{};
+const fs_vtable = fs.FileSystem.Vtable{
+    .statfs = &fsStatfs,
+};
+
+/// statfs implementation.
+fn fsStatfs(ctx: *const anyopaque) fs.Error!fs.FileSystem.Stat {
+    const self: *const Self = @ptrCast(@alignCast(ctx));
+    const used = self.used_bytes.load(.monotonic);
+
+    return .{
+        .fs_type = .tmpfs,
+        .block_size = page_size,
+        .blocks = self.max_bytes / page_size,
+        .blocks_free = (self.max_bytes - used) / page_size,
+    };
+}
 
 // =============================================================
 // Inode Interface

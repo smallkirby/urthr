@@ -51,6 +51,8 @@ pub const sysNewFstatAt = stat.sysNewFstatAt;
 pub const sysStat = stat.sysStat;
 pub const sysLstat = stat.sysLstat;
 pub const sysStatx = stat.sysStatx;
+pub const sysStatfs = stat.sysStatfs;
+pub const sysFstatfs = stat.sysFstatfs;
 
 pub const sysMkdirAt = dir.sysMkdirAt;
 pub const sysMkdir = dir.sysMkdir;

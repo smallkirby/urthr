@@ -6,16 +6,19 @@
 
 const Self = @This();
 
+/// Mount of this filesystem.
+mount: *fs.Mount,
 /// Memory allocator.
 allocator: Allocator,
 
 /// Initialize a timerfd filesystem instance.
-pub fn init(allocator: Allocator) error{OutOfMemory}!*Self {
+pub fn init(allocator: Allocator) fs.Error!*Self {
     const self = try allocator.create(Self);
     errdefer allocator.destroy(self);
 
     self.* = .{
         .allocator = allocator,
+        .mount = try fs.Mount.createAnon(self, &timerfd_fsops, allocator),
     };
 
     return self;
@@ -105,7 +108,7 @@ pub fn createTimer(self: *Self, clock: time.Clock) fs.Error!*fs.File {
     const file = try allocator.create(fs.File);
     errdefer allocator.destroy(file);
     file.* = .{
-        .path = .{ .dentry = dentry, .mount = null },
+        .path = .{ .dentry = dentry, .mount = self.mount },
         .offset = 0,
         .access = .read_only,
         .seekable = false,
@@ -170,6 +173,18 @@ fn fire(timer: *Timer) void {
     self.lock.unlockRestoreIrq(ie);
 
     self.event.wakeAll();
+}
+
+// =============================================================
+// FS vtable
+// =============================================================
+
+const timerfd_fsops = fs.FileSystem.Vtable{
+    .statfs = &fsStatfs,
+};
+
+fn fsStatfs(_: *const anyopaque) fs.Error!fs.FileSystem.Stat {
+    return .{ .fs_type = .timerfs };
 }
 
 // =============================================================

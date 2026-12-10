@@ -1,6 +1,6 @@
 test "write, read, truncate on tmpfs" {
-    try Mount.setup();
-    defer Mount.deinit();
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
 
     const fd = try openFd(mnt ++ "/f", .{
         .ACCMODE = .RDWR,
@@ -27,8 +27,8 @@ test "write, read, truncate on tmpfs" {
 }
 
 test "sparse write reads zeros in the hole" {
-    try Mount.setup();
-    defer Mount.deinit();
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
 
     const fd = try openFd(mnt ++ "/sparse", .{
         .ACCMODE = .RDWR,
@@ -43,8 +43,8 @@ test "sparse write reads zeros in the hole" {
 }
 
 test "write beyond the capacity fails with ENOSPC" {
-    try Mount.setup();
-    defer Mount.deinit();
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
 
     const fd = try openFd(mnt ++ "/big", .{
         .ACCMODE = .RDWR,
@@ -57,8 +57,8 @@ test "write beyond the capacity fails with ENOSPC" {
 }
 
 test "directory holds more than a handful of entries and survives removals" {
-    try Mount.setup();
-    defer Mount.deinit();
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
 
     // Create plenty of files.
     var names: [200][32:0]u8 = undefined;
@@ -87,8 +87,8 @@ test "directory holds more than a handful of entries and survives removals" {
 }
 
 test "unlinked file stays usable while open" {
-    try Mount.setup();
-    defer Mount.deinit();
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
 
     const fd = try openFd(mnt ++ "/u", .{
         .ACCMODE = .RDWR,
@@ -110,8 +110,8 @@ test "unlinked file stays usable while open" {
 }
 
 test "rename replaces an existing file and moves across directories" {
-    try Mount.setup();
-    defer Mount.deinit();
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
 
     // Create /tmpfs/a.
     try utest.expectSuccess(linux.mkdir(mnt ++ "/d", 0o755));
@@ -146,8 +146,8 @@ test "rename replaces an existing file and moves across directories" {
 }
 
 test "rmdir on tmpfs" {
-    try Mount.setup();
-    defer Mount.deinit();
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
 
     try utest.expectSuccess(linux.mkdir(mnt ++ "/d", 0o755));
     try utest.expectSuccess(linux.mkdir(mnt ++ "/d/s", 0o755));
@@ -157,8 +157,8 @@ test "rmdir on tmpfs" {
 }
 
 test "chmod and utimensat on tmpfs" {
-    try Mount.setup();
-    defer Mount.deinit();
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
 
     const fd = try openFd(mnt ++ "/m", .{
         .ACCMODE = .RDWR,
@@ -178,24 +178,8 @@ test "chmod and utimensat on tmpfs" {
 // Helpers
 // =============================================================
 
-/// Mount point for the tmpfs.
-const mnt = "/mytmpfs";
-
-/// Mount a fresh tmpfs.
-const Mount = struct {
-    /// Mount a fresh tmpfs.
-    fn setup() !void {
-        try utest.expectSuccess(linux.mkdir(mnt, 0o755));
-        errdefer _ = linux.rmdir(mnt);
-        try utest.expectSuccess(linux.mount("tmpfs", mnt, "tmpfs", 0, 0));
-    }
-
-    // Unmount the tmpfs and remove the mount point.
-    fn deinit() void {
-        _ = linux.umount2(mnt, 0);
-        _ = linux.rmdir(mnt);
-    }
-};
+const Tmpfs = utest.fs.Tmpfs;
+const mnt = Tmpfs.mnt;
 
 /// Open a file and returns its file descriptor.
 fn openFd(path: [*:0]const u8, flags: linux.O) !i32 {

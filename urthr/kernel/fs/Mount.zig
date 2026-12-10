@@ -127,6 +127,89 @@ pub const Table = struct {
 };
 
 // =============================================================
+// Helpers
+
+/// Create a dummy mount for an anonymous filesystem.
+///
+/// `ptr` is a pointer to the filesystem implementation.
+/// `vtable` is the vtable for the filesystem interface.
+///
+/// The mount is not attached to the VFS tree nor registered to the mount table.
+/// The root of the filesystem is a placeholder that cannot be opened nor looked up.
+pub fn createAnon(ptr: *anyopaque, vtable: *const FileSystem.Vtable, allocator: Allocator) Error!*Self {
+    const root_inode = try allocator.create(Inode);
+    errdefer allocator.destroy(root_inode);
+    root_inode.* = .{
+        .number = 0,
+        .size = 0,
+        .ftype = .directory,
+        .iops = anon_root_iops,
+        .fops = anon_root_fops,
+    };
+
+    const filesystem = FileSystem{
+        .ptr = ptr,
+        .vtable = vtable,
+        .root = root_inode,
+        .anonymous = true,
+    };
+
+    // The dentry takes over the inode reference only on success.
+    const root = try Dentry.create("", root_inode, null, allocator);
+    errdefer root.unref();
+
+    const mnt = try allocator.create(Mount);
+    mnt.* = .{
+        .filesystem = filesystem,
+        .root = root,
+        .parent = null,
+        .mntpoint = root,
+    };
+    return mnt;
+}
+
+const anon_root_iops = Inode.Ops{
+    .lookup = &iAnonLookup,
+    .deinit = &iAnonDeinit,
+};
+
+const anon_root_fops = File.Ops{
+    .open = &fAnonOpen,
+    .iterate = &fAnonIterate,
+    .read = &fAnonRead,
+    .close = &fAnonClose,
+    .poll = &fAnonPoll,
+};
+
+fn iAnonLookup(_: *Inode, _: []const u8) Error!?*Inode {
+    return null;
+}
+
+fn iAnonDeinit(_: *Inode) void {
+    unreachable;
+}
+
+fn fAnonOpen(_: *Inode, _: Allocator) Error!*anyopaque {
+    unreachable;
+}
+
+fn fAnonIterate(_: *File.Iterator, _: Allocator) Error!?File.IterResult {
+    unreachable;
+}
+
+fn fAnonRead(_: *File, _: []u8, _: usize) Error!usize {
+    unreachable;
+}
+
+fn fAnonClose(_: *anyopaque, _: Allocator) void {
+    unreachable;
+}
+
+fn fAnonPoll(_: *File) Error!fs.PollResult {
+    unreachable;
+}
+
+// =============================================================
 // Imports
 // =============================================================
 
@@ -138,3 +221,5 @@ const Path = fs.Path;
 const SharedLock = urd.sync.SharedLock;
 const FileSystem = @import("FileSystem.zig");
 const Dentry = @import("Dentry.zig");
+const File = @import("File.zig");
+const Inode = @import("Inode.zig");

@@ -207,7 +207,14 @@ fn entryAt(self: *Self, parent: *InodeImpl, index: usize) ?DevEntry {
 // Filesystem vtable
 // =============================================================
 
-const fs_vtable = fs.FileSystem.Vtable{};
+const fs_vtable = fs.FileSystem.Vtable{
+    .statfs = &fsStatfs,
+};
+
+/// statfs implementation.
+fn fsStatfs(_: *const anyopaque) fs.Error!fs.FileSystem.Stat {
+    return .{ .fs_type = .devfs };
+}
 
 // =============================================================
 // Inode interface
