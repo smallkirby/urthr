@@ -5,7 +5,7 @@ test "fails with EINVAL for a negative pgid" {
 
 test "on a session leader fails with EPERM" {
     // Set myself to session leader.
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.setsid()));
+    try utest.expectSuccess(linux.setsid());
 
     const ret = linux.setpgid(0, 0);
     try testing.expectEqual(.PERM, linux.errno(ret));
@@ -29,7 +29,7 @@ test "propagates to every thread in the same thread group" {
     };
 
     var to_parent: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&to_parent, .{})));
+    try utest.expectSuccess(linux.pipe2(&to_parent, .{}));
     defer _ = linux.close(to_parent[0]);
     defer _ = linux.close(to_parent[1]);
 

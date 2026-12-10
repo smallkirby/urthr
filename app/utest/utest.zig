@@ -72,9 +72,7 @@ pub fn signalParentLater(action: struct {
         .mask = linux.sigemptyset(),
         .flags = action.flags,
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.sigaction(.USR1, &sa, null),
-    ));
+    try expectSuccess(linux.sigaction(.USR1, &sa, null));
 
     const parent = linux.getpid();
     const ret = linux.fork();
@@ -144,7 +142,7 @@ pub fn expectWaitChildSignaled(child_pid: linux.pid_t, sig: linux.SIG) !void {
 
     var status: i32 = undefined;
     const wret = linux.wait4(child_pid, &status, 0, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(wret));
+    try expectSuccess(wret);
     try testing.expect(linux.W.IFSIGNALED(@bitCast(status)));
     try testing.expectEqual(sig, linux.W.TERMSIG(@bitCast(status)));
 }

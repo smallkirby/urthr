@@ -12,7 +12,7 @@ test "syscall: writev" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const part1 = "hello-";
@@ -22,17 +22,17 @@ test "syscall: writev" {
         .{ .base = part2.ptr, .len = part2.len },
     };
     const ret = linux.writev(@intCast(fd), &iov, iov.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(part1.len + part2.len, ret);
 
     // writev advances the file offset, so seek back before reading it back.
     const pos = linux.lseek(@intCast(fd), 0, linux.SEEK.SET);
-    try testing.expectEqual(.SUCCESS, linux.errno(pos));
+    try utest.expectSuccess(pos);
 
     // Check the file content.
     var buf: [part1.len + part2.len]u8 = undefined;
     const rret = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(rret));
+    try utest.expectSuccess(rret);
     try testing.expectEqualSlices(u8, part1 ++ part2, &buf);
 }
 
@@ -57,7 +57,7 @@ test "to a directory fd fails with EBADF" {
         .{},
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const part = "x";
@@ -80,7 +80,7 @@ test "to a read-only-opened file fails with EBADF" {
         .{ .ACCMODE = .RDONLY },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const part = "x";

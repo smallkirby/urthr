@@ -15,7 +15,7 @@ test "syscall: readv" {
         .{ .base = &buf2, .len = buf2.len },
     };
     const ret = linux.readv(@intCast(file.handle), &iov, iov.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(buf1.len + buf2.len, ret);
     try testing.expectEqualSlices(u8, std.elf.MAGIC[0..2], &buf1);
     try testing.expectEqualSlices(u8, std.elf.MAGIC[2..4], &buf2);
@@ -37,7 +37,7 @@ test "with a negative fd fails with EBADF" {
 
 test "from a directory fd fails with EISDIR" {
     const fd = linux.openat(linux.AT.FDCWD, Test.base_dir, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [4]u8 = undefined;
@@ -60,7 +60,7 @@ test "from a write-only-opened file fails with EBADF" {
         .{ .ACCMODE = .WRONLY },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [4]u8 = undefined;

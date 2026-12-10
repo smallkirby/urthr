@@ -23,7 +23,7 @@ test "sleeps for the requested relative duration" {
     const req: linux.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
     var rem: linux.timespec = .{ .sec = -1, .nsec = 0 };
     const ret = time.clockNanoSleep(time.CLOCK_MONOTONIC, 0, &req, &rem);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@as(i64, 0), rem.sec);
     try testing.expectEqual(@as(u32, 0), rem.nsec);
 }
@@ -32,7 +32,7 @@ test "with TIMER_ABSTIME succeeds for a past deadline" {
     const TIMER_ABSTIME: u32 = 1;
     const req: linux.timespec = .{ .sec = 0, .nsec = 0 };
     const ret = time.clockNanoSleep(time.CLOCK_REALTIME, TIMER_ABSTIME, &req, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "with TIMER_ABSTIME on CLOCK_REALTIME sleeps until the deadline" {
@@ -46,7 +46,7 @@ test "with TIMER_ABSTIME on CLOCK_REALTIME sleeps until the deadline" {
 
     const TIMER_ABSTIME: u32 = 1;
     const ret = time.clockNanoSleep(time.CLOCK_REALTIME, TIMER_ABSTIME, &req, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     _ = time.clockGetTime(time.CLOCK_REALTIME, &now);
     const after_ns = @as(u64, @intCast(now.sec)) * std.time.ns_per_s + @as(u64, @intCast(now.nsec));

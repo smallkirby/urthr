@@ -1,19 +1,19 @@
 test "syscall: sethostname updates the hostname" {
     var orig = std.mem.zeroes(linux.utsname);
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.uname(&orig)));
+    try utest.expectSuccess(linux.uname(&orig));
     const orig_name = std.mem.sliceTo(&orig.nodename, 0);
     defer setHostname(orig_name) catch unreachable;
 
     try setHostname("myhost");
 
     var uts = std.mem.zeroes(linux.utsname);
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.uname(&uts)));
+    try utest.expectSuccess(linux.uname(&uts));
     try testing.expectEqualStrings("myhost", std.mem.sliceTo(&uts.nodename, 0));
 }
 
 test "sethostname rejects a name longer than the maximum host name length" {
     var orig = std.mem.zeroes(linux.utsname);
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.uname(&orig)));
+    try utest.expectSuccess(linux.uname(&orig));
     const orig_name = std.mem.sliceTo(&orig.nodename, 0);
     defer setHostname(orig_name) catch unreachable;
 
@@ -38,3 +38,4 @@ fn setHostname(name: []const u8) !void {
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

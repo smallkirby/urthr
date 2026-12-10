@@ -5,7 +5,7 @@ test "with an unopened fd fails with EBADF" {
 
 test "on a regular file fails with ENOTTY" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ioctl(@intCast(fd), linux.T.IOCGWINSZ, 0);
@@ -19,7 +19,7 @@ test "with a negative fd fails with EBADF" {
 
 test "on a directory fails with ENOTTY" {
     const fd = linux.openat(linux.AT.FDCWD, Test.base_dir, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ioctl(@intCast(fd), linux.T.IOCGWINSZ, 0);

@@ -3,18 +3,18 @@ test "pipe creates a working read/write pair" {
 
     var fds: [2]i32 = undefined;
     const ret = linux.pipe(&fds);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
     const content = "urthr-pipe";
     const wret = linux.write(fds[1], content, content.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(wret));
+    try utest.expectSuccess(wret);
     try testing.expectEqual(content.len, wret);
 
     var buf: [content.len]u8 = undefined;
     const rret = linux.read(fds[0], &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(rret));
+    try utest.expectSuccess(rret);
     try testing.expectEqual(content.len, rret);
     try testing.expectEqualSlices(u8, content, &buf);
 }
@@ -22,18 +22,18 @@ test "pipe creates a working read/write pair" {
 test "pipe2 creates a working read/write pair" {
     var fds: [2]i32 = undefined;
     const ret = linux.pipe2(&fds, .{});
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
     const content = "urthr-pipe";
     const wret = linux.write(fds[1], content, content.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(wret));
+    try utest.expectSuccess(wret);
     try testing.expectEqual(content.len, wret);
 
     var buf: [content.len]u8 = undefined;
     const rret = linux.read(fds[0], &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(rret));
+    try utest.expectSuccess(rret);
     try testing.expectEqual(content.len, rret);
     try testing.expectEqualSlices(u8, content, &buf);
 }
@@ -41,7 +41,7 @@ test "pipe2 creates a working read/write pair" {
 test "reading from the write-end of a pipe fails with EBADF" {
     var fds: [2]i32 = undefined;
     const ret = linux.pipe2(&fds, .{});
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
@@ -53,7 +53,7 @@ test "reading from the write-end of a pipe fails with EBADF" {
 test "writing to the read-end of a pipe fails with EBADF" {
     var fds: [2]i32 = undefined;
     const ret = linux.pipe2(&fds, .{});
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
@@ -65,14 +65,14 @@ test "writing to the read-end of a pipe fails with EBADF" {
 test "reading from a pipe after the write-end is closed returns EOF" {
     var fds: [2]i32 = undefined;
     const ret = linux.pipe2(&fds, .{});
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(fds[0]);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(fds[1])));
+    try utest.expectSuccess(linux.close(fds[1]));
 
     var buf: [4]u8 = undefined;
     const rret = linux.read(fds[0], &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(rret));
+    try utest.expectSuccess(rret);
     try testing.expectEqual(0, rret);
 }
 
@@ -83,14 +83,14 @@ test "writing to a pipe after the read-end is closed fails with EPIPE" {
         .mask = linux.sigemptyset(),
         .flags = 0,
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.sigaction(.PIPE, &sa, null)));
+    try utest.expectSuccess(linux.sigaction(.PIPE, &sa, null));
 
     var fds: [2]i32 = undefined;
     const ret = linux.pipe2(&fds, .{});
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(fds[1]);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(fds[0])));
+    try utest.expectSuccess(linux.close(fds[0]));
 
     const content = "x";
     const wret = linux.write(fds[1], content, content.len);
@@ -100,14 +100,14 @@ test "writing to a pipe after the read-end is closed fails with EPIPE" {
 test "pipe2 with O_CLOEXEC sets the close-on-exec flag on both ends" {
     var fds: [2]i32 = undefined;
     const ret = linux.pipe2(&fds, .{ .CLOEXEC = true });
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
     const FD_CLOEXEC = 1;
     for (fds) |fd| {
         const got = linux.fcntl(fd, linux.F.GETFD, 0);
-        try testing.expectEqual(.SUCCESS, linux.errno(got));
+        try utest.expectSuccess(got);
         try testing.expectEqual(FD_CLOEXEC, got);
     }
 }
@@ -121,7 +121,7 @@ test "pipe2 with an invalid flag bit fails with EINVAL" {
 
 test "a single write wakes all readers blocked on the same pipe" {
     var pfds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&pfds, .{})));
+    try utest.expectSuccess(linux.pipe2(&pfds, .{}));
     defer _ = linux.close(pfds[0]);
     defer _ = linux.close(pfds[1]);
 
@@ -161,7 +161,7 @@ test "read blocked on an empty pipe fails with EINTR when signaled" {
     try utest.runChild(struct {
         pub fn lambda() !void {
             var fds: [2]i32 = undefined;
-            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+            try utest.expectSuccess(linux.pipe2(&fds, .{}));
             const sender = try utest.signalParentLater(.{});
 
             var buf: [1]u8 = undefined;
@@ -177,7 +177,7 @@ test "write blocked on a full pipe fails with EINTR when signaled" {
     try utest.runChild(struct {
         pub fn lambda() !void {
             var fds: [2]i32 = undefined;
-            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+            try utest.expectSuccess(linux.pipe2(&fds, .{}));
             const sender = try utest.signalParentLater(.{});
 
             // Fill the pipe until the write blocks.
@@ -198,16 +198,14 @@ test "read is restarted after a handler with SA_RESTART" {
     try utest.runChild(struct {
         pub fn lambda() !void {
             var fds: [2]i32 = undefined;
-            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+            try utest.expectSuccess(linux.pipe2(&fds, .{}));
 
             const sa: linux.Sigaction = .{
                 .handler = .{ .handler = markSignaled },
                 .mask = linux.sigemptyset(),
                 .flags = linux.SA.RESTART,
             };
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                linux.sigaction(.USR1, &sa, null),
-            ));
+            try utest.expectSuccess(linux.sigaction(.USR1, &sa, null));
 
             const parent = linux.getpid();
             const sender = linux.fork();
@@ -232,7 +230,7 @@ test "read is restarted after a handler with SA_RESTART" {
 
 test "process blocked in read can be terminated by SIGTERM" {
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    try utest.expectSuccess(linux.pipe2(&fds, .{}));
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
@@ -246,9 +244,7 @@ test "process blocked in read can be terminated by SIGTERM" {
     try testing.expect(child > 0);
 
     utest.sleepMs(50);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.kill(child, .TERM),
-    ));
+    try utest.expectSuccess(linux.kill(child, .TERM));
     try utest.expectWaitChildSignaled(child, .TERM);
 }
 

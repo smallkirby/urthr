@@ -36,14 +36,12 @@ test "accept reports the peer address" {
 
     var local: linux.sockaddr.in = undefined;
     var local_len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.getsockname(client, @ptrCast(&local), &local_len),
-    ));
+    try utest.expectSuccess(linux.getsockname(client, @ptrCast(&local), &local_len));
 
     var peer: linux.sockaddr.in = undefined;
     var peer_len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
     const conn = linux.accept(server, @ptrCast(&peer), &peer_len);
-    try testing.expectEqual(.SUCCESS, linux.errno(conn));
+    try utest.expectSuccess(conn);
     defer _ = linux.close(@intCast(conn));
 
     try testing.expectEqual(@as(linux.socklen_t, @sizeOf(linux.sockaddr.in)), peer_len);
@@ -64,16 +62,12 @@ test "getsockname and getpeername report the connection endpoints" {
 
     var addr: linux.sockaddr.in = undefined;
     var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.getpeername(client, @ptrCast(&addr), &len),
-    ));
+    try utest.expectSuccess(linux.getpeername(client, @ptrCast(&addr), &len));
     try testing.expectEqual(std.mem.nativeToBig(u16, 41003), addr.port);
     try testing.expectEqual(net.loopback_addr, addr.addr);
 
     len = @sizeOf(linux.sockaddr.in);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.getsockname(conn, @ptrCast(&addr), &len),
-    ));
+    try utest.expectSuccess(linux.getsockname(conn, @ptrCast(&addr), &len));
     try testing.expectEqual(std.mem.nativeToBig(u16, 41003), addr.port);
 }
 
@@ -95,15 +89,11 @@ test "getsockname reports the ephemeral port assigned by listen" {
 
     const fd = try net.newSocket(linux.SOCK.STREAM);
     defer _ = linux.close(fd);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.listen(fd, 1),
-    ));
+    try utest.expectSuccess(linux.listen(fd, 1));
 
     var addr: linux.sockaddr.in = undefined;
     var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.getsockname(fd, @ptrCast(&addr), &len),
-    ));
+    try utest.expectSuccess(linux.getsockname(fd, @ptrCast(&addr), &len));
     try testing.expect(addr.port != 0);
 }
 
@@ -127,7 +117,7 @@ test "accept4 applies SOCK_NONBLOCK and SOCK_CLOEXEC to the new socket" {
     defer _ = linux.close(client);
 
     const conn = linux.accept4(server, null, null, linux.SOCK.NONBLOCK | linux.SOCK.CLOEXEC);
-    try testing.expectEqual(.SUCCESS, linux.errno(conn));
+    try utest.expectSuccess(conn);
     defer _ = linux.close(@intCast(conn));
 
     const O_NONBLOCK = 0o4000;
@@ -213,7 +203,7 @@ test "closing connections releases their sockets" {
 
 test "listen on a non-socket fd fails with ENOTSOCK" {
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    try utest.expectSuccess(linux.pipe2(&fds, .{}));
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
@@ -222,7 +212,7 @@ test "listen on a non-socket fd fails with ENOTSOCK" {
 
 test "accept on a non-socket fd fails with ENOTSOCK" {
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    try utest.expectSuccess(linux.pipe2(&fds, .{}));
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
@@ -231,7 +221,7 @@ test "accept on a non-socket fd fails with ENOTSOCK" {
 
 test "getsockname on a non-socket fd fails with ENOTSOCK" {
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    try utest.expectSuccess(linux.pipe2(&fds, .{}));
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 

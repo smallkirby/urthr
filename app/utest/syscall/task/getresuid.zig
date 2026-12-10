@@ -3,8 +3,7 @@ test "never fails" {
     var euid: linux.uid_t = undefined;
     var suid: linux.uid_t = undefined;
 
-    const rc = linux.getresuid(&ruid, &euid, &suid);
-    try std.testing.expectEqual(@as(usize, 0), rc);
+    try utest.expectSuccess(linux.getresuid(&ruid, &euid, &suid));
 }
 
 // =============================================================
@@ -13,3 +12,4 @@ test "never fails" {
 
 const std = @import("std");
 const linux = std.os.linux;
+const utest = @import("utest");

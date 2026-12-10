@@ -5,7 +5,7 @@ test "pselect6 on an empty pipe times out and clears the set" {
     var rset = FdSet.with(fds[0]);
     var timeout: linux.timespec = .{ .sec = 0, .nsec = 0 };
     const ret = pselect6(fds[0] + 1, &rset, null, null, &timeout);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(0, ret);
     try testing.expect(!rset.isSet(fds[0]));
 }
@@ -116,9 +116,7 @@ test "pselect6 blocks until a timerfd expires" {
         .it_interval = .{ .sec = 0, .nsec = 0 },
         .it_value = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(tfd, .{}, &spec, null),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(tfd, .{}, &spec, null));
 
     var rset = FdSet.with(tfd);
     var timeout: linux.timespec = .{ .sec = 5, .nsec = 0 };
@@ -134,9 +132,7 @@ test "pselect6 blocks without a timeout until the fd becomes ready" {
         .it_interval = .{ .sec = 0, .nsec = 0 },
         .it_value = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(tfd, .{}, &spec, null),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(tfd, .{}, &spec, null));
 
     var rset = FdSet.with(tfd);
     try testing.expectEqual(1, pselect6(tfd + 1, &rset, null, null, null));
@@ -229,9 +225,7 @@ fn pselect6(nfds: i32, r: ?*FdSet, w: ?*FdSet, e: ?*FdSet, timeout: ?*linux.time
 
 fn pipe() ![2]i32 {
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.pipe2(&fds, .{}),
-    ));
+    try utest.expectSuccess(linux.pipe2(&fds, .{}));
     return fds;
 }
 

@@ -25,12 +25,12 @@ test "F_DUPFD with an unopened fd fails with EBADF" {
 
 test "F_DUPFD duplicates the fd to the lowest available >= arg" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const min_fd = 50;
     const dup = linux.fcntl(@intCast(fd), linux.F.DUPFD, min_fd);
-    try testing.expectEqual(.SUCCESS, linux.errno(dup));
+    try utest.expectSuccess(dup);
     defer _ = linux.close(@intCast(dup));
 
     try testing.expect(dup >= min_fd);
@@ -39,43 +39,43 @@ test "F_DUPFD duplicates the fd to the lowest available >= arg" {
 
 test "F_GETFD/F_SETFD roundtrips the close-on-exec flag" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     // FD_CLOEXEC is not set by default.
     const got = linux.fcntl(@intCast(fd), linux.F.GETFD, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
     try testing.expectEqual(0, got);
 
     const FD_CLOEXEC = 1;
     const set = linux.fcntl(@intCast(fd), linux.F.SETFD, FD_CLOEXEC);
-    try testing.expectEqual(.SUCCESS, linux.errno(set));
+    try utest.expectSuccess(set);
 
     const got2 = linux.fcntl(@intCast(fd), linux.F.GETFD, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(got2));
+    try utest.expectSuccess(got2);
     try testing.expectEqual(FD_CLOEXEC, got2);
 }
 
 test "F_GETFL/F_SETFL roundtrips status flags" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const got = linux.fcntl(@intCast(fd), linux.F.GETFL, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
 
     const O_NONBLOCK = 0o4000;
     const set = linux.fcntl(@intCast(fd), linux.F.SETFL, got | O_NONBLOCK);
-    try testing.expectEqual(.SUCCESS, linux.errno(set));
+    try utest.expectSuccess(set);
 
     const got2 = linux.fcntl(@intCast(fd), linux.F.GETFL, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(got2));
+    try utest.expectSuccess(got2);
     try testing.expect(got2 & O_NONBLOCK != 0);
 }
 
 test "with an unknown command fails with EINVAL" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.fcntl(@intCast(fd), 0x7FFF, 0);
@@ -84,7 +84,7 @@ test "with an unknown command fails with EINVAL" {
 
 test "F_DUPFD with an out-of-range arg fails with EINVAL" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.fcntl(@intCast(fd), linux.F.DUPFD, std.math.maxInt(usize));

@@ -59,7 +59,7 @@ fn mapAndTouch(npages: usize) ![]u8 {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const slice = @as([*]u8, @ptrFromInt(ret))[0..len];
     for (0..npages) |i| {
@@ -72,7 +72,7 @@ fn mapAndTouch(npages: usize) ![]u8 {
 fn now() u64 {
     var ts: linux.timespec = undefined;
     const ret = time.clockGetTime(time.CLOCK_MONOTONIC, &ts);
-    testing.expectEqual(.SUCCESS, linux.errno(ret)) catch unreachable;
+    utest.expectSuccess(ret) catch unreachable;
     return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
 }
 

@@ -4,7 +4,7 @@ test "syscall: socket" {
         linux.SOCK.STREAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     _ = linux.close(@intCast(fd));
 }
 
@@ -32,13 +32,11 @@ test "with SOCK_RAW and IPPROTO_RAW can be used for ioctl" {
         linux.SOCK.RAW,
         linux.IPPROTO.RAW,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var ifr = utest.net.newIfReq("lo");
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(@intCast(fd), linux.SIOCGIFINDEX, @intFromPtr(&ifr)),
-    ));
+    try utest.expectSuccess(linux.ioctl(@intCast(fd), linux.SIOCGIFINDEX, @intFromPtr(&ifr)));
 }
 
 test "with SOCK_RAW and a protocol other than IPPROTO_RAW fails with EPROTONOSUPPORT" {
@@ -58,7 +56,7 @@ test "syscall: socket with SOCK_DGRAM" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     _ = linux.close(@intCast(fd));
 }
 
@@ -68,7 +66,7 @@ test "with the protocol explicitly given" {
         linux.SOCK.STREAM,
         linux.IPPROTO.TCP,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(tcp));
+    try utest.expectSuccess(tcp);
     _ = linux.close(@intCast(tcp));
 
     const udp = linux.socket(
@@ -76,7 +74,7 @@ test "with the protocol explicitly given" {
         linux.SOCK.DGRAM,
         linux.IPPROTO.UDP,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(udp));
+    try utest.expectSuccess(udp);
     _ = linux.close(@intCast(udp));
 }
 
@@ -95,11 +93,11 @@ test "with SOCK_NONBLOCK sets O_NONBLOCK on the fd" {
         linux.SOCK.STREAM | linux.SOCK.NONBLOCK,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const flags = linux.fcntl(@intCast(fd), linux.F.GETFL, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(flags));
+    try utest.expectSuccess(flags);
 
     const O_NONBLOCK = 0o0004000;
     try testing.expect(flags & O_NONBLOCK != 0);
@@ -111,12 +109,12 @@ test "with SOCK_CLOEXEC sets the close-on-exec flag" {
         linux.SOCK.STREAM | linux.SOCK.CLOEXEC,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const FD_CLOEXEC = 1;
     const flags = linux.fcntl(@intCast(fd), linux.F.GETFD, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(flags));
+    try utest.expectSuccess(flags);
     try testing.expectEqual(FD_CLOEXEC, flags);
 }
 
@@ -128,11 +126,8 @@ test "can repeatedly create and close sockets" {
             linux.SOCK.STREAM,
             0,
         );
-        try testing.expectEqual(.SUCCESS, linux.errno(fd));
-        try testing.expectEqual(
-            .SUCCESS,
-            linux.errno(linux.close(@intCast(fd))),
-        );
+        try utest.expectSuccess(fd);
+        try utest.expectSuccess(linux.close(@intCast(fd)));
     }
 }
 

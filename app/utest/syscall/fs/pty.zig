@@ -4,9 +4,7 @@ test "slave is not openable until unlocked" {
 
     // Cannot get the slave index.
     var index: u32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(master, tiocgptn, @intFromPtr(&index)),
-    ));
+    try utest.expectSuccess(linux.ioctl(master, tiocgptn, @intFromPtr(&index)));
     // Cannot open PTS.
     var buf: [32:0]u8 = undefined;
     const path = try std.fmt.bufPrintSentinel(&buf, "/dev/pts/{d}", .{index}, 0);
@@ -64,9 +62,7 @@ test "FIONREAD reports the number of bytes readable on the master" {
     try writeAll(pty.slave, s);
 
     var n: i32 = 0;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(pty.master, fionread, @intFromPtr(&n)),
-    ));
+    try utest.expectSuccess(linux.ioctl(pty.master, fionread, @intFromPtr(&n)));
     try testing.expectEqual(@as(i32, @intCast(s.len)), n);
 }
 
@@ -75,14 +71,10 @@ test "window size is shared between the master and the slave" {
     defer pty.close();
 
     var ws: std.posix.winsize = .{ .row = 30, .col = 100, .xpixel = 0, .ypixel = 0 };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(pty.master, linux.T.IOCSWINSZ, @intFromPtr(&ws)),
-    ));
+    try utest.expectSuccess(linux.ioctl(pty.master, linux.T.IOCSWINSZ, @intFromPtr(&ws)));
 
     var got: std.posix.winsize = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(pty.slave, linux.T.IOCGWINSZ, @intFromPtr(&got)),
-    ));
+    try utest.expectSuccess(linux.ioctl(pty.slave, linux.T.IOCGWINSZ, @intFromPtr(&got)));
     try testing.expectEqual(30, got.row);
     try testing.expectEqual(100, got.col);
 }
@@ -165,9 +157,7 @@ test "slave is visible in devpts only while the master is open" {
     {
         const master = try openMaster();
         defer _ = linux.close(master);
-        try testing.expectEqual(.SUCCESS, linux.errno(
-            linux.ioctl(master, tiocgptn, @intFromPtr(&index)),
-        ));
+        try utest.expectSuccess(linux.ioctl(master, tiocgptn, @intFromPtr(&index)));
     }
 
     var buf: [32:0]u8 = undefined;
@@ -180,19 +170,15 @@ test "slave is visible in devpts only while the master is open" {
     // A new PTY reuses the number and becomes visible.
     const master = try openMaster();
     var index2: u32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(master, tiocgptn, @intFromPtr(&index2)),
-    ));
+    try utest.expectSuccess(linux.ioctl(master, tiocgptn, @intFromPtr(&index2)));
     try testing.expectEqual(index, index2);
     try testing.expect(try isListed(index));
 
     // Opening the locked slave fails, but the lookup succeeds.
     try testing.expectEqual(.IO, linux.errno(statPath(path)));
     var unlock: i32 = 0;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(master, tiocsptlck, @intFromPtr(&unlock)),
-    ));
-    try testing.expectEqual(.SUCCESS, linux.errno(statPath(path)));
+    try utest.expectSuccess(linux.ioctl(master, tiocsptlck, @intFromPtr(&unlock)));
+    try utest.expectSuccess(statPath(path));
 
     // Disappears when the master is closed.
     _ = linux.close(master);
@@ -205,9 +191,7 @@ test "PTY number is not reused until the slave is closed" {
     defer _ = linux.close(pty.slave);
 
     var index: u32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(pty.master, tiocgptn, @intFromPtr(&index)),
-    ));
+    try utest.expectSuccess(linux.ioctl(pty.master, tiocgptn, @intFromPtr(&index)));
 
     // Close the master.
     _ = linux.close(pty.master);
@@ -216,9 +200,7 @@ test "PTY number is not reused until the slave is closed" {
     const master = try openMaster();
     defer _ = linux.close(master);
     var index2: u32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(master, tiocgptn, @intFromPtr(&index2)),
-    ));
+    try utest.expectSuccess(linux.ioctl(master, tiocgptn, @intFromPtr(&index2)));
     try testing.expect(index != index2);
 
     // The slave is hung up.
@@ -348,9 +330,7 @@ const Pty = struct {
         errdefer _ = linux.close(master);
 
         var unlock: i32 = 0;
-        try testing.expectEqual(.SUCCESS, linux.errno(
-            linux.ioctl(master, tiocsptlck, @intFromPtr(&unlock)),
-        ));
+        try utest.expectSuccess(linux.ioctl(master, tiocsptlck, @intFromPtr(&unlock)));
 
         const slave = try openSlave(master);
         return .{ .master = master, .slave = slave };
@@ -369,16 +349,14 @@ fn openMaster() !i32 {
         .ACCMODE = .RDWR,
         .NOCTTY = true, // utest already has its controlling terminal
     }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     return @intCast(fd);
 }
 
 /// Open slave-side of PTY.
 fn openSlave(master: i32) !i32 {
     var index: u32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(master, tiocgptn, @intFromPtr(&index)),
-    ));
+    try utest.expectSuccess(linux.ioctl(master, tiocgptn, @intFromPtr(&index)));
 
     var buf: [32:0]u8 = undefined;
     const path = try std.fmt.bufPrintSentinel(&buf, "/dev/pts/{d}", .{index}, 0);
@@ -386,7 +364,7 @@ fn openSlave(master: i32) !i32 {
         .ACCMODE = .RDWR,
         .NOCTTY = true, // utest already has its controlling terminal
     }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     return @intCast(fd);
 }
 
@@ -399,7 +377,7 @@ fn statPath(path: [:0]const u8) usize {
 /// Check if the PTY number is listed in /dev/pts.
 fn isListed(index: u32) !bool {
     const ret = linux.open("/dev/pts", .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     const dir: i32 = @intCast(ret);
     defer _ = linux.close(dir);
 
@@ -409,7 +387,7 @@ fn isListed(index: u32) !bool {
     var buf: [1024]u8 align(8) = undefined;
     while (true) {
         const n = linux.getdents64(dir, &buf, buf.len);
-        try testing.expectEqual(.SUCCESS, linux.errno(n));
+        try utest.expectSuccess(n);
         if (n == 0) return false;
 
         var offset: usize = 0;
@@ -427,31 +405,27 @@ fn isListed(index: u32) !bool {
 /// Read all available data from the fd into the buffer.
 fn readAll(fd: i32, buf: []u8) !usize {
     const ret = linux.read(fd, buf.ptr, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     return ret;
 }
 
 /// Write all data to the fd.
 fn writeAll(fd: i32, data: []const u8) !void {
     const ret = linux.write(fd, data.ptr, data.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(data.len, ret);
 }
 
 /// Set the terminal referred by the fd into raw mode.
 fn setRaw(fd: i32) !void {
     var t: linux.termios = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.tcgetattr(fd, &t),
-    ));
+    try utest.expectSuccess(linux.tcgetattr(fd, &t));
     t.lflag.ICANON = false;
     t.lflag.ECHO = false;
     t.lflag.ISIG = false;
     t.cc[@backingInt(linux.V.MIN)] = 1;
     t.cc[@backingInt(linux.V.TIME)] = 0;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.tcsetattr(fd, .NOW, &t),
-    ));
+    try utest.expectSuccess(linux.tcsetattr(fd, .NOW, &t));
 }
 
 // =============================================================

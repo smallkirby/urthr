@@ -10,7 +10,7 @@ fn connectedSocket() !i32 {
         linux.SOCK.STREAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
 
     const addr: linux.sockaddr.in = .{
         .port = std.mem.nativeToBig(u16, test_port),
@@ -21,7 +21,7 @@ fn connectedSocket() !i32 {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     return @intCast(fd);
 }
@@ -40,7 +40,7 @@ test "setsockopt: TCP_NODELAY on a connected socket succeeds" {
         std.mem.asBytes(&on),
         @sizeOf(i32),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "setsockopt: SO_KEEPALIVE on a connected socket succeeds" {
@@ -57,7 +57,7 @@ test "setsockopt: SO_KEEPALIVE on a connected socket succeeds" {
         std.mem.asBytes(&val),
         @sizeOf(i32),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "setsockopt: unknown option fails with ENOPROTOOPT" {
@@ -79,7 +79,7 @@ test "setsockopt: unknown option fails with ENOPROTOOPT" {
 
 test "setsockopt: on a non-socket fd fails with EINVAL" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const val: i32 = 1;
@@ -108,7 +108,7 @@ test "getsockopt: SO_ERROR on a connected socket reports no pending error" {
         std.mem.asBytes(&err),
         &len,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@as(u32, @sizeOf(i32)), len);
     try testing.expectEqual(@as(i32, 0), err);
 }
@@ -133,7 +133,7 @@ test "getsockopt: unsupported option fails with ENOPROTOOPT" {
 
 test "getsockopt: on a non-socket fd fails with EINVAL" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var err: i32 = -1;

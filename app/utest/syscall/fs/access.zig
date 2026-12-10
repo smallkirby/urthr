@@ -1,11 +1,11 @@
 test "syscall: access" {
     const ret = linux.access(utest.myname, linux.F_OK);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "access checks R_OK/W_OK/X_OK" {
     const ret = linux.access(utest.myname, linux.R_OK | linux.W_OK | linux.X_OK);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "access on a non-existent file fails with ENOENT" {
@@ -20,7 +20,7 @@ test "access with an invalid mode bit fails with EINVAL" {
 
 test "syscall: faccessat" {
     const ret = linux.faccessat(linux.AT.FDCWD, utest.myname, linux.F_OK, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "faccessat with an unopened dirfd fails with EBADF" {
@@ -35,7 +35,7 @@ test "faccessat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
 
 test "faccessat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.faccessat(@intCast(fd), "somefile", linux.F_OK, 0);
@@ -53,7 +53,7 @@ test "faccessat resolves relative to a directory fd" {
     defer dir.close(init.io);
 
     const ret = linux.faccessat(@intCast(dir.handle), "utest", linux.F_OK, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 // =============================================================

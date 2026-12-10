@@ -47,9 +47,7 @@ test "one-shot timer expires once" {
     defer _ = linux.close(fd);
 
     const spec = itimerspec(10 * std.time.ns_per_ms, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(fd, .{}, &spec, null),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(fd, .{}, &spec, null));
 
     var count: u64 = undefined;
     try testing.expectEqual(.AGAIN, linux.errno(
@@ -68,9 +66,7 @@ test "one-shot timer expires once" {
         linux.read(fd, std.mem.asBytes(&count), @sizeOf(u64)),
     ));
     var cur: linux.itimerspec = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_gettime(fd, &cur),
-    ));
+    try utest.expectSuccess(linux.timerfd_gettime(fd, &cur));
     try testing.expectEqual(0, cur.it_value.sec);
     try testing.expectEqual(0, cur.it_value.nsec);
 }
@@ -80,9 +76,7 @@ test "periodic timer accumulates expirations" {
     defer _ = linux.close(fd);
 
     const spec = itimerspec(5 * std.time.ns_per_ms, 5 * std.time.ns_per_ms);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(fd, .{}, &spec, null),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(fd, .{}, &spec, null));
     sleepMs(50);
 
     var count: u64 = undefined;
@@ -93,9 +87,7 @@ test "periodic timer accumulates expirations" {
     try testing.expect(count >= 2);
 
     var cur: linux.itimerspec = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_gettime(fd, &cur),
-    ));
+    try utest.expectSuccess(linux.timerfd_gettime(fd, &cur));
     try testing.expectEqual(5 * std.time.ns_per_ms, @as(u64, @intCast(cur.it_interval.nsec)));
 }
 
@@ -105,9 +97,7 @@ test "blocking read waits for the expiration" {
 
     const spec = itimerspec(20 * std.time.ns_per_ms, 0);
     const start = nowNs();
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(fd, .{}, &spec, null),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(fd, .{}, &spec, null));
 
     var count: u64 = undefined;
     try testing.expectEqual(
@@ -130,9 +120,7 @@ test "process blocked in read can be terminated by SIGTERM" {
     try testing.expect(child > 0);
 
     utest.sleepMs(50);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.kill(child, .TERM),
-    ));
+    try utest.expectSuccess(linux.kill(child, .TERM));
     try utest.expectWaitChildSignaled(child, .TERM);
 }
 
@@ -141,9 +129,7 @@ test "poll reports readability after the expiration" {
     defer _ = linux.close(fd);
 
     const spec = itimerspec(10 * std.time.ns_per_ms, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(fd, .{}, &spec, null),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(fd, .{}, &spec, null));
 
     var fds = [_]linux.pollfd{.{
         .fd = fd,
@@ -161,15 +147,11 @@ test "timerfd_settime with a zero value disarms the timer and returns the old se
     defer _ = linux.close(fd);
 
     const spec = itimerspec(10 * std.time.ns_per_s, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(fd, .{}, &spec, null),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(fd, .{}, &spec, null));
 
     const disarm = itimerspec(0, 0);
     var old: linux.itimerspec = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(fd, .{}, &disarm, &old),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(fd, .{}, &disarm, &old));
     try testing.expect(old.it_value.sec > 0);
 
     var count: u64 = undefined;
@@ -181,7 +163,7 @@ test "timerfd_settime with a zero value disarms the timer and returns the old se
 
 test "absolute timer on CLOCK_REALTIME expires at the deadline" {
     const ret = linux.timerfd_create(.REALTIME, .{ .NONBLOCK = true });
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     const fd: i32 = @intCast(ret);
     defer _ = linux.close(fd);
 
@@ -190,9 +172,7 @@ test "absolute timer on CLOCK_REALTIME expires at the deadline" {
     _ = time.clockGetTime(time.CLOCK_REALTIME, &ts);
     const now: u64 = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
     const spec = itimerspec(now + 20 * std.time.ns_per_ms, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.timerfd_settime(fd, .{ .ABSTIME = true }, &spec, null),
-    ));
+    try utest.expectSuccess(linux.timerfd_settime(fd, .{ .ABSTIME = true }, &spec, null));
 
     // Wait for the timer to fire.
     sleepMs(100);
@@ -211,7 +191,7 @@ test "absolute timer on CLOCK_REALTIME expires at the deadline" {
 
 fn create(flags: linux.TFD) !i32 {
     const ret = linux.timerfd_create(.MONOTONIC, flags);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     return @intCast(ret);
 }
 

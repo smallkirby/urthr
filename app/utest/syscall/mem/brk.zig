@@ -2,17 +2,17 @@ test "with addr=0 returns the current program break" {
     const cur1 = linux.brk(0);
     const cur2 = linux.brk(0);
     try testing.expectEqual(cur1, cur2);
-    try testing.expectEqual(.SUCCESS, linux.errno(cur1));
+    try utest.expectSuccess(cur1);
 }
 
 test "can extend the program break by one page" {
     const page_size = std.heap.pageSize();
     const cur = linux.brk(0);
-    try testing.expectEqual(.SUCCESS, linux.errno(cur));
+    try utest.expectSuccess(cur);
 
     const requested = cur + page_size;
     const new = linux.brk(requested);
-    try testing.expectEqual(.SUCCESS, linux.errno(new));
+    try utest.expectSuccess(new);
     try testing.expectEqual(requested, new);
 
     // Restore the original break.
@@ -26,3 +26,4 @@ test "can extend the program break by one page" {
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

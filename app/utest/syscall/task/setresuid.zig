@@ -7,7 +7,7 @@ test "setresuid sets real, effective, and saved UID" {
             var euid: linux.uid_t = undefined;
             var suid: linux.uid_t = undefined;
 
-            try testing.expectEqual(0, linux.setresuid(
+            try utest.expectSuccess(linux.setresuid(
                 1000,
                 2000,
                 3000,
@@ -19,7 +19,7 @@ test "setresuid sets real, effective, and saved UID" {
 
             // Unprivileged now.
             try testing.expect(0 != linux.setresuid(0, nochange, nochange));
-            try testing.expectEqual(0, linux.setresuid(
+            try utest.expectSuccess(linux.setresuid(
                 3000,
                 nochange,
                 nochange,

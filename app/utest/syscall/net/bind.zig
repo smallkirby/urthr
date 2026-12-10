@@ -4,7 +4,7 @@ test "syscall: bind a UDP socket to the wildcard address and port" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const addr: linux.sockaddr.in = .{ .port = 0, .addr = 0 };
@@ -13,7 +13,7 @@ test "syscall: bind a UDP socket to the wildcard address and port" {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "binding two sockets to the same explicit port fails with EADDRINUSE" {
@@ -28,7 +28,7 @@ test "binding two sockets to the same explicit port fails with EADDRINUSE" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd1));
+    try utest.expectSuccess(fd1);
     defer _ = linux.close(@intCast(fd1));
 
     const ret1 = linux.bind(
@@ -36,7 +36,7 @@ test "binding two sockets to the same explicit port fails with EADDRINUSE" {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret1));
+    try utest.expectSuccess(ret1);
 
     // Create and bind the second socket to the same port, which should fail.
     const fd2 = linux.socket(
@@ -44,7 +44,7 @@ test "binding two sockets to the same explicit port fails with EADDRINUSE" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd2));
+    try utest.expectSuccess(fd2);
     defer _ = linux.close(@intCast(fd2));
 
     const ret2 = linux.bind(
@@ -61,7 +61,7 @@ test "with a short addrlen fails with EINVAL" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const addr: linux.sockaddr.in = .{ .port = 0, .addr = 0 };
@@ -71,7 +71,7 @@ test "with a short addrlen fails with EINVAL" {
 
 test "on a non-socket fd fails with EINVAL" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const addr: linux.sockaddr.in = .{ .port = 0, .addr = 0 };
@@ -91,7 +91,7 @@ test "explicitly binding before connect still allows a UDP socket to connect" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const local: linux.sockaddr.in = .{ .port = 0, .addr = 0 };
@@ -100,7 +100,7 @@ test "explicitly binding before connect still allows a UDP socket to connect" {
         @ptrCast(&local),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(bret));
+    try utest.expectSuccess(bret);
 
     const remote: linux.sockaddr.in = .{
         .port = std.mem.nativeToBig(u16, utest.net.dns_port),
@@ -111,7 +111,7 @@ test "explicitly binding before connect still allows a UDP socket to connect" {
         @ptrCast(&remote),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(cret));
+    try utest.expectSuccess(cret);
 }
 
 // =============================================================

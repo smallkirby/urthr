@@ -1,9 +1,9 @@
 test "a live orphan is reparented to init" {
     var ppid_pipe: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&ppid_pipe, .{})));
+    try utest.expectSuccess(linux.pipe2(&ppid_pipe, .{}));
     defer _ = linux.close(ppid_pipe[0]);
     var release_pipe: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&release_pipe, .{})));
+    try utest.expectSuccess(linux.pipe2(&release_pipe, .{}));
     defer _ = linux.close(release_pipe[1]);
 
     const child = linux.fork();
@@ -43,7 +43,7 @@ test "a live orphan is reparented to init" {
 
 test "zombie orphan does not break the exit of its parent" {
     var exit_pipe: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&exit_pipe, .{})));
+    try utest.expectSuccess(linux.pipe2(&exit_pipe, .{}));
 
     const child = linux.fork();
     if (child == 0) {

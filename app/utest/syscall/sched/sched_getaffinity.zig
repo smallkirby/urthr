@@ -1,7 +1,7 @@
 test "for the caller succeeds" {
     var set: linux.cpu_set_t = undefined;
     const ret = linux.sched_getaffinity(0, @sizeOf(linux.cpu_set_t), &set);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     // Core#0 is eligible.
     try testing.expectEqual(true, isset(&set, 0));
@@ -11,7 +11,7 @@ test "for the caller's own pid succeeds" {
     const pid = linux.getpid();
     var set: linux.cpu_set_t = undefined;
     const ret = linux.sched_getaffinity(pid, @sizeOf(linux.cpu_set_t), &set);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     // Core#0 is eligible.
     try testing.expectEqual(true, isset(&set, 0));
@@ -25,7 +25,7 @@ test "reflects a mask previously set via sched_setaffinity" {
 
     var got: linux.cpu_set_t = undefined;
     const ret = linux.sched_getaffinity(0, @sizeOf(linux.cpu_set_t), &got);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     try testing.expectEqual(false, isset(&got, 0));
     try testing.expectEqual(true, isset(&got, 1));
@@ -56,3 +56,4 @@ inline fn isset(set: *const linux.cpu_set_t, cpu: u32) bool {
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

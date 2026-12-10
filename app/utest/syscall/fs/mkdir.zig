@@ -3,7 +3,7 @@ test "mkdirat creates a new directory that can be opened" {
     const path = Test.base_dir ++ "mkdir1";
 
     const ret = linux.mkdirat(linux.AT.FDCWD, path, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.rmdir(path);
 
     var dir = try std.Io.Dir.openDirAbsolute(init.io, path, .{});
@@ -14,7 +14,7 @@ test "mkdirat on an existing directory fails with EEXIST" {
     const path = Test.base_dir ++ "mkdir2";
 
     const ret1 = linux.mkdirat(linux.AT.FDCWD, path, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret1));
+    try utest.expectSuccess(ret1);
     defer _ = linux.rmdir(path);
 
     const ret2 = linux.mkdirat(linux.AT.FDCWD, path, 0o755);
@@ -28,7 +28,7 @@ test "mkdirat after a failed lookup of the same name succeeds" {
     try testing.expectEqual(.NOENT, linux.errno(linux.open(path, .{}, 0)));
     try testing.expectEqual(.NOENT, linux.errno(linux.open(path, .{}, 0)));
 
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.mkdirat(linux.AT.FDCWD, path, 0o755)));
+    try utest.expectSuccess(linux.mkdirat(linux.AT.FDCWD, path, 0o755));
     defer _ = linux.rmdir(path);
 
     var dir = try std.Io.Dir.openDirAbsolute(init.io, path, .{});
@@ -42,7 +42,7 @@ test "mkdirat with an unopened dirfd fails with EBADF" {
 
 test "mkdirat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.mkdirat(@intCast(fd), "somedir1", 0o755);
@@ -57,7 +57,7 @@ test "mkdirat resolves relative to a directory fd" {
     defer _ = linux.rmdir(Test.base_dir ++ "mkdir3");
 
     const ret = linux.mkdirat(@intCast(dir.handle), "mkdir3", 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     var created = try std.Io.Dir.openDirAbsolute(
         init.io,
@@ -72,7 +72,7 @@ test "mkdir creates a new directory" {
     const path = Test.base_dir ++ "mkdirt4";
 
     const ret = linux.mkdir(path, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.rmdir(path);
 
     var dir = try std.Io.Dir.openDirAbsolute(init.io, path, .{});
@@ -85,16 +85,10 @@ test "mkdirat resolves the intermediate components of a relative path" {
     const root = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
     defer root.close(init.io);
 
-    try testing.expectEqual(
-        .SUCCESS,
-        linux.errno(linux.mkdirat(@intCast(root.handle), "mkdir1", 0o755)),
-    );
+    try utest.expectSuccess(linux.mkdirat(@intCast(root.handle), "mkdir1", 0o755));
     defer _ = linux.rmdir(Test.base_dir ++ "mkdir1");
 
-    try testing.expectEqual(
-        .SUCCESS,
-        linux.errno(linux.mkdirat(@intCast(root.handle), "mkdir1/sub", 0o755)),
-    );
+    try utest.expectSuccess(linux.mkdirat(@intCast(root.handle), "mkdir1/sub", 0o755));
     defer _ = linux.rmdir(Test.base_dir ++ "mkdir1/sub");
 
     var created = try std.Io.Dir.openDirAbsolute(
@@ -121,16 +115,10 @@ test "openat O_CREAT with a relative path creates the file under its subdirector
     const root = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
     defer root.close(init.io);
 
-    try testing.expectEqual(
-        .SUCCESS,
-        linux.errno(linux.mkdirat(@intCast(root.handle), "mkdir1", 0o755)),
-    );
+    try utest.expectSuccess(linux.mkdirat(@intCast(root.handle), "mkdir1", 0o755));
     defer _ = linux.rmdir(Test.base_dir ++ "mkdir1");
 
-    try testing.expectEqual(
-        .SUCCESS,
-        linux.errno(linux.mkdirat(@intCast(root.handle), "mkdir1/sub", 0o755)),
-    );
+    try utest.expectSuccess(linux.mkdirat(@intCast(root.handle), "mkdir1/sub", 0o755));
     defer _ = linux.rmdir(Test.base_dir ++ "mkdir1/sub");
 
     const fd = linux.openat(
@@ -139,12 +127,12 @@ test "openat O_CREAT with a relative path creates the file under its subdirector
         .{ .ACCMODE = .WRONLY, .CREAT = true },
         0o644,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     _ = linux.close(@intCast(fd));
     defer _ = linux.unlink(Test.base_dir ++ "mkdir1/sub/subsub");
 
     const reopened = linux.openat(@intCast(root.handle), "mkdir1/sub/subsub", .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(reopened));
+    try utest.expectSuccess(reopened);
     _ = linux.close(@intCast(reopened));
 }
 

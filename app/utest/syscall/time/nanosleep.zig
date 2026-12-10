@@ -8,7 +8,7 @@ test "sleeps for the requested relative duration" {
     const req: linux.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
     var rem: linux.timespec = .{ .sec = -1, .nsec = 0 };
     const ret = linux.nanosleep(&req, &rem);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@as(i64, 0), rem.sec);
     try testing.expectEqual(@as(u32, 0), rem.nsec);
 }
@@ -44,9 +44,7 @@ test "not restarted even signaled with handler with SA_RESTART" {
                 .mask = linux.sigemptyset(),
                 .flags = linux.SA.RESTART,
             };
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                linux.sigaction(.USR1, &sa, null),
-            ));
+            try utest.expectSuccess(linux.sigaction(.USR1, &sa, null));
 
             const parent = linux.getpid();
             const sender = linux.fork();
@@ -78,9 +76,7 @@ test "not interrupted by an ignored signal" {
                 .sec = 0,
                 .nsec = 200 * std.time.ns_per_ms,
             };
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                linux.nanosleep(&req, null),
-            ));
+            try utest.expectSuccess(linux.nanosleep(&req, null));
 
             try utest.expectWaitChild(sender, 0);
         }

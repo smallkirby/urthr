@@ -7,7 +7,7 @@ test "getpriority returns 20 for the default nice value" {
 test "setpriority changes the value returned by getpriority" {
     defer _ = setpriority(prio_process, 0, 0);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(setpriority(prio_process, 0, 5)));
+    try utest.expectSuccess(setpriority(prio_process, 0, 5));
     try testing.expectEqual(15, getpriority(prio_process, 0));
     try testing.expectEqual(15, getpriority(prio_process, @intCast(linux.gettid())));
 }
@@ -15,9 +15,9 @@ test "setpriority changes the value returned by getpriority" {
 test "setpriority clamps the nice value to the valid range" {
     defer _ = setpriority(prio_process, 0, 0);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(setpriority(prio_process, 0, 100)));
+    try utest.expectSuccess(setpriority(prio_process, 0, 100));
     try testing.expectEqual(1, getpriority(prio_process, 0));
-    try testing.expectEqual(.SUCCESS, linux.errno(setpriority(prio_process, 0, -100)));
+    try utest.expectSuccess(setpriority(prio_process, 0, -100));
     try testing.expectEqual(40, getpriority(prio_process, 0));
 }
 
@@ -33,7 +33,7 @@ test "setpriority fails with ESRCH for another process" {
 
 test "child inherits the nice value" {
     defer _ = setpriority(prio_process, 0, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(setpriority(prio_process, 0, 7)));
+    try utest.expectSuccess(setpriority(prio_process, 0, 7));
 
     const ret = linux.syscall5(.clone, 0, 0, 0, 0, 0);
     if (ret == 0) {

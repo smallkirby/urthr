@@ -7,11 +7,11 @@ test "fails with EINVAL for an invalid clock id" {
 test "succeeds for CLOCK_REALTIME and CLOCK_MONOTONIC" {
     var tp: linux.timespec = undefined;
     const ret1 = time.clockGetTime(time.CLOCK_REALTIME, &tp);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret1));
+    try utest.expectSuccess(ret1);
     try testing.expect(tp.nsec >= 0 and tp.nsec < std.time.ns_per_s);
 
     const ret2 = time.clockGetTime(time.CLOCK_MONOTONIC, &tp);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret2));
+    try utest.expectSuccess(ret2);
     try testing.expect(tp.nsec >= 0 and tp.nsec < std.time.ns_per_s);
 }
 
@@ -20,7 +20,7 @@ test "CLOCK_REALTIME reflects the RTC" {
 
     var tp: linux.timespec = undefined;
     const ret = time.clockGetTime(time.CLOCK_REALTIME, &tp);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     // 2026-12-05T00:00:00Z
     try testing.expect(tp.sec > 1796428800);

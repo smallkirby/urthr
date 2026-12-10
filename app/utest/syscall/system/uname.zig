@@ -1,7 +1,7 @@
 test "succeeds and reports null-terminated fields" {
     var uts: linux.utsname = std.mem.zeroes(linux.utsname);
     const ret = linux.uname(&uts);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     try testing.expectEqualStrings("Urthr", std.mem.sliceTo(&uts.sysname, 0));
     try testing.expectEqualStrings(@tagName(builtin.cpu.arch), std.mem.sliceTo(&uts.machine, 0));
@@ -20,3 +20,4 @@ const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

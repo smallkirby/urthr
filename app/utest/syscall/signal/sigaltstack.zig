@@ -7,7 +7,7 @@ test "installs an alternate signal stack" {
     };
 
     const ret = linux.sigaltstack(&ss, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     // Restore the disabled state.
     const disable: linux.stack_t = .{
@@ -23,5 +23,5 @@ test "installs an alternate signal stack" {
 // =============================================================
 
 const std = @import("std");
-const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

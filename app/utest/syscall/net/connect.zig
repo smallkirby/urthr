@@ -11,7 +11,7 @@ test "syscall: connect" {
         linux.SOCK.STREAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const addr: linux.sockaddr.in = .{
@@ -23,7 +23,7 @@ test "syscall: connect" {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "connecting to a port nobody listens on is refused immediately" {
@@ -34,7 +34,7 @@ test "connecting to a port nobody listens on is refused immediately" {
         linux.SOCK.STREAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const addr: linux.sockaddr.in = .{
@@ -62,7 +62,7 @@ test "with a short addrlen fails with EINVAL" {
         linux.SOCK.STREAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const addr: linux.sockaddr.in = .{ .port = 0, .addr = 0 };
@@ -72,7 +72,7 @@ test "with a short addrlen fails with EINVAL" {
 
 test "on a non-socket fd fails with EINVAL" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const addr: linux.sockaddr.in = .{

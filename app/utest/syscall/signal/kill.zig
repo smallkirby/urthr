@@ -1,7 +1,7 @@
 test "with signal 0 checks for process existence without sending a signal" {
     const pid = linux.getpid();
     const ret = linux.kill(pid, @fromBackingInt(@intCast(0)));
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "fails with EINVAL for an out-of-range signal number" {
@@ -32,23 +32,18 @@ test "terminates another process by pid" {
     }, null);
 
     // Kill the child process.
-    try testing.expectEqual(
-        .SUCCESS,
-        linux.errno(linux.kill(child_pid, .TERM)),
-    );
+    try utest.expectSuccess(linux.kill(child_pid, .TERM));
     try utest.expectWaitChildSignaled(child_pid, .TERM);
 }
 
 test "init is not terminated by a signal" {
     const init_pid = 1;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.kill(init_pid, .TERM),
-    ));
+    try utest.expectSuccess(linux.kill(init_pid, .TERM));
 }
 
 test "can send signal#0 to its own group" {
     const ret = linux.kill(0, @fromBackingInt(@intCast(0)));
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 var parent_pid: linux.pid_t = undefined;
@@ -59,7 +54,7 @@ test "fails with EPERM when the sender's UID does not match the target's UID" {
     try utest.runChild(struct {
         pub fn lambda() !void {
             // Change UID.
-            try testing.expectEqual(0, linux.setresuid(
+            try utest.expectSuccess(linux.setresuid(
                 1000,
                 1000,
                 1000,

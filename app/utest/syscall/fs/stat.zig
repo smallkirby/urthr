@@ -12,7 +12,7 @@ test "syscall: fstat" {
     try file.writeStreamingAll(init.io, content);
 
     var statbuf: [4096]u8 = undefined;
-    try testing.expectEqual(0, std.os.linux.syscall2(
+    try utest.expectSuccess(std.os.linux.syscall2(
         .fstat,
         @intCast(file.handle),
         @intFromPtr(&statbuf),
@@ -58,7 +58,7 @@ test "fstatat with an unopened dirfd fails with EBADF" {
 
 test "fstatat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var statbuf: [4096]u8 align(8) = undefined;
@@ -121,7 +121,7 @@ test "fstatat via a directory fd with a relative pathname succeeds" {
         @intFromPtr(&statbuf),
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const stat: *const Stat = @ptrCast(@alignCast(&statbuf));
     try testing.expect(0 != stat.st_ino);
@@ -131,7 +131,7 @@ test "fstatat with AT_EMPTY_PATH and an empty pathname stats the dirfd itself" {
     const AT_EMPTY_PATH = 0x1000;
 
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var statbuf: [4096]u8 align(8) = undefined;
@@ -142,7 +142,7 @@ test "fstatat with AT_EMPTY_PATH and an empty pathname stats the dirfd itself" {
         @intFromPtr(&statbuf),
         AT_EMPTY_PATH,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const stat: *const Stat = @ptrCast(@alignCast(&statbuf));
     try testing.expect(0 != stat.st_ino);
@@ -170,7 +170,7 @@ test "syscall: statx" {
         @as(u32, @bitCast(linux.STATX.BASIC_STATS)),
         @intFromPtr(&statxbuf),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     try testing.expectEqual(0, statxbuf.uid);
     try testing.expectEqual(0, statxbuf.gid);
@@ -209,7 +209,7 @@ test "statx with AT_EMPTY_PATH and an empty pathname stats the dirfd itself" {
     const AT_EMPTY_PATH = 0x1000;
 
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var statxbuf: linux.Statx align(8) = undefined;
@@ -221,7 +221,7 @@ test "statx with AT_EMPTY_PATH and an empty pathname stats the dirfd itself" {
         @as(u32, @bitCast(linux.STATX.BASIC_STATS)),
         @intFromPtr(&statxbuf),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expect(0 != statxbuf.ino);
 }
 
@@ -241,7 +241,7 @@ test "syscall: stat" {
     try file.writeStreamingAll(init.io, content);
 
     var statbuf: [4096]u8 align(8) = undefined;
-    try testing.expectEqual(0, std.os.linux.syscall2(
+    try utest.expectSuccess(std.os.linux.syscall2(
         .stat,
         @intFromPtr((Test.base_dir ++ "/" ++ Test.file_name).ptr),
         @intFromPtr(&statbuf),
@@ -277,7 +277,7 @@ test "syscall: lstat" {
     try file.writeStreamingAll(init.io, content);
 
     var statbuf: [4096]u8 align(8) = undefined;
-    try testing.expectEqual(0, std.os.linux.syscall2(
+    try utest.expectSuccess(std.os.linux.syscall2(
         .lstat,
         @intFromPtr((Test.base_dir ++ "/" ++ Test.file_name).ptr),
         @intFromPtr(&statbuf),
@@ -369,11 +369,11 @@ test "getdents64 with small buffer" {
 
     const dir_path = Test.base_dir ++ "gdrefill";
     _ = linux.unlinkat(linux.AT.FDCWD, dir_path, linux.AT.REMOVEDIR);
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.mkdirat(
+    try utest.expectSuccess(linux.mkdirat(
         linux.AT.FDCWD,
         dir_path,
         0o755,
-    )));
+    ));
     defer _ = linux.unlinkat(linux.AT.FDCWD, dir_path, linux.AT.REMOVEDIR);
 
     var dir = try std.Io.Dir.openDirAbsolute(init.io, dir_path, .{});
@@ -390,7 +390,7 @@ test "getdents64 with small buffer" {
             .CREAT = true,
             .EXCL = true,
         }, 0o644);
-        try testing.expectEqual(.SUCCESS, linux.errno(fd));
+        try utest.expectSuccess(fd);
         _ = linux.close(@intCast(fd));
     }
     defer for (0..nfiles) |i| {
@@ -409,7 +409,7 @@ test "getdents64 with small buffer" {
     var buf: [96]u8 = undefined;
     while (true) {
         const n = linux.getdents64(@intCast(iterdir.handle), &buf, buf.len);
-        try testing.expectEqual(.SUCCESS, linux.errno(n));
+        try utest.expectSuccess(n);
         if (n == 0) break;
 
         var off: usize = 0;
@@ -438,11 +438,11 @@ test "getdents64 re-reads from the start after lseek to 0" {
 
     const dir_path = Test.base_dir ++ "gdseek";
     _ = linux.unlinkat(linux.AT.FDCWD, dir_path, linux.AT.REMOVEDIR);
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.mkdirat(
+    try utest.expectSuccess(linux.mkdirat(
         linux.AT.FDCWD,
         dir_path,
         0o755,
-    )));
+    ));
     defer _ = linux.unlinkat(linux.AT.FDCWD, dir_path, linux.AT.REMOVEDIR);
 
     var dir = try std.Io.Dir.openDirAbsolute(init.io, dir_path, .{});
@@ -459,7 +459,7 @@ test "getdents64 re-reads from the start after lseek to 0" {
             .CREAT = true,
             .EXCL = true,
         }, 0o644);
-        try testing.expectEqual(.SUCCESS, linux.errno(fd));
+        try utest.expectSuccess(fd);
         _ = linux.close(@intCast(fd));
     }
     defer for (0..nfiles) |i| {
@@ -477,7 +477,7 @@ test "getdents64 re-reads from the start after lseek to 0" {
     // Partially consume the stream with a small buffer.
     var small: [96]u8 = undefined;
     const first = linux.getdents64(ifd, &small, small.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(first));
+    try utest.expectSuccess(first);
     try testing.expect(first > 0);
 
     // Rewind the directory stream to the beginning.
@@ -492,7 +492,7 @@ test "getdents64 re-reads from the start after lseek to 0" {
     var buf: [512]u8 = undefined;
     while (true) {
         const n = linux.getdents64(ifd, &buf, buf.len);
-        try testing.expectEqual(.SUCCESS, linux.errno(n));
+        try utest.expectSuccess(n);
         if (n == 0) break;
 
         var off: usize = 0;

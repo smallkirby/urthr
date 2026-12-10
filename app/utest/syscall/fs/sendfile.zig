@@ -14,7 +14,7 @@ test "sendfile copies the whole file and advances both offsets" {
     defer deleteFile(dst_name);
 
     const ret = linux.sendfile(out_fd, in_fd, null, content.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@as(usize, content.len), ret);
 
     // File offset must be advanced.
@@ -26,7 +26,7 @@ test "sendfile copies the whole file and advances both offsets" {
     const wfd = openDstReadOnly();
     defer _ = linux.close(wfd);
     const n = linux.read(wfd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(n));
+    try utest.expectSuccess(n);
     try testing.expectEqualSlices(u8, content, buf[0..n]);
 }
 
@@ -44,7 +44,7 @@ test "sendfile does not move file offset when offset pointer is given" {
 
     var off: i64 = 4;
     const ret = linux.sendfile(out_fd, in_fd, &off, 4);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@as(usize, 4), ret);
     try testing.expectEqual(@as(i64, 8), off);
 
@@ -57,7 +57,7 @@ test "sendfile does not move file offset when offset pointer is given" {
     const wfd = openDstReadOnly();
     defer _ = linux.close(wfd);
     const n = linux.read(wfd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(n));
+    try utest.expectSuccess(n);
     try testing.expectEqualSlices(u8, "4567", buf[0..n]);
 }
 
@@ -87,7 +87,7 @@ test "with a out_fd opened in read-only mode fails with EBADF" {
 
 test "sendfile with a pipe as in_fd fails with EINVAL" {
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    try utest.expectSuccess(linux.pipe2(&fds, .{}));
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
     try testing.expectEqual(4, linux.write(fds[1], "data", 4));
@@ -128,7 +128,7 @@ test "copy_file_range copies the whole file and advances both offsets" {
     defer deleteFile(dst_name);
 
     const ret = linux.copy_file_range(in_fd, null, out_fd, null, content.len, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@as(usize, content.len), ret);
 
     // Both file offsets must be advanced.
@@ -142,7 +142,7 @@ test "copy_file_range copies the whole file and advances both offsets" {
     const wfd = openDstReadOnly();
     defer _ = linux.close(wfd);
     const n = linux.read(wfd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(n));
+    try utest.expectSuccess(n);
     try testing.expectEqualSlices(u8, content, buf[0..n]);
 }
 
@@ -161,7 +161,7 @@ test "copy_file_range does not move file offsets when offset pointers are given"
     var off_in: i64 = 4;
     var off_out: i64 = 0;
     const ret = linux.copy_file_range(in_fd, &off_in, out_fd, &off_out, 4, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@as(usize, 4), ret);
     try testing.expectEqual(@as(i64, 8), off_in);
     try testing.expectEqual(@as(i64, 4), off_out);
@@ -177,7 +177,7 @@ test "copy_file_range does not move file offsets when offset pointers are given"
     const wfd = openDstReadOnly();
     defer _ = linux.close(wfd);
     const n = linux.read(wfd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(n));
+    try utest.expectSuccess(n);
     try testing.expectEqualSlices(u8, "4567", buf[0..n]);
 }
 
@@ -274,7 +274,7 @@ fn openSrcReadOnly() linux.fd_t {
         .{ .ACCMODE = .RDONLY },
         0,
     );
-    testing.expectEqual(.SUCCESS, linux.errno(fd)) catch unreachable;
+    utest.expectSuccess(fd) catch unreachable;
     return @intCast(fd);
 }
 
@@ -286,7 +286,7 @@ fn openSrcReadWrite() linux.fd_t {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    testing.expectEqual(.SUCCESS, linux.errno(fd)) catch unreachable;
+    utest.expectSuccess(fd) catch unreachable;
     return @intCast(fd);
 }
 
@@ -298,7 +298,7 @@ fn openBaseDir() linux.fd_t {
         .{ .ACCMODE = .RDONLY, .DIRECTORY = true },
         0,
     );
-    testing.expectEqual(.SUCCESS, linux.errno(fd)) catch unreachable;
+    utest.expectSuccess(fd) catch unreachable;
     return @intCast(fd);
 }
 
@@ -310,7 +310,7 @@ fn createDst() linux.fd_t {
         .{ .ACCMODE = .WRONLY, .CREAT = true },
         0o644,
     );
-    testing.expectEqual(.SUCCESS, linux.errno(fd)) catch unreachable;
+    utest.expectSuccess(fd) catch unreachable;
     return @intCast(fd);
 }
 
@@ -322,7 +322,7 @@ fn openDstReadOnly() linux.fd_t {
         .{ .ACCMODE = .RDONLY },
         0,
     );
-    testing.expectEqual(.SUCCESS, linux.errno(fd)) catch unreachable;
+    utest.expectSuccess(fd) catch unreachable;
     return @intCast(fd);
 }
 

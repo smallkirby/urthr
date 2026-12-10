@@ -71,7 +71,7 @@ test "mprotect on an untouched COW-shared page" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(map_ret));
+    try utest.expectSuccess(map_ret);
     defer _ = linux.munmap(@ptrFromInt(map_ret), page_size);
 
     // Back the page with known contents to ensure the page is COW-ed.

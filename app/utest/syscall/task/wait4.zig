@@ -23,17 +23,17 @@ test "with WNOHANG fails with ECHILD when the caller has no children" {
 
 test "waiting on a non-leader thread's own tid fails with ECHILD" {
     var pipe_parent: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&pipe_parent, .{})));
+    try utest.expectSuccess(linux.pipe2(&pipe_parent, .{}));
     defer _ = linux.close(pipe_parent[0]);
     defer _ = linux.close(pipe_parent[1]);
 
     var pipe_leader: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&pipe_leader, .{})));
+    try utest.expectSuccess(linux.pipe2(&pipe_leader, .{}));
     defer _ = linux.close(pipe_leader[0]);
     defer _ = linux.close(pipe_leader[1]);
 
     var pipe_worker: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&pipe_worker, .{})));
+    try utest.expectSuccess(linux.pipe2(&pipe_worker, .{}));
     defer _ = linux.close(pipe_worker[0]);
     defer _ = linux.close(pipe_worker[1]);
 
@@ -112,22 +112,22 @@ test "a child forked by one thread can be wait-ed by another thread in the same 
     };
 
     var to_parent: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&to_parent, .{})));
+    try utest.expectSuccess(linux.pipe2(&to_parent, .{}));
     defer _ = linux.close(to_parent[0]);
     defer _ = linux.close(to_parent[1]);
 
     var gc_gate: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&gc_gate, .{})));
+    try utest.expectSuccess(linux.pipe2(&gc_gate, .{}));
     defer _ = linux.close(gc_gate[0]);
     defer _ = linux.close(gc_gate[1]);
 
     var gc_pid_chan: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&gc_pid_chan, .{})));
+    try utest.expectSuccess(linux.pipe2(&gc_pid_chan, .{}));
     defer _ = linux.close(gc_pid_chan[0]);
     defer _ = linux.close(gc_pid_chan[1]);
 
     var result_chan: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&result_chan, .{})));
+    try utest.expectSuccess(linux.pipe2(&result_chan, .{}));
     defer _ = linux.close(result_chan[0]);
     defer _ = linux.close(result_chan[1]);
 
@@ -193,9 +193,7 @@ test "a thread is woken by the exit of its child while another thread is waiting
             var done1: [2]i32 = undefined;
             var done2: [2]i32 = undefined;
             for ([_]*[2]i32{ &gate1, &gate2, &done1, &done2 }) |pipe| {
-                try testing.expectEqual(.SUCCESS, linux.errno(
-                    linux.pipe2(pipe, .{}),
-                ));
+                try utest.expectSuccess(linux.pipe2(pipe, .{}));
             }
 
             const waiter1: Waiter = .{ .child = forkBlocked(gate1), .done = done1[1] };
@@ -222,9 +220,7 @@ test "wait4 fails with EINTR when signaled" {
     try utest.runChild(struct {
         pub fn lambda() !void {
             var gate: [2]i32 = undefined;
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                linux.pipe2(&gate, .{}),
-            ));
+            try utest.expectSuccess(linux.pipe2(&gate, .{}));
 
             const child = forkBlocked(gate);
             const sender = try utest.signalParentLater(.{});
@@ -245,7 +241,7 @@ test "wait4 is restarted with SA_RESTART" {
     try utest.runChild(struct {
         pub fn lambda() !void {
             var gate: [2]i32 = undefined;
-            try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&gate, .{})));
+            try utest.expectSuccess(linux.pipe2(&gate, .{}));
 
             const child = forkBlocked(gate);
             const sender = try utest.signalParentLater(.{ .flags = linux.SA.RESTART });
@@ -271,7 +267,7 @@ test "wait4 is restarted with SA_RESTART" {
 
 test "process blocked in wait4 can be terminated by SIGTERM" {
     var gate: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&gate, .{})));
+    try utest.expectSuccess(linux.pipe2(&gate, .{}));
     defer _ = linux.close(gate[0]);
     defer _ = linux.close(gate[1]);
 
@@ -288,9 +284,7 @@ test "process blocked in wait4 can be terminated by SIGTERM" {
     try testing.expect(child > 0);
 
     utest.sleepMs(50); // give the time for child to start waiting.
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.kill(child, .TERM),
-    ));
+    try utest.expectSuccess(linux.kill(child, .TERM));
     try utest.expectWaitChildSignaled(child, .TERM);
 
     // Terminate grandchild.

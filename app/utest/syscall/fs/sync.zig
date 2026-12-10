@@ -3,7 +3,7 @@ test "fsync on a written regular file succeeds" {
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.fsync(fd)));
+    try utest.expectSuccess(linux.fsync(fd));
 }
 
 test "fdatasync on a written regular file succeeds" {
@@ -11,7 +11,7 @@ test "fdatasync on a written regular file succeeds" {
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.fdatasync(fd)));
+    try utest.expectSuccess(linux.fdatasync(fd));
 }
 
 test "fsync does not change the file content" {
@@ -19,7 +19,7 @@ test "fsync does not change the file content" {
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.fsync(fd)));
+    try utest.expectSuccess(linux.fsync(fd));
 
     var buf: [4]u8 = undefined;
     try testing.expectEqual(@as(usize, 0), linux.lseek(fd, 0, linux.SEEK.SET));
@@ -34,7 +34,7 @@ test "fsync with an unopened fd fails with EBADF" {
 
 test "fsync on a pipe fails with EINVAL" {
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe(&fds)));
+    try utest.expectSuccess(linux.pipe(&fds));
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
@@ -46,7 +46,7 @@ test "syncfs on a regular file succeeds" {
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.syncfs(fd)));
+    try utest.expectSuccess(linux.syncfs(fd));
 }
 
 test "syncfs with an unopened fd fails with EBADF" {
@@ -73,7 +73,7 @@ fn createFile(p: [:0]const u8) !i32 {
         .CREAT = true,
         .TRUNC = true,
     }, 0o644);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     return @intCast(ret);
 }
 
@@ -89,3 +89,4 @@ fn cleanup(fd: i32) void {
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

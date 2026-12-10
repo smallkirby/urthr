@@ -10,7 +10,7 @@ test "delivers SIGALRM once after ITIMER_REAL expires" {
         .it_value = .{ .sec = 0, .usec = 5_000 },
     };
     const ret = time.setitimer(.REAL, &new_value, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     try sleepMs(50);
 
@@ -29,7 +29,7 @@ test "repeats at it_interval when set" {
         .it_value = .{ .sec = 0, .usec = 5_000 },
     };
     const ret = time.setitimer(.REAL, &new_value, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     for (0..10) |_| {
         try sleepMs(10);
@@ -50,12 +50,12 @@ test "a zero it_value disarms the timer" {
         .it_value = .{ .sec = 0, .usec = 5_000 },
     };
     var ret = time.setitimer(.REAL, &armed, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     // Disarm the timer.
     const disarmed: time.Itimerval = std.mem.zeroes(time.Itimerval);
     ret = time.setitimer(.REAL, &disarmed, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     // Reset the counter.
     alarm_count = 0;
@@ -73,12 +73,12 @@ test "returns the previous setting in old_value" {
         .it_value = .{ .sec = 1, .usec = 0 },
     };
     var ret = time.setitimer(.REAL, &first, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     var old: time.Itimerval = undefined;
     const second: time.Itimerval = std.mem.zeroes(time.Itimerval);
     ret = time.setitimer(.REAL, &second, &old);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     // Remaining time should be close to but no greater than the 1 second armed above.
     try testing.expect(old.it_value.sec == 0 or old.it_value.sec == 1);
@@ -144,7 +144,7 @@ fn sleepMs(ms: u64) !void {
     while (true) : (req = rem) {
         const ret = time.clockNanoSleep(time.CLOCK_MONOTONIC, 0, &req, &rem);
         if (linux.errno(ret) != .INTR) {
-            return testing.expectEqual(.SUCCESS, linux.errno(ret));
+            return utest.expectSuccess(ret);
         }
     }
 }

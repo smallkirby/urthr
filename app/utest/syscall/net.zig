@@ -43,7 +43,7 @@ pub const arphrd_loopback = 772;
 /// Create a new socket of the specified kind.
 pub fn newSocket(kind: u32) !i32 {
     const fd = linux.socket(linux.AF.INET, kind, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     return @intCast(fd);
 }
 
@@ -56,15 +56,15 @@ pub fn listenOn(port: u16, kind: u32) !i32 {
         .port = std.mem.nativeToBig(u16, port),
         .addr = loopback_addr,
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.bind(
+    try utest.expectSuccess(linux.bind(
         fd,
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
-    )));
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.listen(
+    ));
+    try utest.expectSuccess(linux.listen(
         fd,
         4,
-    )));
+    ));
 
     return fd;
 }
@@ -78,11 +78,11 @@ pub fn connectTo(port: u16) !i32 {
         .port = std.mem.nativeToBig(u16, port),
         .addr = loopback_addr,
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.connect(
+    try utest.expectSuccess(linux.connect(
         fd,
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
-    )));
+    ));
 
     return fd;
 }
@@ -90,7 +90,7 @@ pub fn connectTo(port: u16) !i32 {
 /// Accept an incoming connection on the listening socket.
 pub fn acceptOn(fd: i32) !i32 {
     const conn = linux.accept(fd, null, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(conn));
+    try utest.expectSuccess(conn);
     return @intCast(conn);
 }
 
@@ -108,14 +108,10 @@ pub fn getInterface(name: []const u8) !Interface {
     defer _ = linux.close(fd);
 
     var ifr = newIfReq(name);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(fd, linux.SIOCGIFINDEX, @intFromPtr(&ifr)),
-    ));
+    try utest.expectSuccess(linux.ioctl(fd, linux.SIOCGIFINDEX, @intFromPtr(&ifr)));
     const index = ifr.ifru.ivalue;
 
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(fd, linux.SIOCGIFADDR, @intFromPtr(&ifr)),
-    ));
+    try utest.expectSuccess(linux.ioctl(fd, linux.SIOCGIFADDR, @intFromPtr(&ifr)));
     const sin: *const linux.sockaddr.in = @ptrCast(@alignCast(&ifr.ifru.addr));
 
     return .{ .index = index, .addr = sin.addr };
@@ -131,13 +127,9 @@ pub fn newIfReq(name: []const u8) linux.ifreq {
 /// Set the state of the interface.
 pub fn setInterfaceState(fd: i32, name: []const u8, up: bool) !void {
     var ifr = newIfReq(name);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(fd, linux.SIOCGIFFLAGS, @intFromPtr(&ifr)),
-    ));
+    try utest.expectSuccess(linux.ioctl(fd, linux.SIOCGIFFLAGS, @intFromPtr(&ifr)));
     ifr.ifru.flags.UP = up;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.ioctl(fd, linux.SIOCSIFFLAGS, @intFromPtr(&ifr)),
-    ));
+    try utest.expectSuccess(linux.ioctl(fd, linux.SIOCSIFFLAGS, @intFromPtr(&ifr)));
 }
 
 // =============================================================
@@ -145,5 +137,5 @@ pub fn setInterfaceState(fd: i32, name: []const u8, up: bool) !void {
 // =============================================================
 
 const std = @import("std");
-const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

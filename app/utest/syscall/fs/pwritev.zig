@@ -12,7 +12,7 @@ test "syscall: pwritev at offset 0" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const part1 = "hello-";
@@ -22,13 +22,13 @@ test "syscall: pwritev at offset 0" {
         .{ .base = part2.ptr, .len = part2.len },
     };
     const ret = linux.pwritev(@intCast(fd), &iov, iov.len, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(part1.len + part2.len, ret);
 
     // Check the file content.
     var buf: [part1.len + part2.len]u8 = undefined;
     const rret = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(rret));
+    try utest.expectSuccess(rret);
     try testing.expectEqualSlices(u8, part1 ++ part2, &buf);
 }
 
@@ -60,7 +60,7 @@ test "to a read-only-opened file fails with EBADF" {
         .{ .ACCMODE = .RDONLY },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const part = "x";
@@ -85,14 +85,14 @@ test "at a nonzero offset writes without moving the file offset" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     // The file offset starts at 0 and must stay there after a pwritev call.
     const patch = "XX";
     const iov = [_]posix.iovec_const{.{ .base = patch.ptr, .len = patch.len }};
     const ret = linux.pwritev(@intCast(fd), &iov, iov.len, 4);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(patch.len, ret);
 
     const pos = linux.lseek(@intCast(fd), 0, linux.SEEK.CUR);
@@ -100,7 +100,7 @@ test "at a nonzero offset writes without moving the file offset" {
 
     var buf: [content.len]u8 = undefined;
     const rret = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(rret));
+    try utest.expectSuccess(rret);
     try testing.expectEqualSlices(u8, "0123XX6789", &buf);
 }
 
@@ -118,7 +118,7 @@ test "beyond the maximum FAT32 file size fails with EINVAL" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const beyond_4gib: i64 = @as(i64, std.math.maxInt(u32)) + 1;

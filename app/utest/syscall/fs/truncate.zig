@@ -13,15 +13,15 @@ test "syscall: ftruncate shrinks the file" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ftruncate(@intCast(fd), 3);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     var buf: [16]u8 = undefined;
     const n = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(n));
+    try utest.expectSuccess(n);
     try testing.expectEqualSlices(u8, "012", buf[0..n]);
 }
 
@@ -40,15 +40,15 @@ test "syscall: ftruncate extends the file and zero-fills the new region" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ftruncate(@intCast(fd), 10);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     var buf: [16]u8 = undefined;
     const n = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(n));
+    try utest.expectSuccess(n);
     try testing.expectEqualSlices(u8, "hello" ++ @as([5]u8, @splat(0)), buf[0..n]);
 }
 
@@ -66,21 +66,21 @@ test "ftruncate extends an empty file beyond a cluster" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const size = 1 << 20;
     const ret = linux.ftruncate(@intCast(fd), size);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const end = linux.lseek(@intCast(fd), 0, linux.SEEK.END);
-    try testing.expectEqual(.SUCCESS, linux.errno(end));
+    try utest.expectSuccess(end);
     try testing.expectEqual(size, end);
 
     _ = linux.lseek(@intCast(fd), size - 4, linux.SEEK.SET);
     var buf: [8]u8 = undefined;
     const n = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(n));
+    try utest.expectSuccess(n);
     try testing.expectEqual(4, n);
     try testing.expectEqualSlices(u8, &@as([4]u8, @splat(0)), buf[0..n]);
 }
@@ -109,7 +109,7 @@ test "ftruncate with a negative length fails with EINVAL" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ftruncate(@intCast(fd), -1);
@@ -123,7 +123,7 @@ test "ftruncate on a directory fd fails with EBADF" {
         .{},
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ftruncate(@intCast(fd), 0);
@@ -145,7 +145,7 @@ test "ftruncate on a read-only-opened file fails with EBADF" {
         .{ .ACCMODE = .RDONLY },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ftruncate(@intCast(fd), 3);

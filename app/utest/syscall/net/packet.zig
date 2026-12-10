@@ -13,9 +13,7 @@ test "receives IPv4 packets arriving at the interface" {
     const ufd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(ufd);
     const dest = inet(net.dns_addr, net.dns_port);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.sendto(ufd, &dns_query, dns_query.len, 0, @ptrCast(&dest), @sizeOf(linux.sockaddr.in)),
-    ));
+    try utest.expectSuccess(linux.sendto(ufd, &dns_query, dns_query.len, 0, @ptrCast(&dest), @sizeOf(linux.sockaddr.in)));
     const local_port = try getLocalPort(ufd);
 
     // Receive packets on the packet socket.
@@ -48,9 +46,7 @@ test "sendto transmits a datagram with the given link-layer destination" {
     const ufd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(ufd);
     const local = inet(eth.addr, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.bind(ufd, @ptrCast(&local), @sizeOf(linux.sockaddr.in)),
-    ));
+    try utest.expectSuccess(linux.bind(ufd, @ptrCast(&local), @sizeOf(linux.sockaddr.in)));
     const local_port = try getLocalPort(ufd);
 
     // Send the UDP datagram through the packet socket.
@@ -65,14 +61,14 @@ test "sendto transmits a datagram with the given link-layer destination" {
     );
     const dest = linkAddr(eth.index, &broadcast_mac);
     const sent = linux.sendto(pfd, pkt.ptr, pkt.len, 0, @ptrCast(&dest), @sizeOf(linux.sockaddr.ll));
-    try testing.expectEqual(.SUCCESS, linux.errno(sent));
+    try utest.expectSuccess(sent);
     try testing.expectEqual(pkt.len, sent);
 
     // Receive on the UDP socket.
     try waitReadable(ufd);
     var resp: [256]u8 = undefined;
     const got = linux.recvfrom(ufd, &resp, resp.len, 0, null, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
     try testing.expectEqualSlices(u8, &net.dns_answer_ip, resp[got - 4 .. got]);
 }
 
@@ -83,9 +79,7 @@ test "getsockname reports the bound interface" {
 
     var addr: linux.sockaddr.ll = undefined;
     var len: linux.socklen_t = @sizeOf(linux.sockaddr.ll);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.getsockname(fd, @ptrCast(&addr), &len),
-    ));
+    try utest.expectSuccess(linux.getsockname(fd, @ptrCast(&addr), &len));
     try testing.expectEqual(@sizeOf(linux.sockaddr.ll), len);
     try testing.expectEqual(linux.AF.PACKET, addr.family);
     try testing.expectEqual(eth_p_ip, addr.protocol);
@@ -96,7 +90,7 @@ test "getsockname reports the bound interface" {
 
 test "recvfrom on a non-blocking socket fails with EAGAIN when no packet is pending" {
     const fd = linux.socket(linux.AF.PACKET, linux.SOCK.DGRAM | linux.SOCK.NONBLOCK, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [16]u8 = undefined;
@@ -111,9 +105,7 @@ test "with an unsupported type fails with ESOCKTNOSUPPORT" {
 }
 
 test "without the privilege fails with EPERM" {
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.setreuid(1000, 1000),
-    ));
+    try utest.expectSuccess(linux.setreuid(1000, 1000));
 
     const fd = linux.socket(linux.AF.PACKET, linux.SOCK.DGRAM, eth_p_ip);
     try testing.expectEqual(.PERM, linux.errno(fd));
@@ -186,16 +178,14 @@ const dns_query = [_]u8{ 0xAB, 0xCD };
 /// Create a packet socket receiving the given protocol.
 fn newPacketSocket(protocol: u16) !i32 {
     const fd = linux.socket(linux.AF.PACKET, linux.SOCK.DGRAM, protocol);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     return @intCast(fd);
 }
 
 /// Bind the packet socket to the interface to receive IPv4 packets.
 fn bindTo(fd: i32, ifindex: i32) !void {
     const addr = linkAddr(ifindex, &.{});
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.ll)),
-    ));
+    try utest.expectSuccess(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.ll)));
 }
 
 /// Construct `sockaddr.ll`.
@@ -230,7 +220,7 @@ fn recvPacket(fd: i32, buf: []u8, from: *linux.sockaddr.ll) ![]u8 {
 
     var len: linux.socklen_t = @sizeOf(linux.sockaddr.ll);
     const got = linux.recvfrom(fd, buf.ptr, buf.len, 0, @ptrCast(from), &len);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
     try testing.expectEqual(@sizeOf(linux.sockaddr.ll), len);
     return buf[0..got];
 }
@@ -240,7 +230,7 @@ fn waitReadable(fd: i32) !void {
     var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
     var timeout: linux.timespec = .{ .sec = 2, .nsec = 0 };
     const ret = linux.ppoll(&fds, fds.len, &timeout, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(1, ret);
 }
 
@@ -248,9 +238,7 @@ fn waitReadable(fd: i32) !void {
 fn getLocalPort(fd: i32) !u16 {
     var addr: linux.sockaddr.in = undefined;
     var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.getsockname(fd, @ptrCast(&addr), &len),
-    ));
+    try utest.expectSuccess(linux.getsockname(fd, @ptrCast(&addr), &len));
     return std.mem.bigToNative(u16, addr.port);
 }
 

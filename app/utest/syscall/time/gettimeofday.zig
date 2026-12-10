@@ -3,7 +3,7 @@ test "returns the same time as CLOCK_REALTIME" {
     _ = time.clockGetTime(time.CLOCK_REALTIME, &before);
 
     var tv: linux.timeval = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.gettimeofday(&tv, null)));
+    try utest.expectSuccess(linux.gettimeofday(&tv, null));
 
     var after: linux.timespec = undefined;
     _ = time.clockGetTime(time.CLOCK_REALTIME, &after);
@@ -17,7 +17,7 @@ test "returns the same time as CLOCK_REALTIME" {
 
 test "fills the timezone with zeros" {
     var tz: linux.timezone = .{ .minuteswest = -1, .dsttime = -1 };
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.gettimeofday(null, &tz)));
+    try utest.expectSuccess(linux.gettimeofday(null, &tz));
     try testing.expectEqual(0, tz.minuteswest);
     try testing.expectEqual(0, tz.dsttime);
 }

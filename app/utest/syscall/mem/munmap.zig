@@ -11,7 +11,7 @@ test "fails with EINVAL when length is zero" {
         mem.PROT_READ,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(map_ret));
+    try utest.expectSuccess(map_ret);
     defer _ = linux.munmap(@ptrFromInt(map_ret), len);
 
     const ret = linux.munmap(@ptrFromInt(map_ret), 0);
@@ -26,7 +26,7 @@ test "fails with EINVAL for a length that is not page-aligned" {
         mem.PROT_READ,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(map_ret));
+    try utest.expectSuccess(map_ret);
     defer _ = linux.munmap(@ptrFromInt(map_ret), len);
 
     const ret = linux.munmap(@ptrFromInt(map_ret), 1);

@@ -67,7 +67,7 @@ test "unlinkat a directory fails with EISDIR" {
 
 test "unlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.unlinkat(@intCast(fd), "somefile", 0);
@@ -89,7 +89,7 @@ test "unlinkat resolves relative to a directory fd" {
     defer dir.close(init.io);
 
     const ret = linux.unlinkat(@intCast(dir.handle), Test.file_name, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     try testing.expectError(error.FileNotFound, dir.openFile(
         init.io,

@@ -9,9 +9,7 @@ test "SHUT_WR delivers EOF to the peer while the socket can still receive" {
         request.len,
         linux.sendto(c.client, request, request.len, 0, null, 0),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(c.client, linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(c.client, linux.SHUT.WR));
 
     // The server reads the request, and then EOF.
     var buf: [16]u8 = undefined;
@@ -32,9 +30,7 @@ test "SHUT_WR delivers EOF to the peer while the socket can still receive" {
     try testing.expectEqualStrings(response, buf[0..got2]);
 
     // The server closes its side, and the client reads EOF.
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(c.conn, linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(c.conn, linux.SHUT.WR));
     try testing.expectEqual(
         0,
         linux.recvfrom(c.client, &buf, buf.len, 0, null, null),
@@ -47,9 +43,7 @@ test "send after SHUT_WR fails with EPIPE" {
     const c = try Connection.init(41202);
     defer c.deinit();
 
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(c.client, linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(c.client, linux.SHUT.WR));
     try testing.expectEqual(.PIPE, linux.errno(
         linux.sendto(c.client, "x", 1, 0, null, 0),
     ));
@@ -66,9 +60,7 @@ test "SHUT_RD makes receive return EOF after the buffered data" {
         linux.sendto(c.client, "x", 1, 0, null, 0),
     );
     utest.sleepMs(50); // Wait for the data to arrive.
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(c.conn, linux.SHUT.RD),
-    ));
+    try utest.expectSuccess(linux.shutdown(c.conn, linux.SHUT.RD));
 
     // The write side is still alive.
     var buf: [4]u8 = undefined;
@@ -99,9 +91,7 @@ test "blocked receive is woken up by EOF after SHUT_WR on the peer" {
     }
 
     utest.sleepMs(100);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(c.client, linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(c.client, linux.SHUT.WR));
     try utest.expectWaitChild(@intCast(pid), 0);
 }
 
@@ -134,14 +124,10 @@ test "send fails with EPIPE and receive returns EOF" {
 
     // The client shuts down first.
     var buf: [4]u8 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(c.client, linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(c.client, linux.SHUT.WR));
     try testing.expectEqual(0, linux.recvfrom(c.conn, &buf, buf.len, 0, null, null));
     // The server also shuts down its write side.
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(c.conn, linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(c.conn, linux.SHUT.WR));
     utest.sleepMs(100); // Wait for the last ACK
 
     try testing.expectEqual(.PIPE, linux.errno(
@@ -188,9 +174,7 @@ test "blocked send is woken up by SHUT_WR" {
     }
 
     utest.sleepMs(300);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(c.client, linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(c.client, linux.SHUT.WR));
     try utest.expectWaitChild(@intCast(pid), 0);
 }
 

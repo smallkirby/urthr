@@ -1,6 +1,6 @@
 test "/proc/meminfo can be read in chunks and re-read after rewinding" {
     const fd = linux.open("/proc/meminfo", .{ .ACCMODE = .RDONLY }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     for (0..2) |_| {
@@ -9,7 +9,7 @@ test "/proc/meminfo can be read in chunks and re-read after rewinding" {
         var len: usize = 0;
         while (true) {
             const n = linux.read(@intCast(fd), buf[len..].ptr, @min(5, buf.len - len));
-            try testing.expectEqual(.SUCCESS, linux.errno(n));
+            try utest.expectSuccess(n);
             if (n == 0) break;
             len += n;
         }
@@ -30,7 +30,7 @@ test "/proc/self is a link to the directory of the calling process" {
 
     var buf: [16]u8 = undefined;
     const n = linux.readlink("/proc/self", &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(n));
+    try utest.expectSuccess(n);
     try testing.expectEqualStrings(expected, buf[0..n]);
 }
 
@@ -39,14 +39,14 @@ test "/proc lists the directory of the calling process" {
     const expected = try std.fmt.bufPrint(&expected_buf, "{d}", .{linux.getpid()});
 
     const fd = linux.open("/proc", .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [64]u8 align(@alignOf(linux.dirent64)) = undefined;
     var found: usize = 0;
     while (true) {
         const len = linux.getdents64(@intCast(fd), &buf, buf.len);
-        try testing.expectEqual(.SUCCESS, linux.errno(len));
+        try utest.expectSuccess(len);
         if (len == 0) break;
 
         var off: usize = 0;
@@ -62,7 +62,7 @@ test "/proc lists the directory of the calling process" {
 
 test "/proc/<pid> exists only while the process is alive" {
     var gate: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&gate, .{})));
+    try utest.expectSuccess(linux.pipe2(&gate, .{}));
     defer _ = linux.close(gate[0]);
     defer _ = linux.close(gate[1]);
 
@@ -81,7 +81,7 @@ test "/proc/<pid> exists only while the process is alive" {
 
     // PID directory exists while the child is alive.
     const alive = linux.readlink(path, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(alive));
+    try utest.expectSuccess(alive);
     try testing.expectEqualStrings(utest.myname, buf[0..alive]);
 
     // Terminate the child.
@@ -95,7 +95,7 @@ test "/proc/<pid> exists only while the process is alive" {
 
 test "/proc/self/fd/<fd> is a link to the open file" {
     const fd = linux.open("/proc/meminfo", .{ .ACCMODE = .RDONLY }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
 
     var path_buf: [32]u8 = undefined;
     const path = try fdpath(fd, &path_buf);
@@ -103,18 +103,18 @@ test "/proc/self/fd/<fd> is a link to the open file" {
     // The link points to the opened file.
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const opened = linux.readlink(path, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(opened));
+    try utest.expectSuccess(opened);
     try testing.expectEqualStrings("/proc/meminfo", buf[0..opened]);
 
     // The link no longer exists after the descriptor is closed.
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(@intCast(fd))));
+    try utest.expectSuccess(linux.close(@intCast(fd)));
     const closed = linux.readlink(path, &buf, buf.len);
     try testing.expectEqual(.NOENT, linux.errno(closed));
 }
 
 test "/proc/self/fd lists the open descriptors" {
     const fd = linux.fcntl(0, linux.F.DUPFD, 32);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     var opened = true;
     defer if (opened) {
         _ = linux.close(@intCast(fd));
@@ -127,7 +127,7 @@ test "/proc/self/fd lists the open descriptors" {
     try testing.expectEqual(1, try countFdEntry(expected));
 
     // Not listed after the descriptor is closed.
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(@intCast(fd))));
+    try utest.expectSuccess(linux.close(@intCast(fd)));
     opened = false;
     try testing.expectEqual(0, try countFdEntry(expected));
 }

@@ -1,12 +1,12 @@
 test "consumes an already pending signal immediately" {
     // Block the signal.
     var set: u64 = signal.sigBit(.USR1);
-    try testing.expectEqual(.SUCCESS, linux.errno(signal.sigProcMask(
+    try utest.expectSuccess(signal.sigProcMask(
         signal.SIG_BLOCK,
         &set,
         null,
         signal.mask_size,
-    )));
+    ));
     defer _ = signal.sigProcMask(
         signal.SIG_UNBLOCK,
         &set,
@@ -15,10 +15,10 @@ test "consumes an already pending signal immediately" {
     );
 
     // Send the signal to myself.
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.kill(
+    try utest.expectSuccess(linux.kill(
         linux.getpid(),
         .USR1,
-    )));
+    ));
 
     // Retrieve the blocked signal with a zero timeout.
     var info: linux.siginfo_t = undefined;
@@ -29,7 +29,7 @@ test "consumes an already pending signal immediately" {
         &timeout,
         signal.mask_size,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@backingInt(linux.SIG.USR1), @as(u32, @intCast(ret)));
     try testing.expectEqual(linux.SIG.USR1, info.signo);
 }
@@ -61,12 +61,12 @@ test "fails with EINVAL for a wrong sigsetsize" {
 test "consumes the signal so a second wait times out" {
     // Block the signal.
     var set: u64 = signal.sigBit(.USR1);
-    try testing.expectEqual(.SUCCESS, linux.errno(signal.sigProcMask(
+    try utest.expectSuccess(signal.sigProcMask(
         signal.SIG_BLOCK,
         &set,
         null,
         signal.mask_size,
-    )));
+    ));
     defer _ = signal.sigProcMask(
         signal.SIG_UNBLOCK,
         &set,
@@ -75,10 +75,10 @@ test "consumes the signal so a second wait times out" {
     );
 
     // Send the signal to myself.
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.kill(
+    try utest.expectSuccess(linux.kill(
         linux.getpid(),
         .USR1,
-    )));
+    ));
 
     // First wait should succeed immediately.
     const zero_timeout: linux.timespec = .{ .sec = 0, .nsec = 0 };
@@ -88,7 +88,7 @@ test "consumes the signal so a second wait times out" {
         &zero_timeout,
         signal.mask_size,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(first));
+    try utest.expectSuccess(first);
 
     // Second wait should time out.
     const short_timeout: linux.timespec = .{ .sec = 0, .nsec = 50 * std.time.ns_per_ms };
@@ -106,12 +106,12 @@ test "timer can wake up a thread" {
 
     // Block the signal.
     var set: u64 = signal.sigBit(.ALRM);
-    try testing.expectEqual(.SUCCESS, linux.errno(signal.sigProcMask(
+    try utest.expectSuccess(signal.sigProcMask(
         signal.SIG_BLOCK,
         &set,
         null,
         signal.mask_size,
-    )));
+    ));
     defer _ = signal.sigProcMask(
         signal.SIG_UNBLOCK,
         &set,
@@ -124,11 +124,11 @@ test "timer can wake up a thread" {
         .it_interval = .{ .sec = 0, .usec = 0 },
         .it_value = .{ .sec = 0, .usec = 5_000 },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(time.setitimer(
+    try utest.expectSuccess(time.setitimer(
         .REAL,
         &armed,
         null,
-    )));
+    ));
 
     // Wait for the signal with a 200ms timeout.
     const timeout: linux.timespec = .{ .sec = 0, .nsec = 200 * std.time.ns_per_ms };
@@ -138,7 +138,7 @@ test "timer can wake up a thread" {
         &timeout,
         signal.mask_size,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@backingInt(linux.SIG.ALRM), @as(u32, @intCast(ret)));
 }
 
@@ -146,9 +146,7 @@ test "fails with EINTR when interrupted even with SA_RESTART" {
     try utest.runChild(struct {
         pub fn lambda() !void {
             var set: u64 = signal.sigBit(.USR2);
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                signal.sigProcMask(signal.SIG_BLOCK, &set, null, signal.mask_size),
-            ));
+            try utest.expectSuccess(signal.sigProcMask(signal.SIG_BLOCK, &set, null, signal.mask_size));
             const sender = try utest.signalParentLater(.{
                 .flags = linux.SA.RESTART,
             });

@@ -67,7 +67,7 @@ test "FUTEX_WAIT blocks until woken by FUTEX_WAKE" {
                 .cmd = .WAIT,
                 .private = false,
             }, 0, null);
-            try testing.expectEqual(.SUCCESS, linux.errno(ret));
+            try utest.expectSuccess(ret);
             try testing.expectEqual(1, S.word.load(.acquire));
         }
     });
@@ -85,7 +85,7 @@ test "FUTEX_WAIT succeeds instead of time-out when woken before the deadline" {
                 .cmd = .WAIT,
                 .private = false,
             }, 0, &ts);
-            try testing.expectEqual(.SUCCESS, linux.errno(ret));
+            try utest.expectSuccess(ret);
             try testing.expectEqual(1, S.word.load(.acquire));
         }
     });
@@ -192,9 +192,7 @@ test "FUTEX_WAIT fails with EINTR when signaled" {
                 .mask = linux.sigemptyset(),
                 .flags = 0,
             };
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                linux.sigaction(.USR1, &sa, null),
-            ));
+            try utest.expectSuccess(linux.sigaction(.USR1, &sa, null));
 
             const parent = linux.getpid();
             const ret = linux.fork();
@@ -225,9 +223,7 @@ test "FUTEX_WAIT without timeout is restarted after a handler with SA_RESTART" {
                 .mask = linux.sigemptyset(),
                 .flags = linux.SA.RESTART,
             };
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                linux.sigaction(.USR1, &sa, null),
-            ));
+            try utest.expectSuccess(linux.sigaction(.USR1, &sa, null));
 
             Restart.tid = linux.gettid();
             _ = try utest.task.spawnThread(Restart.signalAndWake, 0);
@@ -237,7 +233,7 @@ test "FUTEX_WAIT without timeout is restarted after a handler with SA_RESTART" {
                 .cmd = .WAIT,
                 .private = false,
             }, 0, null);
-            try testing.expectEqual(.SUCCESS, linux.errno(ret));
+            try utest.expectSuccess(ret);
             try testing.expectEqual(1, Restart.word.load(.acquire));
         }
     });

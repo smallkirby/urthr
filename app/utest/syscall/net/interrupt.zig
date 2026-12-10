@@ -53,9 +53,7 @@ test "process blocked in accept can be terminated by SIGTERM" {
     try testing.expect(child > 0);
 
     utest.sleepMs(50); // give the time for child to start accepting.
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.kill(child, .TERM),
-    ));
+    try utest.expectSuccess(linux.kill(child, .TERM));
     try utest.expectWaitChildSignaled(child, .TERM);
 }
 
@@ -89,7 +87,7 @@ test "sendto on a full TCP window reports the progress or fails with EINTR when 
             // The peer never reads and the window gets full.
             const first = try utest.signalParentLater(.{});
             const partial = linux.sendto(client, &large, large.len, 0, null, 0);
-            try testing.expectEqual(.SUCCESS, linux.errno(partial));
+            try utest.expectSuccess(partial);
             try testing.expect(0 < partial and partial < large.len);
             try utest.expectWaitChild(first, 0);
 
@@ -122,9 +120,7 @@ test "connect can be called again after being interrupted" {
             _ = try net.acceptOn(server);
 
             // connect succeeds this time.
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                connect(client, 41305),
-            ));
+            try utest.expectSuccess(connect(client, 41305));
             const conn = try net.acceptOn(server);
             try testing.expectEqual(4, linux.sendto(client, "ping", 4, 0, null, 0));
             var buf: [16]u8 = undefined;
@@ -154,9 +150,7 @@ test "connect is restarted with SA_RESTART" {
             }
 
             // Interrupted but restarted automatically.
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                connect(client, 41306),
-            ));
+            try utest.expectSuccess(connect(client, 41306));
             try utest.expectWaitChild(sender, 0);
             try utest.expectWaitChild(@intCast(acceptor), 0);
         }
@@ -170,9 +164,7 @@ test "recvfrom on UDP socket fails with EINTR when signaled" {
         pub fn lambda() !void {
             const sock = try net.newSocket(linux.SOCK.DGRAM);
             const addr = loopbackAddr(41307);
-            try testing.expectEqual(.SUCCESS, linux.errno(
-                linux.bind(sock, @ptrCast(&addr), @sizeOf(linux.sockaddr.in)),
-            ));
+            try utest.expectSuccess(linux.bind(sock, @ptrCast(&addr), @sizeOf(linux.sockaddr.in)));
             const sender = try utest.signalParentLater(.{});
 
             var buf: [1]u8 = undefined;
@@ -207,9 +199,7 @@ fn connect(fd: i32, port: u16) usize {
 /// Create a listening socket whose accept queue is full.
 fn listenWithFullQueue(port: u16) !i32 {
     const server = try net.listenOn(port, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.listen(server, 1),
-    ));
+    try utest.expectSuccess(linux.listen(server, 1));
     _ = try net.connectTo(port);
 
     return server;

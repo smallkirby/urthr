@@ -7,10 +7,10 @@ test "rmdir removes an empty directory" {
     const init = utest.getInit();
 
     const mkret = linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ dir_name, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkret));
+    try utest.expectSuccess(mkret);
 
     const ret = linux.rmdir(Test.base_dir ++ dir_name);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const dir = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
     defer dir.close(init.io);
@@ -22,23 +22,23 @@ test "rmdir removes an empty directory" {
 
 test "rmdir fails with ENOTEMPTY when the directory has entries" {
     const mkparent = linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ dir_name, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkparent));
+    try utest.expectSuccess(mkparent);
 
     const parent_fd = linux.open(Test.base_dir ++ dir_name, .{ .DIRECTORY = true }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(parent_fd));
+    try utest.expectSuccess(parent_fd);
     defer _ = linux.close(@intCast(parent_fd));
 
     const mkret = linux.mkdirat(@intCast(parent_fd), nested_name, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkret));
+    try utest.expectSuccess(mkret);
 
     const ret = linux.rmdir(Test.base_dir ++ dir_name);
     try testing.expectEqual(.NOTEMPTY, linux.errno(ret));
 
     // cleanup
     const subret = linux.unlinkat(@intCast(parent_fd), nested_name, linux.AT.REMOVEDIR);
-    try testing.expectEqual(.SUCCESS, linux.errno(subret));
+    try utest.expectSuccess(subret);
     const cleanup = linux.rmdir(Test.base_dir ++ dir_name);
-    try testing.expectEqual(.SUCCESS, linux.errno(cleanup));
+    try utest.expectSuccess(cleanup);
 }
 
 test "rmdir fails with ENOTDIR when the target is not a directory" {
@@ -60,13 +60,13 @@ test "rmdir a non-existent path fails with ENOENT" {
 
 test "rmdir fails with EINVAL when the last component is dot" {
     const mkret = linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ dir_name, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkret));
+    try utest.expectSuccess(mkret);
 
     const ret = linux.rmdir(Test.base_dir ++ dir_name ++ "/.");
     try testing.expectEqual(.INVAL, linux.errno(ret));
 
     const cleanup = linux.rmdir(Test.base_dir ++ dir_name);
-    try testing.expectEqual(.SUCCESS, linux.errno(cleanup));
+    try utest.expectSuccess(cleanup);
 }
 
 test "rmdir fails with EBUSY when removing the filesystem root" {
@@ -79,33 +79,19 @@ test "cwd inside a removed directory tree keeps working" {
     const child = parent ++ "/cdir1";
     const tmp = Test.base_dir ++ "tmp1";
 
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.mkdirat(linux.AT.FDCWD, parent, 0o755),
-    ));
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.mkdirat(linux.AT.FDCWD, child, 0o755),
-    ));
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.chdir(child),
-    ));
+    try utest.expectSuccess(linux.mkdirat(linux.AT.FDCWD, parent, 0o755));
+    try utest.expectSuccess(linux.mkdirat(linux.AT.FDCWD, child, 0o755));
+    try utest.expectSuccess(linux.chdir(child));
     defer _ = linux.chdir(Test.base_dir);
 
     // Remove the child and parent while CWD is inside the child.
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.rmdir(child),
-    ));
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.rmdir(parent),
-    ));
+    try utest.expectSuccess(linux.rmdir(child));
+    try utest.expectSuccess(linux.rmdir(parent));
 
     // Churn directory entries so that a freed ancestor is likely be reused.
     for (0..4) |_| {
-        try testing.expectEqual(.SUCCESS, linux.errno(
-            linux.mkdirat(linux.AT.FDCWD, tmp, 0o755),
-        ));
-        try testing.expectEqual(.SUCCESS, linux.errno(
-            linux.rmdir(tmp),
-        ));
+        try utest.expectSuccess(linux.mkdirat(linux.AT.FDCWD, tmp, 0o755));
+        try utest.expectSuccess(linux.rmdir(tmp));
     }
 
     // Behavior of ".." and getcwd() here is unspecified.
@@ -121,10 +107,10 @@ test "unlinkat with AT_REMOVEDIR removes an empty directory relative to a direct
     defer dir.close(init.io);
 
     const mkret = linux.mkdirat(@intCast(dir.handle), dir_name, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkret));
+    try utest.expectSuccess(mkret);
 
     const ret = linux.unlinkat(@intCast(dir.handle), dir_name, linux.AT.REMOVEDIR);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     try testing.expectError(
         error.FileNotFound,

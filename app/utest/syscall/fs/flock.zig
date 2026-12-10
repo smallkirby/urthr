@@ -16,7 +16,7 @@ test "with a closed fd fails with EBADF" {
     defer deleteFile();
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(fd)));
+    try utest.expectSuccess(linux.close(fd));
 
     const ret = linux.flock(fd, LOCK_EX);
     try testing.expectEqual(.BADF, linux.errno(ret));
@@ -64,7 +64,7 @@ test "basic locking on an unlocked file succeeds and returns 0" {
     for (ops) |op| {
         const ret = linux.flock(fd, op);
         defer _ = linux.flock(fd, LOCK_UN);
-        try testing.expectEqual(.SUCCESS, linux.errno(ret));
+        try utest.expectSuccess(ret);
         try testing.expectEqual(0, ret);
     }
 }
@@ -78,7 +78,7 @@ test "LOCK_UN releases a held lock and returns 0" {
 
     try expectFlockSuccess(fd, LOCK_EX);
     const ret = linux.flock(fd, LOCK_UN);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(0, ret);
 }
 
@@ -154,10 +154,10 @@ test "LOCK_SH can be placed on a write-only fd" {
 
 test "can lock a directory" {
     const fd1 = linux.openat(linux.AT.FDCWD, "/", .{ .DIRECTORY = true }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd1));
+    try utest.expectSuccess(fd1);
     defer closeFd(@intCast(fd1));
     const fd2 = linux.openat(linux.AT.FDCWD, "/", .{ .DIRECTORY = true }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd2));
+    try utest.expectSuccess(fd2);
     defer closeFd(@intCast(fd2));
 
     try expectFlockSuccess(@intCast(fd1), LOCK_EX | LOCK_NB);
@@ -248,14 +248,14 @@ test "closing the fd releases the lock" {
     {
         try expectFlockSuccess(fd1, LOCK_EX);
         try expectFlockBlock(fd2, LOCK_EX | LOCK_NB);
-        try testing.expectEqual(.SUCCESS, linux.errno(linux.close(fd1)));
+        try utest.expectSuccess(linux.close(fd1));
         try expectFlockSuccess(fd2, LOCK_EX | LOCK_NB);
         try expectFlockSuccess(fd2, LOCK_UN);
     }
     fd1 = try openFile(.{ .ACCMODE = .RDWR });
     {
         try expectFlockSuccess(fd1, LOCK_SH);
-        try testing.expectEqual(.SUCCESS, linux.errno(linux.close(fd1)));
+        try utest.expectSuccess(linux.close(fd1));
         try expectFlockSuccess(fd2, LOCK_EX | LOCK_NB);
     }
 }
@@ -271,7 +271,7 @@ test "closing an unrelated fd of the same file does not release the lock" {
     defer closeFd(fd3);
 
     try expectFlockSuccess(fd1, LOCK_EX);
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(fd2)));
+    try utest.expectSuccess(linux.close(fd2));
     try expectFlockBlock(fd3, LOCK_EX | LOCK_NB);
 }
 
@@ -318,7 +318,7 @@ test "fd created by dup shares the lock" {
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
     const dupfd = linux.dup(fd1);
-    try testing.expectEqual(.SUCCESS, linux.errno(dupfd));
+    try utest.expectSuccess(dupfd);
     defer closeFd(@intCast(dupfd));
     const fd2 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd2);
@@ -335,7 +335,7 @@ test "LOCK_UN via a dup'ed fd releases the lock placed via the original fd" {
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
     const dupfd = linux.dup(fd1);
-    try testing.expectEqual(.SUCCESS, linux.errno(dupfd));
+    try utest.expectSuccess(dupfd);
     defer closeFd(@intCast(dupfd));
     const fd2 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd2);
@@ -564,9 +564,7 @@ test "process blocked in flock can be terminated by SIGKILL" {
     try testing.expect(child > 0);
 
     sleepMs(50);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.kill(child, .KILL),
-    ));
+    try utest.expectSuccess(linux.kill(child, .KILL));
     try utest.expectWaitChildSignaled(child, .KILL);
 }
 
@@ -589,9 +587,7 @@ test "process waiting for another flock on the same open file can be terminated"
     sleepMs(50);
 
     for ([_]linux.pid_t{ second, first }) |child| {
-        try testing.expectEqual(.SUCCESS, linux.errno(
-            linux.kill(child, .KILL),
-        ));
+        try utest.expectSuccess(linux.kill(child, .KILL));
         try utest.expectWaitChildSignaled(child, .KILL);
     }
 }
@@ -614,7 +610,7 @@ test "interrupted LOCK_EX lets a waiting LOCK_SH proceed" {
     sleepMs(50);
 
     // Allow the reader to proceed.
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.kill(writer, .KILL)));
+    try utest.expectSuccess(linux.kill(writer, .KILL));
     try utest.expectWaitChildSignaled(writer, .KILL);
 
     try expectWaitChildTimeout(reader, 0);
@@ -638,7 +634,7 @@ fn createFile() !void {
         .CREAT = true,
         .TRUNC = true,
     }, 0o644);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     closeFd(@intCast(fd));
 }
 
@@ -648,7 +644,7 @@ fn deleteFile() void {
 
 fn openFile(flags: linux.O) !i32 {
     const fd = linux.openat(linux.AT.FDCWD, path, flags, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     return @intCast(fd);
 }
 
@@ -658,7 +654,7 @@ fn closeFd(fd: i32) void {
 
 fn expectFlockSuccess(fd: i32, op: i32) !void {
     const ret = linux.flock(fd, op);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(0, ret);
 }
 
@@ -675,9 +671,9 @@ fn expectBlockedUntilRelease(op_held: i32, op_request: i32) !void {
     try expectFlockSuccess(fd, op_held);
 
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{
+    try utest.expectSuccess(linux.pipe2(&fds, .{
         .NONBLOCK = true,
-    })));
+    }));
     defer closeFd(fds[0]);
 
     const pid = forkLocker(op_request, fds[1], fd);
@@ -749,7 +745,7 @@ fn expectWaitChildTimeout(pid: linux.pid_t, expected_code: u32) !void {
     var elapsed: u64 = 0;
     while (elapsed < timeout_ms) : (elapsed += interval_ms) {
         const ret = linux.wait4(pid, &status, linux.W.NOHANG, null);
-        try testing.expectEqual(.SUCCESS, linux.errno(ret));
+        try utest.expectSuccess(ret);
         if (ret == @as(usize, @intCast(pid))) {
             try testing.expect(linux.W.IFEXITED(@bitCast(status)));
             try testing.expectEqual(expected_code, linux.W.EXITSTATUS(@bitCast(status)));

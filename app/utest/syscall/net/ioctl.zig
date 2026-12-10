@@ -261,9 +261,7 @@ test "without the privilege fails with EPERM" {
     const fd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(fd);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.setreuid(1000, 1000),
-    ));
+    try utest.expectSuccess(linux.setreuid(1000, 1000));
 
     var ifr = newAddrReq("lo", .{ 127, 0, 0, 2 });
     try expectIoctl(.PERM, fd, linux.SIOCSIFADDR, &ifr);

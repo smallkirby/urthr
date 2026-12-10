@@ -7,7 +7,7 @@ test "setresgid sets real, effective, and saved GID" {
             var egid: linux.gid_t = undefined;
             var sgid: linux.gid_t = undefined;
 
-            try testing.expectEqual(0, linux.setresgid(
+            try utest.expectSuccess(linux.setresgid(
                 1000,
                 2000,
                 3000,
@@ -17,7 +17,7 @@ test "setresgid sets real, effective, and saved GID" {
             try testing.expectEqual(2000, egid);
             try testing.expectEqual(3000, sgid);
 
-            try testing.expectEqual(0, linux.setresgid(
+            try utest.expectSuccess(linux.setresgid(
                 0,
                 nochange,
                 nochange,

@@ -12,12 +12,12 @@ test "syscall: write" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const content = "urthr";
     const ret = linux.write(@intCast(fd), content, content.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(@as(usize, content.len), ret);
 }
 
@@ -40,7 +40,7 @@ test "writing to a directory fd fails with EBADF" {
         .{},
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const content = "x";
@@ -62,7 +62,7 @@ test "writing to a read-only-opened file fails with EBADF" {
         .{ .ACCMODE = .RDONLY },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const content = "x";

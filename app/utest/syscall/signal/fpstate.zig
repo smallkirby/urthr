@@ -40,9 +40,7 @@ test "signal handler does not clobber the original FPU registers" {
         .mask = linux.sigemptyset(),
         .flags = 0,
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.sigaction(.USR1, &sa, null),
-    ));
+    try utest.expectSuccess(linux.sigaction(.USR1, &sa, null));
     handler_called = false;
 
     // Raise the signal and read-back the vector registers.
@@ -185,3 +183,4 @@ const builtin = @import("builtin");
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

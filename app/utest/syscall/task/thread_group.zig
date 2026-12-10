@@ -109,12 +109,12 @@ test "last thread (leader)'s exit status is reported" {
 
 test "thread group is not waitable until every member has exited" {
     var to_parent: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&to_parent, .{})));
+    try utest.expectSuccess(linux.pipe2(&to_parent, .{}));
     defer _ = linux.close(to_parent[0]);
     defer _ = linux.close(to_parent[1]);
 
     var to_worker: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&to_worker, .{})));
+    try utest.expectSuccess(linux.pipe2(&to_worker, .{}));
     defer _ = linux.close(to_worker[0]);
     defer _ = linux.close(to_worker[1]);
 
@@ -169,7 +169,7 @@ test "exit_group terminates a thread blocked in pipe read" {
     const exit_code: usize = 55;
 
     var fds: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.pipe2(&fds, .{})));
+    try utest.expectSuccess(linux.pipe2(&fds, .{}));
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 

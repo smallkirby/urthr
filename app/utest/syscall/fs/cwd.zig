@@ -29,11 +29,11 @@ test "fchdir" {
 
     const target = "/bin";
     const fd = linux.openat(linux.AT.FDCWD, target, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const rc = linux.fchdir(@intCast(fd));
-    try testing.expectEqual(.SUCCESS, linux.errno(rc));
+    try utest.expectSuccess(rc);
     try testing.expectEqualSlices(u8, target, try getcwd(&newbuf));
 }
 
@@ -44,7 +44,7 @@ test "fchdir with an unopened fd fails with EBADF" {
 
 test "fchdir on a regular file fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const rc = linux.fchdir(@intCast(fd));
@@ -74,13 +74,13 @@ test "getcwd into an unmapped buffer fails with EFAULT" {
 
 fn getcwd(buf: []u8) ![:0]const u8 {
     const rc = linux.getcwd(buf.ptr, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(rc));
+    try utest.expectSuccess(rc);
     return buf[0..std.mem.span(@as([*:0]u8, @ptrCast(buf.ptr))).len :0];
 }
 
 fn chdir(path: [:0]const u8) !void {
     const rc = linux.chdir(path.ptr);
-    try testing.expectEqual(.SUCCESS, linux.errno(rc));
+    try utest.expectSuccess(rc);
 }
 
 // =============================================================

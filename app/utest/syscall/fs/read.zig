@@ -10,7 +10,7 @@ test "syscall: read" {
 
     var buf: [4]u8 = undefined;
     const ret = linux.read(file.handle, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqualSlices(u8, std.elf.MAGIC, &buf);
 }
 
@@ -28,7 +28,7 @@ test "with a negative fd fails with EBADF" {
 
 test "reading from a directory fd fails with EISDIR" {
     const fd = linux.openat(linux.AT.FDCWD, Test.base_dir, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [4]u8 = undefined;
@@ -50,7 +50,7 @@ test "reading from a write-only-opened file fails with EBADF" {
         .{ .ACCMODE = .WRONLY },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [4]u8 = undefined;

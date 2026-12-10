@@ -1,6 +1,5 @@
 test "always succeeds" {
-    const ret = linux.sched_yield();
-    try testing.expectEqual(0, ret);
+    try utest.expectSuccess(linux.sched_yield());
 }
 
 // =============================================================
@@ -8,5 +7,5 @@ test "always succeeds" {
 // =============================================================
 
 const std = @import("std");
-const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

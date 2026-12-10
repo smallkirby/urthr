@@ -49,7 +49,7 @@ test "resolve a hostname to an IPv4 address over a UDP socket" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const addr: linux.sockaddr.in = .{
@@ -61,7 +61,7 @@ test "resolve a hostname to an IPv4 address over a UDP socket" {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(cret));
+    try utest.expectSuccess(cret);
 
     var qbuf: [64]u8 = undefined;
     const query = buildQuery(&qbuf, 0x1234, "smallkirby.com");
@@ -73,7 +73,7 @@ test "resolve a hostname to an IPv4 address over a UDP socket" {
         null,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(sent));
+    try utest.expectSuccess(sent);
     try testing.expectEqual(query.len, sent);
 
     var rbuf: [256]u8 = undefined;
@@ -85,7 +85,7 @@ test "resolve a hostname to an IPv4 address over a UDP socket" {
         null,
         null,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
 
     const resp = rbuf[0..got];
     try testing.expect(resp.len > 12);

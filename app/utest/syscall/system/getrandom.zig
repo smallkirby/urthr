@@ -54,7 +54,7 @@ fn getRandom(buf: []u8, flags: usize) !usize {
         buf.len,
         flags,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     return ret;
 }
@@ -66,3 +66,4 @@ fn getRandom(buf: []u8, flags: usize) !usize {
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

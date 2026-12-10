@@ -47,7 +47,7 @@ test "symlinkat with an unopened dirfd fails with EBADF" {
 
 test "symlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.symlinkat("target1", @intCast(fd), "symlnk5");
@@ -65,7 +65,7 @@ test "readlinkat resolves /proc/self/exe to the running executable" {
         &buf,
         buf.len,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     const n: usize = @intCast(ret);
     try testing.expectEqualStrings(utest.myname, buf[0..n]);
 }
@@ -129,7 +129,7 @@ test "readlinkat with an unopened dirfd fails with EBADF" {
 
 test "readlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [64]u8 = undefined;

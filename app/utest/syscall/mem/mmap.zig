@@ -36,7 +36,7 @@ test "anonymous shared mapping is readable and writable by the same process" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_SHARED | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), len);
 
     const ptr: [*]u8 = @ptrFromInt(ret);
@@ -52,7 +52,7 @@ test "anonymous shared mapping is visible to a forked child" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_SHARED | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), len);
 
     // Set initial value in the parent.
@@ -74,7 +74,7 @@ test "anonymous shared mapping is visible to a forked child" {
 
 test "fails with EACCES for MAP_SHARED with PROT_WRITE on read-only fd" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.syscall6(
@@ -91,13 +91,13 @@ test "fails with EACCES for MAP_SHARED with PROT_WRITE on read-only fd" {
 
 test "with a file descriptor succeeds and reads the file's content lazily" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     // Read the same bytes normally, to compare against the mapped content.
     var expected: [0x1000]u8 = undefined;
     const nread = linux.read(@intCast(fd), &expected, expected.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(nread));
+    try utest.expectSuccess(nread);
 
     const ret = linux.syscall6(
         .mmap,
@@ -108,7 +108,7 @@ test "with a file descriptor succeeds and reads the file's content lazily" {
         @intCast(fd),
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), 0x1000);
 
     // First access triggers the page fault handler, which reads the page from the file.
@@ -118,16 +118,16 @@ test "with a file descriptor succeeds and reads the file's content lazily" {
 
 test "with a file descriptor and a non-zero offset maps the correct region" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const offset = 0x1000;
     const seek_ret = linux.lseek(@intCast(fd), offset, linux.SEEK.SET);
-    try testing.expectEqual(.SUCCESS, linux.errno(seek_ret));
+    try utest.expectSuccess(seek_ret);
 
     var expected: [0x1000]u8 = undefined;
     const nread = linux.read(@intCast(fd), &expected, expected.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(nread));
+    try utest.expectSuccess(nread);
 
     const ret = linux.syscall6(
         .mmap,
@@ -138,7 +138,7 @@ test "with a file descriptor and a non-zero offset maps the correct region" {
         @intCast(fd),
         offset,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), 0x1000);
 
     const ptr: [*]const u8 = @ptrFromInt(ret);
@@ -168,8 +168,8 @@ test "with MAP_FIXED succeeds at a free page-aligned address" {
         mem.PROT_READ,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(probe));
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.munmap(@ptrFromInt(probe), len)));
+    try utest.expectSuccess(probe);
+    try utest.expectSuccess(linux.munmap(@ptrFromInt(probe), len));
 
     const ret = mem.mmap(
         probe,
@@ -177,7 +177,7 @@ test "with MAP_FIXED succeeds at a free page-aligned address" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS | mem.MAP_FIXED,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(probe, ret);
     defer _ = linux.munmap(@ptrFromInt(ret), len);
 
@@ -194,14 +194,14 @@ test "an anonymous private mapping is readable and writable" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const ptr: [*]u8 = @ptrFromInt(ret);
     ptr[0] = 0x42;
     try testing.expectEqual(@as(u8, 0x42), ptr[0]);
 
     const unmap_ret = linux.munmap(ptr, len);
-    try testing.expectEqual(.SUCCESS, linux.errno(unmap_ret));
+    try utest.expectSuccess(unmap_ret);
 }
 
 test "an anonymous private mapping is zero-filled on first access" {
@@ -212,7 +212,7 @@ test "an anonymous private mapping is zero-filled on first access" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), len);
 
     const ptr: [*]u8 = @ptrFromInt(ret);
@@ -231,7 +231,7 @@ test "a large anonymous mapping" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), len);
 
     // Every page must be zero-filled on first access.
@@ -275,7 +275,7 @@ test "writing to a read-only mapping raises SIGSEGV" {
         mem.PROT_READ,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), len);
 
     try utest.expectRunChildSignaled(linux.SIG.SEGV, ret, struct {
@@ -304,7 +304,7 @@ test "File-backed shared mapping writes back to the file on munmap" {
         .{ .ACCMODE = .RDWR },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.syscall6(
@@ -316,21 +316,21 @@ test "File-backed shared mapping writes back to the file on munmap" {
         @intCast(fd),
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const ptr: [*]u8 = @ptrFromInt(ret);
     ptr[0] = 'U';
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.munmap(
+    try utest.expectSuccess(linux.munmap(
         @ptrFromInt(ret),
         0x1000,
-    )));
+    ));
 
     // The modification is visible when reading the file again.
     var buf: [content.len]u8 = undefined;
     const seek_ret = linux.lseek(@intCast(fd), 0, linux.SEEK.SET);
-    try testing.expectEqual(.SUCCESS, linux.errno(seek_ret));
+    try utest.expectSuccess(seek_ret);
     const nread = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(nread));
+    try utest.expectSuccess(nread);
     try testing.expectEqualSlices(u8, "Urthr", &buf);
 }
 

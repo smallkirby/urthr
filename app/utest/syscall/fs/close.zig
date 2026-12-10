@@ -10,10 +10,10 @@ test "with a negative fd fails with EBADF" {
 
 test "closing the same fd twice fails with EBADF on the second call" {
     const ret_open = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret_open));
+    try utest.expectSuccess(ret_open);
     const fd: i32 = @intCast(ret_open);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(fd)));
+    try utest.expectSuccess(linux.close(fd));
     try testing.expectEqual(.BADF, linux.errno(linux.close(fd)));
 }
 

@@ -9,7 +9,7 @@ test "umask reduces the permission bits of a newly created file" {
         .{ .ACCMODE = .WRONLY, .CREAT = true },
         0o666,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
     defer _ = linux.unlink(path);
 
@@ -27,7 +27,7 @@ test "zero umask leaves the requested mode of a newly created file unchanged" {
         .{ .ACCMODE = .WRONLY, .CREAT = true },
         0o666,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
     defer _ = linux.unlink(path);
 
@@ -41,7 +41,7 @@ test "umask reduces the permission bits of a newly created directory" {
 
     const path = Test.base_dir ++ "mode1";
     const ret = linux.mkdirat(linux.AT.FDCWD, path, 0o777);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.rmdir(path);
 
     try testing.expectEqual(@as(u16, 0o755), try statMode(path) & 0o777);
@@ -54,12 +54,12 @@ test "fchmodat changes the permission bits" {
         .{ .ACCMODE = .WRONLY, .CREAT = true },
         0o666,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
     defer _ = linux.unlink(path);
 
     const ret = linux.fchmodat(linux.AT.FDCWD, path, 0o600);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     try testing.expectEqual(@as(u16, 0o600), try statMode(path) & 0o777);
 }
@@ -78,7 +78,7 @@ fn statMode(path: [:0]const u8) !u16 {
         linux.STATX.BASIC_STATS,
         &statxbuf,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     return statxbuf.mode;
 }

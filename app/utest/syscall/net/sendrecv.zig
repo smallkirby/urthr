@@ -10,7 +10,7 @@ fn connectedSocket() !i32 {
         linux.SOCK.STREAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
 
     const addr: linux.sockaddr.in = .{
         .port = std.mem.nativeToBig(u16, test_port),
@@ -21,7 +21,7 @@ fn connectedSocket() !i32 {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     return @intCast(fd);
 }
@@ -38,13 +38,13 @@ test "send and recv a plain HTTP request" {
         .{utest.net.gateway_addr_str},
     );
     const sent = linux.sendto(fd, req, req.len, 0, null, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(sent));
+    try utest.expectSuccess(sent);
     try testing.expectEqual(req.len, sent);
 
     // Receive the response.
     var buf: [256]u8 = undefined;
     const got = linux.recvfrom(fd, &buf, buf.len, 0, null, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
     try testing.expect(got > 0);
     try testing.expect(std.mem.startsWith(u8, buf[0..got], "HTTP/"));
 }
@@ -57,11 +57,9 @@ test "recv on a non-blocking connection fails with EAGAIN before any data arrive
 
     // Ensure that the socket is non-blocking.
     const flags = linux.fcntl(fd, linux.F.GETFL, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(flags));
+    try utest.expectSuccess(flags);
     const O_NONBLOCK = 0o4000;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.fcntl(fd, linux.F.SETFL, flags | O_NONBLOCK),
-    ));
+    try utest.expectSuccess(linux.fcntl(fd, linux.F.SETFL, flags | O_NONBLOCK));
 
     // Try to receive data before any has arrived.
     var buf: [16]u8 = undefined;
@@ -84,12 +82,9 @@ test "ppoll reports POLLIN once the response arrives on a non-blocking socket" {
 
     // Ensure that the socket is non-blocking.
     const flags = linux.fcntl(fd, linux.F.GETFL, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(flags));
+    try utest.expectSuccess(flags);
     const O_NONBLOCK = 0o4000;
-    try testing.expectEqual(
-        .SUCCESS,
-        linux.errno(linux.fcntl(fd, linux.F.SETFL, flags | O_NONBLOCK)),
-    );
+    try utest.expectSuccess(linux.fcntl(fd, linux.F.SETFL, flags | O_NONBLOCK));
 
     // Ensure that poll reports no events before any data has arrived.
     {
@@ -100,7 +95,7 @@ test "ppoll reports POLLIN once the response arrives on a non-blocking socket" {
         }};
         var timeout: linux.timespec = .{ .sec = 1, .nsec = 0 };
         const ret = linux.ppoll(&fds, fds.len, &timeout, null);
-        try testing.expectEqual(.SUCCESS, linux.errno(ret));
+        try utest.expectSuccess(ret);
         try testing.expectEqual(@as(usize, 0), ret);
     }
 
@@ -110,7 +105,7 @@ test "ppoll reports POLLIN once the response arrives on a non-blocking socket" {
         .{utest.net.gateway_addr_str},
     );
     const sent = linux.sendto(fd, req, req.len, 0, null, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(sent));
+    try utest.expectSuccess(sent);
 
     // Wait for the response to arrive.
     {
@@ -121,7 +116,7 @@ test "ppoll reports POLLIN once the response arrives on a non-blocking socket" {
         }};
         var timeout: linux.timespec = .{ .sec = 2, .nsec = 0 };
         const ret = linux.ppoll(&fds, fds.len, &timeout, null);
-        try testing.expectEqual(.SUCCESS, linux.errno(ret));
+        try utest.expectSuccess(ret);
         try testing.expectEqual(@as(usize, 1), ret);
         try testing.expect(fds[0].revents & linux.POLL.IN != 0);
     }
@@ -129,7 +124,7 @@ test "ppoll reports POLLIN once the response arrives on a non-blocking socket" {
     // Returns no data once the connection has been closed by the peer.
     var buf: [16]u8 = undefined;
     const got = linux.recvfrom(fd, &buf, buf.len, 0, null, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
 }
 
 test "send and recv on an unconnected socket fails" {
@@ -138,7 +133,7 @@ test "send and recv on an unconnected socket fails" {
         linux.SOCK.STREAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const req = "x";

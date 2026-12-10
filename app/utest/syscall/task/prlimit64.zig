@@ -5,7 +5,7 @@ test "for the caller (pid=0) succeeds" {
         null,
         null,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 // =============================================================
@@ -13,5 +13,5 @@ test "for the caller (pid=0) succeeds" {
 // =============================================================
 
 const std = @import("std");
-const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

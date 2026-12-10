@@ -3,8 +3,7 @@ test "never fails" {
     var egid: linux.gid_t = undefined;
     var sgid: linux.gid_t = undefined;
 
-    const rc = linux.getresgid(&rgid, &egid, &sgid);
-    try std.testing.expectEqual(@as(usize, 0), rc);
+    try utest.expectSuccess(linux.getresgid(&rgid, &egid, &sgid));
 }
 
 // =============================================================
@@ -13,3 +12,4 @@ test "never fails" {
 
 const std = @import("std");
 const linux = std.os.linux;
+const utest = @import("utest");

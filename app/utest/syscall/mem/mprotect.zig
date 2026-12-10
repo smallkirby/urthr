@@ -14,7 +14,7 @@ test "succeeds with a zero length" {
         0,
         .{ .READ = true },
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "changes the protection of an existing anonymous mapping" {
@@ -25,7 +25,7 @@ test "changes the protection of an existing anonymous mapping" {
         mem.PROT_READ,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(map_ret));
+    try utest.expectSuccess(map_ret);
     defer _ = linux.munmap(@ptrFromInt(map_ret), len);
 
     const prot_ret = linux.mprotect(
@@ -33,7 +33,7 @@ test "changes the protection of an existing anonymous mapping" {
         len,
         .{ .READ = true, .WRITE = true },
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(prot_ret));
+    try utest.expectSuccess(prot_ret);
 
     const ptr: [*]u8 = @ptrFromInt(map_ret);
     ptr[0] = 0x99;
@@ -49,7 +49,7 @@ test "changes the protection of the sub-range" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(map_ret));
+    try utest.expectSuccess(map_ret);
     defer _ = linux.munmap(@ptrFromInt(map_ret), len);
 
     // Make only the middle page read-only.
@@ -58,7 +58,7 @@ test "changes the protection of the sub-range" {
         page_size,
         .{ .READ = true },
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(prot_ret));
+    try utest.expectSuccess(prot_ret);
 
     // The first and last pages must remain writable.
     const first: [*]u8 = @ptrFromInt(map_ret);
@@ -82,7 +82,7 @@ test "changes the protection of the sub-range" {
 test "fails with EACCES when making a MAP_SHARED mapping of a read-only fd writable" {
     const len = 0x1000;
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const map_ret = linux.syscall6(
@@ -94,7 +94,7 @@ test "fails with EACCES when making a MAP_SHARED mapping of a read-only fd writa
         @intCast(fd),
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(map_ret));
+    try utest.expectSuccess(map_ret);
     defer _ = linux.munmap(@ptrFromInt(map_ret), len);
 
     const prot_ret = linux.mprotect(

@@ -8,7 +8,7 @@ test "syscall: utimensat" {
         null,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 test "utimensat sets the timestamps of a path" {
@@ -20,9 +20,7 @@ test "utimensat sets the timestamps of a path" {
         .{ .sec = 12, .nsec = 340 },
         .{ .sec = 56, .nsec = 780 },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(linux.AT.FDCWD, filename, &times, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(linux.AT.FDCWD, filename, &times, 0));
 
     const sx = try statxFd(fd);
     try testing.expectEqual(@as(i64, 12), sx.atime.sec);
@@ -40,9 +38,7 @@ test "utimensat honors UTIME_NOW and UTIME_OMIT" {
         .{ .sec = 100, .nsec = 0 },
         .{ .sec = 200, .nsec = 0 },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(fd, null, &base, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(fd, null, &base, 0));
 
     var t0: linux.timespec = undefined;
     _ = utest.time.clockGetTime(utest.time.CLOCK_REALTIME, &t0);
@@ -52,9 +48,7 @@ test "utimensat honors UTIME_NOW and UTIME_OMIT" {
         .{ .sec = 0, .nsec = UTIME_NOW },
         .{ .sec = 0, .nsec = UTIME_OMIT },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(fd, null, &upd, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(fd, null, &upd, 0));
 
     var t1: linux.timespec = undefined;
     _ = utest.time.clockGetTime(utest.time.CLOCK_REALTIME, &t1);
@@ -88,7 +82,7 @@ test "utimensat with an unopened dirfd fails with EBADF" {
 
 test "utimensat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     try testing.expectEqual(.NOTDIR, linux.errno(
@@ -106,19 +100,15 @@ test "utimensat resolves relative to a directory fd" {
     );
     defer dir.close(init.io);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(@intCast(dir.handle), "utest", null, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(@intCast(dir.handle), "utest", null, 0));
 }
 
 test "futimens updates an open file descriptor" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(@intCast(fd), null, null, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(@intCast(fd), null, null, 0));
 }
 
 test "utimensat leaves a field unchanged for UTIME_OMIT" {
@@ -130,17 +120,13 @@ test "utimensat leaves a field unchanged for UTIME_OMIT" {
         .{ .sec = 11, .nsec = 0 },
         .{ .sec = 22, .nsec = 0 },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(fd, null, &base, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(fd, null, &base, 0));
 
     const upd = [2]linux.timespec{
         .{ .sec = 33, .nsec = 0 },
         .{ .sec = 0, .nsec = UTIME_OMIT },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(fd, null, &upd, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(fd, null, &upd, 0));
 
     const sx = try statxFd(fd);
     try testing.expectEqual(@as(i64, 33), sx.atime.sec);
@@ -155,9 +141,7 @@ test "utimensat with null times sets both to the current time" {
     var t0: linux.timespec = undefined;
     _ = utest.time.clockGetTime(utest.time.CLOCK_REALTIME, &t0);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(fd, null, null, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(fd, null, null, 0));
 
     var t1: linux.timespec = undefined;
     _ = utest.time.clockGetTime(utest.time.CLOCK_REALTIME, &t1);
@@ -176,15 +160,13 @@ test "write updates the modification time" {
         .{ .sec = 1, .nsec = 0 },
         .{ .sec = 1, .nsec = 0 },
     };
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.utimensat(fd, null, &past, 0),
-    ));
+    try utest.expectSuccess(linux.utimensat(fd, null, &past, 0));
 
     var t0: linux.timespec = undefined;
     _ = utest.time.clockGetTime(utest.time.CLOCK_REALTIME, &t0);
 
     const w = linux.write(fd, "x", 1);
-    try testing.expectEqual(.SUCCESS, linux.errno(w));
+    try utest.expectSuccess(w);
 
     const sx = try statxFd(fd);
     try testing.expect(t0.sec <= sx.mtime.sec);
@@ -212,7 +194,7 @@ fn statxFd(fd: i32) !linux.Statx {
         linux.STATX.BASIC_STATS,
         &sx,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     return sx;
 }
 
@@ -223,7 +205,7 @@ fn makeTempFile(path: [*:0]const u8) !i32 {
         .CREAT = true,
         .TRUNC = true,
     }, 0o644);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     return @intCast(fd);
 }
 

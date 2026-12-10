@@ -1,6 +1,6 @@
 test "syscall: open" {
     const ret = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(@intCast(ret));
 }
 
@@ -44,7 +44,7 @@ test "creating a file after a failed lookup of the same name succeeds" {
     const opened = try std.Io.Dir.openFileAbsolute(init.io, path, .{});
     opened.close(init.io);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.unlink(path)));
+    try utest.expectSuccess(linux.unlink(path));
     try testing.expectEqual(.NOENT, linux.errno(linux.open(path, .{}, 0)));
 }
 
@@ -76,7 +76,7 @@ test "syscall: openat" {
         .{},
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(@intCast(ret));
 }
 
@@ -118,7 +118,7 @@ test "openat with an unopened dirfd fails with EBADF" {
 
 test "openat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.openat(@intCast(fd), "somefile", .{}, 0);
@@ -164,7 +164,7 @@ test "openat with O_DIRECTORY on a directory succeeds" {
         .{ .DIRECTORY = true },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(@intCast(ret));
 }
 
@@ -317,13 +317,11 @@ test "O_APPEND write always appends to the end of the file" {
         .{ .ACCMODE = .WRONLY, .APPEND = true },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     // Seek back to the beginning.
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.lseek(@intCast(fd), 0, linux.SEEK.SET),
-    ));
+    try utest.expectSuccess(linux.lseek(@intCast(fd), 0, linux.SEEK.SET));
 
     // Write to the file that should always append to the end.
     const appended = "abc";
@@ -333,13 +331,11 @@ test "O_APPEND write always appends to the end of the file" {
     );
 
     const read_fd = linux.openat(linux.AT.FDCWD, Test.base_dir ++ "/" ++ Test.file_name, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(read_fd));
+    try utest.expectSuccess(read_fd);
     defer _ = linux.close(@intCast(read_fd));
 
     var buf: [13]u8 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.read(@intCast(read_fd), &buf, buf.len),
-    ));
+    try utest.expectSuccess(linux.read(@intCast(read_fd), &buf, buf.len));
     try testing.expectEqualSlices(u8, "0123456789" ++ appended, &buf);
 }
 
@@ -350,12 +346,12 @@ test "openat with O_CLOEXEC sets FD_CLOEXEC on the returned fd" {
         .{ .CLOEXEC = true },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const FD_CLOEXEC = 1;
     const got = linux.fcntl(@intCast(fd), linux.F.GETFD, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
     try testing.expectEqual(FD_CLOEXEC, got);
 }
 
@@ -366,12 +362,12 @@ test "openat with O_NONBLOCK is reflected in F_GETFL" {
         .{ .NONBLOCK = true },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const O_NONBLOCK = 0o4000;
     const got = linux.fcntl(@intCast(fd), linux.F.GETFL, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
     try testing.expect(got & O_NONBLOCK != 0);
 }
 

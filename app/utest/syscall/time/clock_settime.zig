@@ -33,7 +33,7 @@ test "fails with EFAULT for an unmapped buffer" {
 test "fails with EPERM for an unprivileged process" {
     try utest.runChild(struct {
         pub fn lambda() !void {
-            try testing.expectEqual(0, linux.setuid(1000));
+            try utest.expectSuccess(linux.setuid(1000));
 
             var ts: linux.timespec = undefined;
             _ = time.clockGetTime(time.CLOCK_REALTIME, &ts);
@@ -51,13 +51,13 @@ test "sets CLOCK_REALTIME without affecting CLOCK_MONOTONIC" {
 
     // Move the wall clock forward.
     var ts: linux.timespec = .{ .sec = real0.sec + shift, .nsec = real0.nsec };
-    try testing.expectEqual(.SUCCESS, linux.errno(time.clockSetTime(time.CLOCK_REALTIME, &ts)));
+    try utest.expectSuccess(time.clockSetTime(time.CLOCK_REALTIME, &ts));
     const real1 = now(time.CLOCK_REALTIME);
     const mono1 = now(time.CLOCK_MONOTONIC);
 
     // Restore the wall clock.
     ts = .{ .sec = real1.sec - shift + 1, .nsec = real1.nsec };
-    try testing.expectEqual(.SUCCESS, linux.errno(time.clockSetTime(time.CLOCK_REALTIME, &ts)));
+    try utest.expectSuccess(time.clockSetTime(time.CLOCK_REALTIME, &ts));
 
     try testing.expect(real1.sec >= real0.sec + shift);
     try testing.expect(real1.sec <= real0.sec + shift + 1);

@@ -3,18 +3,18 @@
 
 test "syscall: dup" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const dupfd = linux.dup(@intCast(fd));
-    try testing.expectEqual(.SUCCESS, linux.errno(dupfd));
+    try utest.expectSuccess(dupfd);
     defer _ = linux.close(@intCast(dupfd));
     try testing.expect(dupfd != fd);
 
     // Both fds share the same file offset.
     var buf: [4]u8 = undefined;
     const nread = linux.read(@intCast(dupfd), &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(nread));
+    try utest.expectSuccess(nread);
     try testing.expectEqualSlices(u8, std.elf.MAGIC, &buf);
     const pos = linux.lseek(@intCast(fd), 0, linux.SEEK.CUR);
     try testing.expectEqual(@as(usize, 4), pos);
@@ -49,19 +49,19 @@ test "dup2 succeeds and both fds refer to the same file" {
         .{},
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const newfd = 44;
     const ret = linux.dup2(@intCast(fd), newfd);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(newfd, ret);
     defer _ = linux.close(newfd);
 
     // Both fds share the same file offset.
     var buf: [4]u8 = undefined;
     const nread = linux.read(newfd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(nread));
+    try utest.expectSuccess(nread);
     try testing.expectEqualSlices(u8, content[0..4], &buf);
 
     const pos = linux.lseek(@intCast(fd), 0, linux.SEEK.CUR);
@@ -70,11 +70,11 @@ test "dup2 succeeds and both fds refer to the same file" {
 
 test "dup2 with equal oldfd and newfd is a no-op returning newfd" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup2(@intCast(fd), @intCast(fd));
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(fd, ret);
 }
 
@@ -85,7 +85,7 @@ test "dup2 with an unopened oldfd fails with EBADF" {
 
 test "dup2 with a negative newfd fails with EBADF" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup2(@intCast(fd), -1);
@@ -111,26 +111,26 @@ test "dup2 closes an already-open newfd before reuse" {
             .{},
             0,
         );
-        try testing.expectEqual(.SUCCESS, linux.errno(content_fd));
+        try utest.expectSuccess(content_fd);
         defer _ = linux.close(@intCast(content_fd));
 
         const ret = linux.dup2(@intCast(content_fd), newfd);
-        try testing.expectEqual(.SUCCESS, linux.errno(ret));
+        try utest.expectSuccess(ret);
     }
 
     // dup2 onto an already-open newfd must succeed and transparently replace it.
     const elf_fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(elf_fd));
+    try utest.expectSuccess(elf_fd);
     defer _ = linux.close(@intCast(elf_fd));
 
     const ret = linux.dup2(@intCast(elf_fd), newfd);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(newfd);
 
     // newfd must now refer to the ELF file, not the stale content file.
     var buf: [4]u8 = undefined;
     const nread = linux.read(newfd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(nread));
+    try utest.expectSuccess(nread);
     try testing.expectEqualSlices(u8, std.elf.MAGIC, &buf);
 }
 
@@ -153,19 +153,19 @@ test "dup3 succeeds and both fds refer to the same file" {
         .{},
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const newfd = 42;
     const ret = linux.dup3(@intCast(fd), newfd, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(newfd, ret);
     defer _ = linux.close(newfd);
 
     // Both fds share the same file offset.
     var buf: [4]u8 = undefined;
     const nread = linux.read(newfd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(nread));
+    try utest.expectSuccess(nread);
     try testing.expectEqualSlices(u8, content[0..4], &buf);
 
     const pos = linux.lseek(@intCast(fd), 0, linux.SEEK.CUR);
@@ -174,7 +174,7 @@ test "dup3 succeeds and both fds refer to the same file" {
 
 test "dup3 with equal oldfd and newfd fails with EINVAL" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup3(@intCast(fd), @intCast(fd), 0);
@@ -188,7 +188,7 @@ test "dup3 with an unopened oldfd fails with EBADF" {
 
 test "dup3 with a negative newfd fails with EBADF" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup3(@intCast(fd), -1, 0);
@@ -202,7 +202,7 @@ test "dup3 with a negative oldfd fails with EBADF" {
 
 test "dup3 with a newfd beyond the fd table limit fails with EBADF" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup3(@intCast(fd), 1000, 0);
@@ -228,26 +228,26 @@ test "dup3 closes an already-open newfd before reuse" {
             .{},
             0,
         );
-        try testing.expectEqual(.SUCCESS, linux.errno(content_fd));
+        try utest.expectSuccess(content_fd);
         defer _ = linux.close(@intCast(content_fd));
 
         const ret = linux.dup3(@intCast(content_fd), newfd, 0);
-        try testing.expectEqual(.SUCCESS, linux.errno(ret));
+        try utest.expectSuccess(ret);
     }
 
     // dup3 onto an already-open newfd must succeed and transparently replace it.
     const elf_fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(elf_fd));
+    try utest.expectSuccess(elf_fd);
     defer _ = linux.close(@intCast(elf_fd));
 
     const ret = linux.dup3(@intCast(elf_fd), newfd, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.close(newfd);
 
     // newfd must now refer to the ELF file, not the stale content file.
     var buf: [4]u8 = undefined;
     const nread = linux.read(newfd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(nread));
+    try utest.expectSuccess(nread);
     try testing.expectEqualSlices(u8, std.elf.MAGIC, &buf);
 }
 

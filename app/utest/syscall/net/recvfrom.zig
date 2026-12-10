@@ -25,7 +25,7 @@ test "sendto an explicit destination on an unconnected UDP socket" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     // Send a DNS query to the fake DNS server and receive a response.
@@ -41,7 +41,7 @@ test "sendto an explicit destination on an unconnected UDP socket" {
         @ptrCast(&dest),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(sent));
+    try utest.expectSuccess(sent);
     try testing.expectEqual(query.len, sent);
 
     // Receive from the server.
@@ -56,7 +56,7 @@ test "sendto an explicit destination on an unconnected UDP socket" {
         @ptrCast(&from),
         &fromlen,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
 
     // Check if the sender's address matches the destination we sent to.
     try testing.expectEqual(linux.AF.INET, from.family);
@@ -78,7 +78,7 @@ test "recvmsg receives a datagram and fills in the sender's address" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     // Connect to the server.
@@ -91,7 +91,7 @@ test "recvmsg receives a datagram and fills in the sender's address" {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(cret));
+    try utest.expectSuccess(cret);
 
     // Send a datagram to the server.
     const sent = linux.sendto(
@@ -102,7 +102,7 @@ test "recvmsg receives a datagram and fills in the sender's address" {
         null,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(sent));
+    try utest.expectSuccess(sent);
 
     // Receive from the server.
     var rbuf: [256]u8 = undefined;
@@ -118,7 +118,7 @@ test "recvmsg receives a datagram and fills in the sender's address" {
         .flags = 0,
     };
     const got = linux.recvmsg(@intCast(fd), &msg, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(got));
+    try utest.expectSuccess(got);
 
     try testing.expectEqual(@sizeOf(linux.sockaddr.in), msg.namelen);
     try testing.expectEqual(linux.AF.INET, from.family);
@@ -139,7 +139,7 @@ test "poll on a UDP socket returns as soon as a datagram arrives" {
         linux.SOCK.DGRAM,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const dest: linux.sockaddr.in = .{

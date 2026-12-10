@@ -12,7 +12,7 @@ test "sequential write/read latency" {
         .{ .ACCMODE = .RDWR, .CREAT = true, .TRUNC = true },
         0o644,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.unlinkat(linux.AT.FDCWD, path, 0);
     defer _ = linux.close(@intCast(fd));
 
@@ -65,11 +65,11 @@ test "large directory lookup" {
     // Create benchmark root directory.
     const root = "/bench";
     _ = linux.unlinkat(linux.AT.FDCWD, root, linux.AT.REMOVEDIR);
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.mkdirat(
+    try utest.expectSuccess(linux.mkdirat(
         linux.AT.FDCWD,
         root,
         0o755,
-    )));
+    ));
     defer _ = linux.unlinkat(linux.AT.FDCWD, root, linux.AT.REMOVEDIR);
 
     var dir = try std.Io.Dir.openDirAbsolute(init.io, root, .{});
@@ -111,7 +111,7 @@ test "large directory lookup" {
                 lookupName(&nbuf, k * count / probes),
                 &statbuf,
             );
-            try testing.expectEqual(.SUCCESS, linux.errno(ret));
+            try utest.expectSuccess(ret);
         }
         const pos_end = now();
 
@@ -146,7 +146,7 @@ test "large directory lookup" {
         const gd_start = now();
         while (true) {
             const n = linux.getdents64(@intCast(iter.handle), &dbuf, dbuf.len);
-            try testing.expectEqual(.SUCCESS, linux.errno(n));
+            try utest.expectSuccess(n);
             if (n == 0) break;
             var off: usize = 0;
             while (off < n) {
@@ -207,7 +207,7 @@ fn statAt(dirfd: i32, name: [*:0]const u8, buf: []u8) usize {
 fn now() u64 {
     var ts: linux.timespec = undefined;
     const ret = time.clockGetTime(time.CLOCK_MONOTONIC, &ts);
-    testing.expectEqual(.SUCCESS, linux.errno(ret)) catch unreachable;
+    utest.expectSuccess(ret) catch unreachable;
     return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
 }
 

@@ -17,12 +17,12 @@ test "blocks until an signal from other process is delivered" {
 
     // Block SIGALRM.
     var blockset: u64 = signal.sigBit(.ALRM);
-    try testing.expectEqual(.SUCCESS, linux.errno(signal.sigProcMask(
+    try utest.expectSuccess(signal.sigProcMask(
         signal.SIG_BLOCK,
         &blockset,
         null,
         signal.mask_size,
-    )));
+    ));
     defer _ = signal.sigProcMask(
         signal.SIG_UNBLOCK,
         &blockset,
@@ -85,12 +85,12 @@ test "waked up only by unblocked signal" {
 
     // Block SIGUSR1 and SIGALRM.
     var blockset: u64 = signal.sigBit(.USR1) | signal.sigBit(.ALRM);
-    try testing.expectEqual(.SUCCESS, linux.errno(signal.sigProcMask(
+    try utest.expectSuccess(signal.sigProcMask(
         signal.SIG_BLOCK,
         &blockset,
         null,
         signal.mask_size,
-    )));
+    ));
     defer _ = signal.sigProcMask(
         signal.SIG_UNBLOCK,
         &blockset,
@@ -99,10 +99,10 @@ test "waked up only by unblocked signal" {
     );
 
     // Signal SIGUSR1 first to myself.
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.kill(
+    try utest.expectSuccess(linux.kill(
         parent_pid,
         .USR1,
-    )));
+    ));
 
     // Spawn a child process that sends SIGALRM to the parent.
     const ret = linux.fork();

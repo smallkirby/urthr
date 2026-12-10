@@ -90,9 +90,7 @@ test "process blocked in /dev/console read is terminated by SIGTERM" {
     try std.testing.expect(child > 0);
 
     utest.sleepMs(50);
-    try std.testing.expectEqual(.SUCCESS, linux.errno(
-        linux.kill(child, .TERM),
-    ));
+    try utest.expectSuccess(linux.kill(child, .TERM));
     try utest.expectWaitChildSignaled(child, .TERM);
 }
 

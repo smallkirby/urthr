@@ -105,7 +105,7 @@ test "clone without CLONE_FS does not share umask with the parent" {
 
 test "clone with CLONE_FILES shares the fd table with the parent" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
 
     // Close the fd in the child.
     const ret = linux.syscall5(.clone, linux.CLONE.FILES, 0, 0, 0, 0);
@@ -121,7 +121,7 @@ test "clone with CLONE_FILES shares the fd table with the parent" {
 
 test "clone without CLONE_FILES does not share the fd table with the parent" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     // Close the fd in the child.
@@ -133,7 +133,7 @@ test "clone without CLONE_FILES does not share the fd table with the parent" {
     try utest.expectWaitChild(@intCast(ret), 0);
 
     // The fd remains open in the parent.
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.close(@intCast(fd))));
+    try utest.expectSuccess(linux.close(@intCast(fd)));
 }
 
 // =============================================================
@@ -142,13 +142,13 @@ test "clone without CLONE_FILES does not share the fd table with the parent" {
 
 fn getcwd(buf: []u8) ![:0]const u8 {
     const rc = linux.getcwd(buf.ptr, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(rc));
+    try utest.expectSuccess(rc);
     return buf[0..std.mem.span(@as([*:0]u8, @ptrCast(buf.ptr))).len :0];
 }
 
 fn chdir(path: [:0]const u8) !void {
     const rc = linux.chdir(path.ptr);
-    try testing.expectEqual(.SUCCESS, linux.errno(rc));
+    try utest.expectSuccess(rc);
 }
 
 fn umask(mask: usize) usize {

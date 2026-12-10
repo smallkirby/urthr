@@ -35,9 +35,7 @@ test "SHUT_WR delivers EOF to the peer while the socket can still receive" {
     defer closePair(sv);
 
     try expectSend(sv[0], "request");
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(sv[0], linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(sv[0], linux.SHUT.WR));
 
     try expectRecv(sv[1], "request");
     var buf: [8]u8 = undefined;
@@ -101,9 +99,7 @@ test "getsockname reports AF_UNIX" {
 
     var addr: linux.sockaddr.storage = undefined;
     var len: linux.socklen_t = @sizeOf(linux.sockaddr.storage);
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.getsockname(sv[0], @ptrCast(&addr), &len),
-    ));
+    try utest.expectSuccess(linux.getsockname(sv[0], @ptrCast(&addr), &len));
     try testing.expectEqual(linux.AF.UNIX, addr.family);
 }
 
@@ -156,9 +152,7 @@ test "blocking write completes after the peer reads" {
     // Blocks and waked by the peer read.
     try testing.expectEqual(total, linux.write(sv[1], data.ptr, data.len));
     // Terminate peer's reception.
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.shutdown(sv[1], linux.SHUT.WR),
-    ));
+    try utest.expectSuccess(linux.shutdown(sv[1], linux.SHUT.WR));
     try utest.expectWaitChild(@intCast(pid), 0);
 }
 
@@ -169,9 +163,7 @@ test "blocking write completes after the peer reads" {
 /// Create a connected Unix domain stream socket pair.
 fn newPair(flags: u32) ![2]i32 {
     var sv: [2]i32 = undefined;
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | flags, 0, &sv),
-    ));
+    try utest.expectSuccess(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | flags, 0, &sv));
     return sv;
 }
 
@@ -190,7 +182,7 @@ fn expectSend(fd: i32, data: []const u8) !void {
 fn expectRecv(fd: i32, expected: []const u8) !void {
     var buf: [64]u8 = undefined;
     const ret = linux.read(fd, &buf, buf.len);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqualStrings(expected, buf[0..ret]);
 }
 

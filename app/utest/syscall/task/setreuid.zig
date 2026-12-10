@@ -8,7 +8,7 @@ test "setreuid drops privilege and blocks escalation" {
             var suid: linux.uid_t = undefined;
 
             // Drop privilege.
-            try testing.expectEqual(0, linux.setreuid(
+            try utest.expectSuccess(linux.setreuid(
                 1000,
                 1000,
             ));

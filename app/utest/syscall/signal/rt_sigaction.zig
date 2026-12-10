@@ -81,7 +81,7 @@ test "can query the current action without changing it" {
         &old,
         signal.mask_size,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 // =============================================================

@@ -11,7 +11,7 @@ test "syscall: preadv at offset 0" {
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.preadv(@intCast(file.handle), &iov, iov.len, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqualSlices(u8, std.elf.MAGIC, &buf);
 }
 
@@ -43,7 +43,7 @@ test "from a write-only-opened file fails with EBADF" {
         .{ .ACCMODE = .WRONLY },
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [4]u8 = undefined;
@@ -68,13 +68,13 @@ test "at a nonzero offset reads without moving the file offset" {
         .{},
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.preadv(@intCast(fd), &iov, iov.len, 4);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(buf.len, ret);
     try testing.expectEqualSlices(u8, "4567", &buf);
 

@@ -7,7 +7,7 @@ test "syscall: fchown" {
     defer file.close(init.io);
 
     const ret = linux.fchown(@intCast(file.handle), 42, 43);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const stat = try fstat(file.handle);
     try testing.expectEqual(42, stat.st_uid);
@@ -22,12 +22,8 @@ test "fchown with owner or group set to -1 leaves that ID unchanged" {
     defer t.deleteFile();
     defer file.close(init.io);
 
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.fchown(@intCast(file.handle), 42, 43),
-    ));
-    try testing.expectEqual(.SUCCESS, linux.errno(
-        linux.fchown(@intCast(file.handle), @bitCast(@as(i32, -1)), @bitCast(@as(i32, -1))),
-    ));
+    try utest.expectSuccess(linux.fchown(@intCast(file.handle), 42, 43));
+    try utest.expectSuccess(linux.fchown(@intCast(file.handle), @bitCast(@as(i32, -1)), @bitCast(@as(i32, -1))));
 
     const stat = try fstat(file.handle);
     try testing.expectEqual(42, stat.st_uid);
@@ -57,7 +53,7 @@ test "syscall: fchownat" {
         43,
         0,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const stat = try fstat(file.handle);
     try testing.expectEqual(42, stat.st_uid);
@@ -87,7 +83,7 @@ test "fchownat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
 
 test "fchownat with a regular-file fd as dirfd fails with ENOTDIR" {
     const fd = linux.open(utest.myname, .{}, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(fd));
+    try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.fchownat(@intCast(fd), "somefile", 0, 0, 0);
@@ -105,7 +101,7 @@ test "fchownat resolves relative to a directory fd" {
     defer dir.close(init.io);
 
     const ret = linux.fchownat(@intCast(dir.handle), "utest", 42, 43, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 }
 
 // =============================================================
@@ -120,7 +116,7 @@ test "syscall: chown" {
     defer file.close(init.io);
 
     const ret = linux.chown(Test.base_dir ++ "/" ++ Test.file_name, 42, 43);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const stat = try fstat(file.handle);
     try testing.expectEqual(42, stat.st_uid);
@@ -141,7 +137,7 @@ test "syscall: lchown" {
     defer file.close(init.io);
 
     const ret = linux.lchown(Test.base_dir ++ "/" ++ Test.file_name, 42, 43);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     const stat = try fstat(file.handle);
     try testing.expectEqual(42, stat.st_uid);

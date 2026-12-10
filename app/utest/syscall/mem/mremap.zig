@@ -5,7 +5,7 @@ test "fails with EINVAL for an unaligned address" {
 
 test "fails with EINVAL when new length is zero" {
     const addr = mem.mmap(0, page, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page);
 
     const ret = linux.mremap(@ptrFromInt(addr), page, 0, .{}, null);
@@ -14,7 +14,7 @@ test "fails with EINVAL when new length is zero" {
 
 test "fails with EFAULT for an unmapped range" {
     const addr = mem.mmap(0, page, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     _ = linux.munmap(@ptrFromInt(addr), page);
 
     const ret = linux.mremap(@ptrFromInt(addr), page, page * 2, .{
@@ -25,25 +25,25 @@ test "fails with EFAULT for an unmapped range" {
 
 test "shrinks a mapping in place" {
     const addr = mem.mmap(0, page * 2, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page);
     bytes(addr, page)[0] = 0xFF;
 
     const ret = linux.mremap(@ptrFromInt(addr), page * 2, page, .{}, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(addr, ret);
     try testing.expectEqual(0xFF, bytes(addr, page)[0]);
 }
 
 test "grows a mapping and preserves contents" {
     const addr = mem.mmap(0, page, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     bytes(addr, page)[0] = 0xBB;
 
     const ret = linux.mremap(@ptrFromInt(addr), page, page * 4, .{
         .MAYMOVE = true,
     }, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), page * 4);
 
     const new = bytes(ret, page * 4);
@@ -55,14 +55,14 @@ test "grows a mapping and preserves contents" {
 
 test "moves a mapping when the adjacent range is occupied" {
     const addr = mem.mmap(0, page * 2, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page * 2);
     bytes(addr, page)[0] = 0xBB;
 
     // VMA0: P0, P1
 
     const blocker = mem.mmap(addr + page, page, rw, anon | mem.MAP_FIXED);
-    try testing.expectEqual(.SUCCESS, linux.errno(blocker));
+    try utest.expectSuccess(blocker);
     try testing.expectEqual(addr + page, blocker);
 
     // VMA0: P0
@@ -71,7 +71,7 @@ test "moves a mapping when the adjacent range is occupied" {
     const ret = linux.mremap(@ptrFromInt(addr), page, page * 3, .{
         .MAYMOVE = true,
     }, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), page * 3);
 
     // VMA1: P1
@@ -83,10 +83,10 @@ test "moves a mapping when the adjacent range is occupied" {
 
 test "fails with ENOMEM when it can't grow in place without MAYMOVE" {
     const addr = mem.mmap(0, page * 2, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page * 2);
     const blocker = mem.mmap(addr + page, page, rw, anon | mem.MAP_FIXED);
-    try testing.expectEqual(.SUCCESS, linux.errno(blocker));
+    try utest.expectSuccess(blocker);
 
     const ret = linux.mremap(@ptrFromInt(addr), page, page * 2, .{}, null);
     try testing.expectEqual(.NOMEM, linux.errno(ret));
@@ -94,7 +94,7 @@ test "fails with ENOMEM when it can't grow in place without MAYMOVE" {
 
 test "fails with EINVAL for FIXED or DONTUNMAP without MAYMOVE" {
     const addr = mem.mmap(0, page * 4, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page * 4);
 
     const fixed = linux.mremap(@ptrFromInt(addr), page, page, .{
@@ -109,7 +109,7 @@ test "fails with EINVAL for FIXED or DONTUNMAP without MAYMOVE" {
 
 test "fails with EINVAL when FIXED destination overlaps the old range" {
     const addr = mem.mmap(0, page * 4, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page * 4);
 
     const ret = linux.mremap(@ptrFromInt(addr), page * 2, page * 2, .{
@@ -121,7 +121,7 @@ test "fails with EINVAL when FIXED destination overlaps the old range" {
 
 test "moves a mapping to the FIXED address and replaces the existing mapping" {
     const addr = mem.mmap(0, page * 4, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page * 4);
     bytes(addr, page)[0] = 0xBB;
     bytes(addr + page * 2, page)[0] = 0xCC;
@@ -131,7 +131,7 @@ test "moves a mapping to the FIXED address and replaces the existing mapping" {
         .MAYMOVE = true,
         .FIXED = true,
     }, @ptrFromInt(addr + page * 2));
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(addr + page * 2, ret);
     try testing.expectEqual(0xBB, bytes(ret, page)[0]);
 
@@ -144,7 +144,7 @@ test "moves a mapping to the FIXED address and replaces the existing mapping" {
 
 test "moves and grows a mapping to the FIXED address" {
     const addr = mem.mmap(0, page * 8, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page * 8);
     bytes(addr, page)[0] = 0xBB;
 
@@ -152,7 +152,7 @@ test "moves and grows a mapping to the FIXED address" {
         .MAYMOVE = true,
         .FIXED = true,
     }, @ptrFromInt(addr + page * 4));
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     try testing.expectEqual(addr + page * 4, ret);
     try testing.expectEqual(0xBB, bytes(ret, page)[0]);
     bytes(ret, page * 3)[page * 3 - 1] = 1;
@@ -160,7 +160,7 @@ test "moves and grows a mapping to the FIXED address" {
 
 test "fails with EINVAL for DONTUNMAP with different sizes" {
     const addr = mem.mmap(0, page * 2, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page * 2);
 
     const ret = linux.mremap(@ptrFromInt(addr), page, page * 2, .{
@@ -172,7 +172,7 @@ test "fails with EINVAL for DONTUNMAP with different sizes" {
 
 test "keeps the old range mapped with DONTUNMAP" {
     const addr = mem.mmap(0, page, rw, anon);
-    try testing.expectEqual(.SUCCESS, linux.errno(addr));
+    try utest.expectSuccess(addr);
     defer _ = linux.munmap(@ptrFromInt(addr), page);
     bytes(addr, page)[0] = 0xBB;
 
@@ -180,7 +180,7 @@ test "keeps the old range mapped with DONTUNMAP" {
         .MAYMOVE = true,
         .DONTUNMAP = true,
     }, null);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.munmap(@ptrFromInt(ret), page);
 
     try testing.expect(ret != addr);

@@ -24,7 +24,7 @@ test "renameat moves a file to a new name in the same directory" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_file2,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file2, 0);
 
     const dir = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
@@ -50,7 +50,7 @@ test "renameat from a long name" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_file1,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file1, 0);
 
     var buf: [32]u8 = undefined;
@@ -72,7 +72,7 @@ test "renameat to a long name" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_lfn,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_lfn, 0);
 
     const dir = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
@@ -100,7 +100,7 @@ test "renameat from and to long names" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_dst,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_dst, 0);
 
     const dir = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
@@ -126,7 +126,7 @@ test "renameat replaces an existing destination file" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_file2,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file2, 0);
 
     const dir = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
@@ -155,7 +155,7 @@ test "renameat to a name that was looked up as missing before" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_file2,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file2, 0);
 
     var buf: [32]u8 = undefined;
@@ -167,7 +167,7 @@ test "renameat to a name that was looked up as missing before" {
 test "renameat a directory to a name that was looked up as missing before" {
     const init = utest.getInit();
 
-    try testing.expectEqual(.SUCCESS, linux.errno(linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ name_dir1, 0o755)));
+    try utest.expectSuccess(linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ name_dir1, 0o755));
     defer _ = linux.rmdir(Test.base_dir ++ name_dir1);
     try createWith(init, name_dir1 ++ "/" ++ name_file1, content_a);
 
@@ -180,7 +180,7 @@ test "renameat a directory to a name that was looked up as missing before" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_dir2,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.rmdir(Test.base_dir ++ name_dir2);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_dir2 ++ "/" ++ name_file1, 0);
 
@@ -200,7 +200,7 @@ test "renameat onto itself is a no-op and succeeds" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_file1,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
 
     var buf: [32]u8 = undefined;
     const read = try readAll(init, name_file1, &buf);
@@ -211,7 +211,7 @@ test "renameat can rename a directory" {
     const init = utest.getInit();
 
     const mkret = linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ name_dir1, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkret));
+    try utest.expectSuccess(mkret);
 
     const ret = linux.renameat(
         linux.AT.FDCWD,
@@ -219,7 +219,7 @@ test "renameat can rename a directory" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_dir2,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.rmdir(Test.base_dir ++ name_dir2);
 
     const dir = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
@@ -235,17 +235,17 @@ test "renameat can rename a directory" {
 
 test "renameat rejects moving a directory into its own subdirectory" {
     const mkret = linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ name_dir1, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkret));
+    try utest.expectSuccess(mkret);
 
     const parent_fd = linux.open(Test.base_dir ++ name_dir1, .{ .DIRECTORY = true }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(parent_fd));
+    try utest.expectSuccess(parent_fd);
     defer _ = linux.close(@intCast(parent_fd));
 
     const subret = linux.mkdirat(@intCast(parent_fd), name_subdir1, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(subret));
+    try utest.expectSuccess(subret);
 
     const sub_fd = linux.openat(@intCast(parent_fd), name_subdir1, .{ .DIRECTORY = true }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(sub_fd));
+    try utest.expectSuccess(sub_fd);
     defer _ = linux.close(@intCast(sub_fd));
 
     const ret = linux.renameat(
@@ -258,9 +258,9 @@ test "renameat rejects moving a directory into its own subdirectory" {
 
     // cleanup
     const rmsub = linux.unlinkat(@intCast(parent_fd), name_subdir1, linux.AT.REMOVEDIR);
-    try testing.expectEqual(.SUCCESS, linux.errno(rmsub));
+    try utest.expectSuccess(rmsub);
     const rmdir_ret = linux.rmdir(Test.base_dir ++ name_dir1);
-    try testing.expectEqual(.SUCCESS, linux.errno(rmdir_ret));
+    try utest.expectSuccess(rmdir_ret);
 }
 
 test "renameat fails with EISDIR when the destination is a directory while the source is not" {
@@ -269,7 +269,7 @@ test "renameat fails with EISDIR when the destination is a directory while the s
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file1, 0);
 
     const mkret = linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ name_dir2, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkret));
+    try utest.expectSuccess(mkret);
     defer _ = linux.rmdir(Test.base_dir ++ name_dir2);
 
     const ret = linux.renameat(
@@ -287,7 +287,7 @@ test "renameat fails with ENOTDIR when the source is a directory while the desti
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file1, 0);
 
     const mkret = linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ name_dir2, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(mkret));
+    try utest.expectSuccess(mkret);
     defer _ = linux.rmdir(Test.base_dir ++ name_dir2);
 
     const ret = linux.renameat(
@@ -312,7 +312,7 @@ test "renameat resolves relative to directory fds" {
         @intCast(dir.handle),
         name_file2,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file2, 0);
 
     var buf: [32]u8 = undefined;
@@ -364,7 +364,7 @@ test "renameat2 with RENAME_NOREPLACE fails with EEXIST when the destination exi
         defer _ = linux.unlinkat(linux.AT.FDCWD, dirname ++ "/" ++ name_nested_file2, 0);
 
         const root_fd = linux.open(Test.base_dir, .{ .DIRECTORY = true }, 0);
-        try testing.expectEqual(.SUCCESS, linux.errno(root_fd));
+        try utest.expectSuccess(root_fd);
         defer _ = linux.close(@intCast(root_fd));
 
         const ret = linux.renameat2(
@@ -383,7 +383,7 @@ test "rename moves a file" {
     try createWith(init, name_file1, content_a);
 
     const ret = linux.rename(Test.base_dir ++ name_file1, Test.base_dir ++ name_file2);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file2, 0);
 
     var buf: [32]u8 = undefined;
@@ -395,12 +395,12 @@ test "renameat resolves a multi-component relative path" {
     const init = utest.getInit();
 
     var ret = linux.mkdirat(linux.AT.FDCWD, Test.base_dir ++ name_nested_dir, 0o755);
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.rmdir(Test.base_dir ++ name_nested_dir);
     try createWith(init, name_nested_dir ++ "/" ++ name_nested_file1, content_a);
 
     const root_fd = linux.open(Test.base_dir, .{ .DIRECTORY = true }, 0);
-    try testing.expectEqual(.SUCCESS, linux.errno(root_fd));
+    try utest.expectSuccess(root_fd);
     defer _ = linux.close(@intCast(root_fd));
 
     ret = linux.renameat(
@@ -409,7 +409,7 @@ test "renameat resolves a multi-component relative path" {
         @intCast(root_fd),
         name_nested_dir ++ "/" ++ name_nested_file2,
     );
-    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    try utest.expectSuccess(ret);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_nested_dir ++ "/" ++ name_nested_file2, 0);
 
     var buf: [32]u8 = undefined;
