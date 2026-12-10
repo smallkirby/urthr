@@ -228,12 +228,12 @@ pub const Cache = struct {
                 while (cur) |d| : (cur = d.parent) {
                     if (d == root) {
                         try keys.append(allocator, kv.key_ptr.*);
-                        try removed.ensureUnusedCapacity(allocator, 1);
                         break;
                     }
                 }
             }
             // Delete all collected keys from the map.
+            try removed.ensureUnusedCapacity(allocator, keys.items.len);
             for (keys.items) |key| {
                 const kv = self._map.fetchRemove(key) orelse continue;
                 removed.appendAssumeCapacity(kv.value);
