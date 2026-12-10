@@ -25,7 +25,7 @@ const Socket = struct {
     /// Connected peer, or null after the peer is released.
     peer: ?*Socket = null,
     /// Data sent by the peer and not received yet.
-    rx: Ring,
+    rx: RingBuffer(u8, null),
     /// Receiving side has been shut down.
     rcv_shutdown: bool = false,
     /// Sending side has been shut down.
@@ -41,9 +41,9 @@ const Socket = struct {
         const allocator = urd.mem.bin;
         const sock = try allocator.create(Socket);
         errdefer allocator.destroy(sock);
-        sock.* = .{ .rx = .{
-            .data = try allocator.alloc(u8, buf_size),
-        } };
+        sock.* = .{
+            .rx = .init(try allocator.alloc(u8, buf_size)),
+        };
 
         return sock;
     }
@@ -88,46 +88,6 @@ pub fn openPair() net.Error![2]usize {
     return .{ @intFromPtr(a), @intFromPtr(b) };
 }
 
-/// Ring buffer.
-const Ring = struct {
-    /// Backing storage.
-    data: []u8,
-    /// Index of the next byte to read.
-    head: usize = 0,
-    /// Number of bytes buffered.
-    len: usize = 0,
-
-    /// Copy bytes from the ring to the buffer.
-    fn read(self: *Ring, out: []u8) usize {
-        const n = @min(out.len, self.len);
-        const first = @min(n, self.data.len - self.head);
-        @memcpy(out[0..first], self.data[self.head..][0..first]);
-        @memcpy(out[first..n], self.data[0 .. n - first]);
-        self.head = (self.head +% n) % self.data.len;
-        self.len -= n;
-        return n;
-    }
-
-    /// Copy bytes into the ring.
-    ///
-    /// If the ring is full, only a portion of the input may be written.
-    /// Returns the number of bytes written.
-    fn write(self: *Ring, in: []const u8) usize {
-        const n = @min(in.len, self.space());
-        const tail = (self.head +% self.len) % self.data.len;
-        const first = @min(n, self.data.len - tail);
-        @memcpy(self.data[tail..][0..first], in[0..first]);
-        @memcpy(self.data[0 .. n - first], in[first..n]);
-        self.len += n;
-        return n;
-    }
-
-    /// Returns the number of bytes available for writing.
-    fn space(self: *const Ring) usize {
-        return self.data.len - self.len;
-    }
-};
-
 // =============================================================
 // Socket API
 // =============================================================
@@ -158,7 +118,7 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
     conn.lock.lock();
     defer conn.lock.unlock();
 
-    while (sock.rx.len == 0) {
+    while (sock.rx.isEmpty()) {
         if (sock.rcv_shutdown) {
             return .{ .len = 0, .from = .unix };
         }
@@ -170,7 +130,7 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
         };
     }
 
-    const n = sock.rx.read(buf);
+    const n = sock.rx.popSlice(buf);
     sock.notify();
     return .{ .len = n, .from = .unix };
 }
@@ -190,7 +150,7 @@ fn sockWrite(desc: usize, buf: []const u8, _: ?fs.SocketFs.Endpoint, nonblock: b
             return if (total != 0) total else fs.Error.BrokenPipe;
         };
 
-        const written = rx.write(buf[total..]);
+        const written = rx.pushSlice(buf[total..]);
         total += written;
 
         if (written != 0) {
@@ -217,8 +177,8 @@ fn sockPoll(desc: usize) fs.PollResult {
     conn.lock.lock();
     defer conn.lock.unlock();
 
-    const readable = sock.rx.len != 0;
-    const writable = if (sock.peer) |p| p.rx.space() != 0 else true;
+    const readable = !sock.rx.isEmpty();
+    const writable = if (sock.peer) |p| !p.rx.isFull() else true;
     return .{
         .events = .{
             .in = sock.rcv_shutdown or readable,
@@ -314,6 +274,7 @@ fn sockGetEndpoint(_: usize, _: fs.SocketFs.Host) fs.Error!fs.SocketFs.Endpoint 
 
 const common = @import("common");
 const rtt = common.rtt;
+const RingBuffer = common.ring.RingBuffer;
 const urd = @import("urthr");
 const fs = urd.fs;
 const net = urd.net;

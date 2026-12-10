@@ -29,11 +29,7 @@ pub const Pty = struct {
     tty: Tty,
 
     /// Buffer of data from the slave to the master.
-    out: [size_out]u8 = undefined,
-    /// Read position of out buffer.
-    out_head: usize = 0,
-    /// Write position of out buffer.
-    out_tail: usize = 0,
+    out: RingBuffer(u8, size_out) = .{},
     /// Event signaled when the master becomes readable or hung up.
     ev_master: Event = .{},
     /// Blocked master readers.
@@ -129,7 +125,7 @@ pub const Pty = struct {
             const need: usize = if (do_post and c == '\n') 2 else 1;
 
             // If the master buffer has insufficient space, wait for writable space.
-            if (size_out - self.masterLen() < need) {
+            if (self.out.space() < need) {
                 self.wakeMaster();
 
                 if (nonblock) {
@@ -143,29 +139,16 @@ pub const Pty = struct {
             }
 
             if (need == 2) {
-                self.pushToMaster('\r');
+                self.out.pushEnsured('\r');
             }
             if (true) {
-                self.pushToMaster(c);
+                self.out.pushEnsured(c);
             }
             done += 1;
         }
         self.wakeMaster();
 
         return done;
-    }
-
-    /// Number of unread bytes in the master's buffer.
-    fn masterLen(self: *const Pty) usize {
-        return self.out_tail - self.out_head;
-    }
-
-    /// Push a byte to the master's buffer.
-    ///
-    /// Caller must ensure that there is enough space.
-    fn pushToMaster(self: *Pty, c: u8) void {
-        self.out[self.out_tail % size_out] = c;
-        self.out_tail += 1;
     }
 
     /// Wake up the readers of the master.
@@ -183,8 +166,7 @@ pub const Pty = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         for (s) |c| {
-            if (self.masterLen() == size_out) break;
-            self.pushToMaster(c);
+            self.out.push(c) catch break;
         }
         self.wakeMaster();
     }
@@ -234,7 +216,7 @@ fn masterRead(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
     const ie = self.lock.lockDisableIrq();
     defer self.lock.unlockRestoreIrq(ie);
 
-    while (self.masterLen() == 0) {
+    while (self.out.isEmpty()) {
         if (self.slave_open and self.slave_count == 0) {
             return fs.Error.IoError;
         }
@@ -246,10 +228,9 @@ fn masterRead(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
         };
     }
 
-    const n = @min(buf.len, self.masterLen());
+    const n = @min(buf.len, self.out.len());
     for (buf[0..n]) |*b| {
-        b.* = self.out[self.out_head % size_out];
-        self.out_head += 1;
+        b.* = self.out.pop().?;
     }
 
     self.cv_write.broadcast();
@@ -295,7 +276,7 @@ fn masterIoctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
         },
         .fionread => {
             const ie = self.lock.lockDisableIrq();
-            const n = self.masterLen();
+            const n = self.out.len();
             self.lock.unlockRestoreIrq(ie);
             urd.uaccess.putUser(i32, arg, @intCast(n)) catch {
                 return fs.Error.InvalidArgument;
@@ -308,7 +289,7 @@ fn masterIoctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
                 // Output of the slave.
                 1 => {
                     const ie = self.lock.lockDisableIrq();
-                    self.out_head = self.out_tail;
+                    self.out.clear();
                     self.lock.unlockRestoreIrq(ie);
                     self.cv_write.broadcast();
                 },
@@ -338,7 +319,7 @@ fn masterPoll(file: *fs.File) fs.Error!fs.PollResult {
 
     return .{
         .events = .{
-            .in = self.masterLen() != 0,
+            .in = !self.out.isEmpty(),
             .out = true,
             .hup = self.slave_open and self.slave_count == 0,
         },
@@ -556,6 +537,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const common = @import("common");
 const rtt = common.rtt;
+const RingBuffer = common.ring.RingBuffer;
 const urd = @import("urthr");
 const fs = urd.fs;
 const sync = urd.sync;

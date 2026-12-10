@@ -476,13 +476,7 @@ const EventQueue = struct {
     const capacity = 32;
 
     /// Ring buffer for events.
-    buf: [capacity]trbs.Trb = std.mem.zeroes([capacity]trbs.Trb),
-    /// Index of the head of the queue.
-    head: usize = 0,
-    /// Index of the tail of the queue.
-    tail: usize = 0,
-    /// Number of events in the queue.
-    count: usize = 0,
+    ring: RingBuffer(trbs.Trb, capacity) = .{},
     /// Spin lock to protect the queue.
     lock: SpinLock = .{},
     /// Wait queue.
@@ -493,15 +487,10 @@ const EventQueue = struct {
         self.lock.lock();
         defer self.lock.unlock();
 
-        if (self.count >= capacity) {
+        self.ring.push(trb) catch {
             log.warn("xHCI event queue overflow, dropping event", .{});
             return;
-        }
-
-        self.buf[self.tail] = trb;
-        self.tail = (self.tail + 1) % capacity;
-        self.count += 1;
-
+        };
         self.cv.signal();
     }
 
@@ -512,15 +501,10 @@ const EventQueue = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        while (self.count == 0) {
+        while (self.ring.isEmpty()) {
             self.cv.wait(&self.lock, .uninterruptible);
         }
-
-        const trb = self.buf[self.head];
-        self.head = (self.head + 1) % capacity;
-        self.count -= 1;
-
-        return trb;
+        return self.ring.pop().?;
     }
 };
 
@@ -618,6 +602,7 @@ const common = @import("common");
 const mmio = common.io.mmio;
 const Arr = common.io.Arr;
 const rtt = common.rtt;
+const RingBuffer = common.ring.RingBuffer;
 const DmaAllocator = common.mem.DmaAllocator;
 const DmaMemory = DmaAllocator.DmaMemory;
 const dd = @import("dd");

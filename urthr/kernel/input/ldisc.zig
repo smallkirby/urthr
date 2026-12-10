@@ -18,13 +18,8 @@ pub const Ldisc = struct {
     line: [size_line_buf]u8 = undefined,
     /// Length in bytes of the current line.
     line_len: usize = 0,
-
     /// Completed lines ready to be consumed by readers.
-    ring: [size_ring]u8 = undefined,
-    /// Read position.
-    r_head: usize = 0,
-    /// Write position.
-    r_tail: usize = 0,
+    ring: RingBuffer(u8, size_ring) = .{},
 
     /// Terminal settings.
     termios: Termios = .default(),
@@ -77,8 +72,7 @@ pub const Ldisc = struct {
         defer self.lock.unlockRestoreIrq(ie);
 
         self.line_len = 0;
-        self.r_head = 0;
-        self.r_tail = 0;
+        self.ring.clear();
         self.termios = .default();
         self.hung_up = false;
     }
@@ -99,7 +93,7 @@ pub const Ldisc = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
         self.line_len = 0;
-        self.r_head = self.r_tail;
+        self.ring.clear();
     }
 
     /// Push a character.
@@ -117,7 +111,7 @@ pub const Ldisc = struct {
                 // Discard the pending input.
                 if (!self.termios.lflag.noflsh) {
                     self.line_len = 0;
-                    self.r_head = self.r_tail;
+                    self.ring.clear();
                 }
                 // Echo control characters prefixed with '^'.
                 if (self.termios.lflag.echo and ch < ' ') {
@@ -132,7 +126,7 @@ pub const Ldisc = struct {
             self.pushCanonical(ch);
         } else {
             // If raw mode, push directly to the ring buffer.
-            self.ringPush(ch);
+            self.ring.push(ch) catch {};
             self.notifyReaders();
         }
 
@@ -153,14 +147,14 @@ pub const Ldisc = struct {
     pub fn available(self: *Ldisc) bool {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
-        return self.r_head != self.r_tail;
+        return !self.ring.isEmpty();
     }
 
     /// Get the number of bytes ready to read.
     pub fn pending(self: *Ldisc) usize {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
-        return self.ringLen();
+        return self.ring.len();
     }
 
     /// Check whether the other end is closed.
@@ -184,25 +178,23 @@ pub const Ldisc = struct {
         else
             @max(1, self.termios.cc[cc.vmin]);
 
-        while (self.ringLen() < min) {
+        while (self.ring.len() < min) {
             if (self.hung_up) {
-                if (self.ringLen() == 0) return 0;
+                if (self.ring.len() == 0) return 0;
                 break;
             }
             if (nonblock) {
-                if (self.ringLen() > 0) break;
+                if (self.ring.len() > 0) break;
                 return Error.WouldBlock;
             }
             self.cv.wait(&self.lock, .interruptible) catch |err| {
-                if (self.ringLen() > 0) break else return err;
+                if (self.ring.len() > 0) break else return err;
             };
         }
 
         var n: usize = 0;
-        while (n < buf.len and self.ringLen() > 0) {
-            buf[n] = self.ring[self.r_head % size_ring];
-            self.r_head += 1;
-            n += 1;
+        while (n < buf.len) : (n += 1) {
+            buf[n] = self.ring.pop() orelse break;
         }
 
         return n;
@@ -250,23 +242,10 @@ pub const Ldisc = struct {
         rtt.expect(self.lock.isLocked());
 
         for (self.line[0..self.line_len]) |c| {
-            self.ringPush(c);
+            self.ring.push(c) catch {};
         }
-        self.ringPush(terminator);
+        self.ring.push(terminator) catch {};
         self.line_len = 0;
-    }
-
-    /// Get the number of bytes currently in the ring buffer.
-    fn ringLen(self: *const Ldisc) usize {
-        return self.r_tail - self.r_head;
-    }
-
-    /// Push a character into the ring buffer, if there is space.
-    fn ringPush(self: *Ldisc, c: u8) void {
-        if (self.ringLen() < size_ring) {
-            self.ring[self.r_tail % size_ring] = c;
-            self.r_tail += 1;
-        }
     }
 
     /// Echo the string to the sink.
@@ -659,6 +638,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 const common = @import("common");
 const rtt = common.rtt;
+const RingBuffer = common.ring.RingBuffer;
 const urd = @import("urthr");
 const console = urd.console;
 const sync = urd.sync;

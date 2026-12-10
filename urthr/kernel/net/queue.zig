@@ -22,14 +22,8 @@ pub const RxQueue = struct {
         handle: usize = 0,
     };
 
-    /// Ring buffer of packet slots.
-    slots: [capacity]Packet = @splat(Packet{}),
-    /// Write index (producer).
-    head: usize = 0,
-    /// Read index (consumer).
-    tail: usize = 0,
-    /// Number of packets currently in the queue.
-    count: usize = 0,
+    /// Ring buffer of RX packets.
+    ring: RingBuffer(Packet, capacity) = .{},
     /// Protecting lock.
     lock: SpinLock = .{},
     /// Condition variable for the consumer thread.
@@ -45,16 +39,11 @@ pub const RxQueue = struct {
         self.lock.lock();
         defer self.lock.unlock();
 
-        if (self.count >= capacity) {
+        self.ring.push(pkt) catch {
             self.drops += 1;
             pkt.device.releaseRxBuf(pkt.handle);
             return Error.Full;
-        }
-
-        self.slots[self.head] = pkt;
-        self.head = (self.head + 1) % capacity;
-        self.count += 1;
-
+        };
         self.cv.signal();
     }
 
@@ -68,11 +57,10 @@ pub const RxQueue = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        while (self.count == 0) {
+        while (self.ring.isEmpty()) {
             self.cv.wait(&self.lock, .uninterruptible);
         }
-
-        return &self.slots[self.tail];
+        return self.ring.frontptr().?;
     }
 
     /// Release a previously dequeued slot.
@@ -85,9 +73,8 @@ pub const RxQueue = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        rtt.expectEqual(pkt, &self.slots[self.tail]);
-        self.tail = (self.tail + 1) % capacity;
-        self.count -= 1;
+        rtt.expectEqual(pkt, self.ring.frontptr().?);
+        self.ring.discardFront();
     }
 };
 
@@ -114,14 +101,8 @@ pub const TxQueue = struct {
         buf: NetBuffer,
     };
 
-    /// Ring buffer of packet slots.
-    slots: [capacity]TxPacket = undefined,
-    /// Write index (producer).
-    head: usize = 0,
-    /// Read index (consumer).
-    tail: usize = 0,
-    /// Number of packets currently in the queue.
-    count: usize = 0,
+    /// Ring buffer of TX packets.
+    ring: RingBuffer(TxPacket, capacity) = .{},
     /// Protecting lock.
     lock: SpinLock = .{},
     /// Condition variable for the TX worker thread.
@@ -140,15 +121,10 @@ pub const TxQueue = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        if (self.count >= capacity) {
+        self.ring.push(pkt) catch {
             self.drops += 1;
             return Error.Full;
-        }
-
-        self.slots[self.head] = pkt;
-        self.head = (self.head + 1) % capacity;
-        self.count += 1;
-
+        };
         self.work_cv.signal();
     }
 
@@ -160,14 +136,10 @@ pub const TxQueue = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        while (self.count >= capacity) {
+        while (self.ring.isFull()) {
             self.space_cv.wait(&self.lock, .uninterruptible);
         }
-
-        self.slots[self.head] = pkt;
-        self.head = (self.head + 1) % capacity;
-        self.count += 1;
-
+        self.ring.pushEnsured(pkt);
         self.work_cv.signal();
     }
 
@@ -179,17 +151,11 @@ pub const TxQueue = struct {
         const ie = self.lock.lockDisableIrq();
         defer self.lock.unlockRestoreIrq(ie);
 
-        while (self.count == 0) {
+        while (self.ring.isEmpty()) {
             self.work_cv.wait(&self.lock, .uninterruptible);
         }
-
-        const pkt = self.slots[self.tail];
-        self.tail = (self.tail + 1) % capacity;
-        self.count -= 1;
-
-        self.space_cv.signal();
-
-        return pkt;
+        defer self.space_cv.signal();
+        return self.ring.pop().?;
     }
 };
 
@@ -199,6 +165,7 @@ pub const TxQueue = struct {
 
 const common = @import("common");
 const rtt = common.rtt;
+const RingBuffer = common.ring.RingBuffer;
 const urd = @import("urthr");
 const SpinLock = urd.sync.SpinLock;
 const CondVar = urd.sync.CondVar;

@@ -8,6 +8,7 @@ pub const mem = @import("common/mem.zig");
 pub const pcpu = @import("common/pcpu.zig");
 pub const perf = @import("common/perf.zig");
 pub const regex = @import("common/regex.zig");
+pub const ring = @import("common/ring.zig");
 pub const rtt = @import("common/rtt.zig");
 pub const typing = @import("common/typing.zig");
 pub const util = @import("common/util.zig");

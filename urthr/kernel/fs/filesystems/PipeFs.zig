@@ -41,12 +41,7 @@ const InodeImpl = struct {
     common: fs.Inode,
 
     /// Ring buffer data.
-    data: [buf_size]u8 = undefined,
-    /// Index of the next byte to read.
-    read_pos: usize = 0,
-    /// Number of bytes currently buffered.
-    buf_len: usize = 0,
-
+    ring: RingBuffer(u8, buf_size) = .{},
     /// Lock protecting all fields below.
     lock: Mutex = .{},
     /// Signaled when data becomes available.
@@ -68,49 +63,6 @@ const InodeImpl = struct {
 
     pub fn from(inode: *fs.Inode) *InodeImpl {
         return @fieldParentPtr("common", inode);
-    }
-
-    /// Copy bytes out of the ring buffer.
-    pub fn read(self: *InodeImpl, out: []u8) usize {
-        rtt.expect(self.lock.isLocked());
-
-        const n = @min(out.len, self.buf_len);
-        const first = @min(n, buf_size - self.read_pos);
-        @memcpy(out[0..first], self.data[self.read_pos..][0..first]);
-        @memcpy(out[first..n], self.data[0 .. n - first]);
-        self.read_pos = (self.read_pos + n) % buf_size;
-        self.buf_len -= n;
-
-        return n;
-    }
-
-    /// Copy bytes into the ring buffer.
-    ///
-    /// If the buffer is full, only a partial write is performed.
-    pub fn write(self: *InodeImpl, data: []const u8) usize {
-        rtt.expect(self.lock.isLocked());
-
-        const space = buf_size - self.buf_len;
-        const n = @min(data.len, space);
-        const write_pos = (self.read_pos + self.buf_len) % buf_size;
-        const first = @min(n, buf_size - write_pos);
-        @memcpy(self.data[write_pos..][0..first], data[0..first]);
-        @memcpy(self.data[0 .. n - first], data[first..n]);
-        self.buf_len += n;
-
-        return n;
-    }
-
-    /// Check if the ring buffer is empty.
-    pub fn isEmpty(self: *InodeImpl) bool {
-        rtt.expect(self.lock.isLocked());
-        return self.buf_len == 0;
-    }
-
-    /// Check if the ring buffer is full.
-    pub fn isFull(self: *InodeImpl) bool {
-        rtt.expect(self.lock.isLocked());
-        return self.buf_len == buf_size;
     }
 };
 
@@ -292,7 +244,7 @@ fn frRead(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
     pipe.lock.lock();
     defer pipe.lock.unlock();
 
-    while (pipe.isEmpty()) {
+    while (pipe.ring.isEmpty()) {
         if (pipe.writers == 0) {
             return 0; // EOF
         }
@@ -304,10 +256,11 @@ fn frRead(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
         };
     }
 
-    const n = pipe.read(buf);
-    pipe.wcv.broadcast();
-    pipe.wpoll.wakeAll();
-    return n;
+    defer {
+        pipe.wcv.broadcast();
+        pipe.wpoll.wakeAll();
+    }
+    return pipe.ring.popSlice(buf);
 }
 
 /// Write to write-end.
@@ -320,7 +273,7 @@ fn frWrite(file: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
     pipe.lock.lock();
     defer pipe.lock.unlock();
 
-    while (pipe.isFull()) {
+    while (pipe.ring.isFull()) {
         if (pipe.readers == 0) {
             signal.push(.pipe);
             return fs.Error.BrokenPipe;
@@ -338,10 +291,11 @@ fn frWrite(file: *fs.File, buf: []const u8, _: usize) fs.Error!usize {
         return fs.Error.BrokenPipe;
     }
 
-    const n = pipe.write(buf);
-    pipe.rcv.broadcast();
-    pipe.rpoll.wakeAll();
-    return n;
+    defer {
+        pipe.rcv.broadcast();
+        pipe.rpoll.wakeAll();
+    }
+    return pipe.ring.pushSlice(buf);
 }
 
 fn fClose(context: *anyopaque, allocator: Allocator) void {
@@ -380,7 +334,7 @@ fn frPoll(file: *fs.File) fs.Error!fs.PollResult {
 
     return .{
         .events = .{
-            .in = pipe.buf_len > 0 or pipe.writers == 0,
+            .in = !pipe.ring.isEmpty() or pipe.writers == 0,
         },
         .wait = &pipe.rpoll,
     };
@@ -396,7 +350,7 @@ fn fwPoll(file: *fs.File) fs.Error!fs.PollResult {
 
     return .{
         .events = .{
-            .out = pipe.buf_len < buf_size and pipe.readers > 0,
+            .out = !pipe.ring.isFull() and pipe.readers > 0,
         },
         .wait = &pipe.wpoll,
     };
@@ -409,7 +363,7 @@ fn fwPoll(file: *fs.File) fs.Error!fs.PollResult {
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const common = @import("common");
-const rtt = common.rtt;
+const RingBuffer = common.ring.RingBuffer;
 const urd = @import("urthr");
 const fs = urd.fs;
 const signal = urd.task.signal;
