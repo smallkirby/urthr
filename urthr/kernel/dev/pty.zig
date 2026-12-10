@@ -9,7 +9,7 @@
 //! Data written to the slave is delivered to the reader of the master.
 
 /// The maximum number of PTY instances.
-const max_ptys = 32;
+const max_ptys = 1024;
 /// Size of the buffer of data from the slave to the master.
 ///
 /// Since data from the master to slave is immediately pushed to line discipline,
@@ -19,8 +19,11 @@ const size_out = 4096;
 /// PTY instance.
 ///
 /// Slave is TTY, but master is not TTY.
+///
+/// Lifetime is managed by the reference count.
+/// The instance is destroyed when the last reference is dropped.
 pub const Pty = struct {
-    /// Index of the PTY.
+    /// Number of the PTY.
     index: u32,
     /// Terminal of the slave side.
     tty: Tty,
@@ -38,10 +41,10 @@ pub const Pty = struct {
     /// Blocked slave writers.
     cv_write: CondVar = .{},
 
-    /// Whether this slot is in use.
-    in_use: bool = false,
+    /// Reference count.
+    refs: std.atomic.Value(usize) = .init(1),
     /// Whether the master is open.
-    master_open: bool = false,
+    master_open: bool = true,
     /// Whether the slave has ever been opened.
     slave_open: bool = false,
     /// The number of open slaves.
@@ -67,12 +70,18 @@ pub const Pty = struct {
             const ie = self.lock.lockDisableIrq();
             defer self.lock.unlockRestoreIrq(ie);
 
-            if (!self.in_use or !self.master_open or self.locked) {
+            if (!self.master_open) {
                 return fs.Error.NotFound;
+            }
+            if (self.locked) {
+                return fs.Error.IoError;
             }
             self.slave_count += 1;
             self.slave_open = true;
         }
+
+        // The slave file holds a reference.
+        _ = self.refs.fetchAdd(1, .monotonic);
 
         // PTY slave is never owned by a process other than a session leader.
         const group = urd.sched.getCurrent().group;
@@ -85,17 +94,19 @@ pub const Pty = struct {
     fn slaveClose(t: *Tty) void {
         const self: *Pty = @fieldParentPtr("tty", t);
 
-        {
+        const last = blk: {
             const ie = self.lock.lockDisableIrq();
             defer self.lock.unlockRestoreIrq(ie);
 
             self.slave_count -= 1;
-            if (self.slave_count != 0) return;
-            self.releaseIfIdle();
+            break :blk self.slave_count == 0;
+        };
+        if (last) {
+            self.cv_read.broadcast();
+            self.ev_master.wakeAll();
         }
 
-        self.cv_read.broadcast();
-        self.ev_master.wakeAll();
+        put(self);
     }
 
     /// Handles a write to the slave file, which is delivered to the master.
@@ -163,19 +174,6 @@ pub const Pty = struct {
         self.ev_master.wakeAll();
     }
 
-    /// Release the slot if neither of the sides is open.
-    fn releaseIfIdle(self: *Pty) void {
-        rtt.expect(self.lock.isLocked());
-
-        if (self.master_open or self.slave_count != 0) {
-            return;
-        }
-
-        self.in_use = false;
-        self.tty.sid = 0;
-        self.tty.fg_pgid = 0;
-    }
-
     /// Echo from the line discipline of the slave to the master.
     ///
     /// Characters are dropped if the buffer is full.
@@ -200,14 +198,11 @@ pub const slave_fops = tty.generate(openSlave);
 
 /// Open the slave side.
 fn openSlave(inode: *fs.Inode, _: Allocator) fs.Error!*anyopaque {
-    const impl = fs.DevFs.InodeImpl.from(inode);
-    const slot: *Slot = @ptrCast(@alignCast(impl.ctx.?));
-    const pty = slot.pty orelse {
+    const index = fs.DevPts.indexOf(inode) orelse {
         return fs.Error.NotFound;
     };
 
-    try pty.tty.ops.open(&pty.tty);
-    return @ptrCast(&pty.tty);
+    return @ptrCast(try openSlaveByIndex(index));
 }
 
 // =============================================================
@@ -367,12 +362,8 @@ fn masterClose(c: *anyopaque, _: Allocator) void {
     self.tty.signalHangup();
     self.cv_write.broadcast();
 
-    // Release the PTY if no slave is attached.
-    {
-        const ie = self.lock.lockDisableIrq();
-        defer self.lock.unlockRestoreIrq(ie);
-        self.releaseIfIdle();
-    }
+    // Drop the reference to the PTY.
+    put(self);
 }
 
 /// Iteration over the master is not supported.
@@ -383,97 +374,150 @@ fn masterIterate(_: *fs.File.Iterator, _: Allocator) fs.Error!?fs.File.IterResul
 // =============================================================
 // PTY management
 
-/// Slot of a PTY.
-///
-/// Slots are registered to devfs at boot.
-///
-/// TODO: should dynamically allocate and register slots.
-pub const Slot = struct {
-    /// Index of the slot.
-    index: u32,
-    /// PTY instance. Allocated when the slot is used for the first time.
-    pty: ?*Pty = null,
-};
+/// Table of PTYs indexed by the PTY number.
+var table: [max_ptys]?*Pty = @splat(null);
+/// Lock protecting the PTY table.
+var table_lock: SpinLock = .{};
 
-/// Mutex serializing the allocation of PTYs.
-var mutex: Mutex = .{};
-/// Slots of PTYs.
-var slots: [max_ptys]Slot = blk: {
-    var list: [max_ptys]Slot = undefined;
-    for (&list, 0..) |*slot, i| slot.* = .{ .index = i };
-    break :blk list;
-};
+/// Open the slave side of the PTY with the given number.
+fn openSlaveByIndex(index: u32) fs.Error!*Tty {
+    const pty = acquire(index) orelse {
+        return fs.Error.NotFound;
+    };
+    defer put(pty);
 
-/// Register the slaves of all slots to devfs.
-///
-/// TODO: should dynamically allocate and register slots.
-pub fn register() fs.Error!void {
-    for (&slots) |*slot| {
-        var buf: [16]u8 = undefined;
-        const path = std.fmt.bufPrint(&buf, "pts/{d}", .{slot.index}) catch unreachable;
-        try urd.dev.register(path, slave_fops, slot);
-    }
+    try pty.tty.ops.open(&pty.tty);
+    return &pty.tty;
 }
 
-/// Find the slave terminal owned by the given session.
+/// Open the slave side of the PTY controlling the given session.
 ///
-/// TODO: should not export.
-pub fn findBySession(sid: u32) ?*Tty {
-    for (&slots) |*slot| {
-        const pty = @atomicLoad(?*Pty, &slot.pty, .acquire) orelse {
-            continue;
-        };
-        if (pty.in_use and pty.tty.sid == sid) {
-            return &pty.tty;
+/// Returns null if there is no such PTY.
+pub fn openSlaveBySession(sid: u32) fs.Error!?*Tty {
+    const pty = findBySession(sid) orelse {
+        return null;
+    };
+    defer put(pty);
+
+    try pty.tty.ops.open(&pty.tty);
+    return &pty.tty;
+}
+
+/// Check if the PTY with the given number exists and its slave is visible.
+pub fn exists(index: u32) bool {
+    if (index >= max_ptys) {
+        return false;
+    }
+
+    const ie = table_lock.lockDisableIrq();
+    defer table_lock.unlockRestoreIrq(ie);
+
+    const pty = table[index] orelse {
+        return false;
+    };
+    return isVisible(pty);
+}
+
+/// Find the smallest number of the existing PTYs where the number >= `min`.
+pub fn nextIndex(min: u32) ?u32 {
+    const ie = table_lock.lockDisableIrq();
+    defer table_lock.unlockRestoreIrq(ie);
+
+    var index = min;
+    while (index < max_ptys) : (index += 1) {
+        const pty = table[index] orelse continue;
+        if (isVisible(pty)) return index;
+    }
+
+    return null;
+}
+
+/// Check if the slave of the PTY is visible.
+///
+/// The slave is visible while the master is open.
+fn isVisible(pty: *Pty) bool {
+    rtt.expect(table_lock.isLocked());
+
+    const ie = pty.lock.lockDisableIrq();
+    defer pty.lock.unlockRestoreIrq(ie);
+
+    return pty.master_open;
+}
+
+/// Get the PTY with the given number.
+///
+/// Caller owns the returned reference.
+fn acquire(index: u32) ?*Pty {
+    if (index >= max_ptys) {
+        return null;
+    }
+
+    const ie = table_lock.lockDisableIrq();
+    defer table_lock.unlockRestoreIrq(ie);
+
+    const pty = table[index] orelse {
+        return null;
+    };
+    return if (tryGet(pty)) pty else null;
+}
+
+/// Find the PTY owned by the given session.
+///
+/// Caller owns the returned reference.
+fn findBySession(sid: u32) ?*Pty {
+    const ie = table_lock.lockDisableIrq();
+    defer table_lock.unlockRestoreIrq(ie);
+
+    for (table) |entry| {
+        const pty = entry orelse continue;
+        if (pty.tty.sid == sid and tryGet(pty)) {
+            return pty;
         }
     }
 
     return null;
 }
 
-/// Allocate a PTY and open its master side.
-fn allocate() fs.Error!*Pty {
-    mutex.lock();
-    defer mutex.unlock();
-
-    for (&slots) |*slot| {
-        const pty = slot.pty orelse try create(slot);
-        const acquired = blk: {
-            const ie = pty.lock.lockDisableIrq();
-            defer pty.lock.unlockRestoreIrq(ie);
-
-            if (pty.in_use) {
-                break :blk false;
-            }
-
-            pty.in_use = true;
-            pty.master_open = true;
-            pty.slave_count = 0;
-            pty.slave_open = false;
-            pty.locked = true;
-            pty.out_head = 0;
-            pty.out_tail = 0;
-            pty.tty.sid = 0;
-            pty.tty.fg_pgid = 0;
-            pty.tty.winsize = .{ .row = 0, .col = 0, .xpixel = 0, .ypixel = 0 };
-            break :blk true;
-        };
-        if (!acquired) {
-            continue;
-        }
-
-        pty.tty.ldisc.reset();
-        return pty;
+/// Take a reference to the PTY.
+///
+/// Returns false if the PTY is no longer referenced and being destroyed.
+fn tryGet(pty: *Pty) bool {
+    var refs = pty.refs.load(.monotonic);
+    while (refs != 0) {
+        refs = pty.refs.cmpxchgWeak(
+            refs,
+            refs + 1,
+            .acquire,
+            .monotonic,
+        ) orelse return true;
     }
 
-    return fs.Error.NoSpace;
+    return false;
 }
 
-/// Create a PTY for the slot.
-fn create(slot: *Slot) fs.Error!*Pty {
+/// Drop a reference to the PTY.
+///
+/// If it was the last reference, destroy the PTY.
+fn put(pty: *Pty) void {
+    if (pty.refs.fetchSub(1, .acq_rel) != 1) {
+        return;
+    }
+
+    {
+        const ie = table_lock.lockDisableIrq();
+        defer table_lock.unlockRestoreIrq(ie);
+        rtt.expect(table[pty.index] == pty);
+        table[pty.index] = null;
+    }
+    urd.mem.bin.destroy(pty);
+}
+
+/// Allocate a PTY with the smallest unused number, and open its master side.
+fn allocate() fs.Error!*Pty {
     const pty = try urd.mem.bin.create(Pty);
+    errdefer urd.mem.bin.destroy(pty);
     pty.* = .{
-        .index = slot.index,
+        .index = 0, // assigned later
         .tty = .{
             .ops = &Pty.slave_ops,
             .ldisc = .{ .echo_sink = .{
@@ -482,9 +526,19 @@ fn create(slot: *Slot) fs.Error!*Pty {
             } },
         },
     };
-    @atomicStore(?*Pty, &slot.pty, pty, .release);
 
-    return pty;
+    const ie = table_lock.lockDisableIrq();
+    defer table_lock.unlockRestoreIrq(ie);
+
+    for (&table, 0..) |*entry, index| {
+        if (entry.* != null) continue;
+
+        pty.index = @intCast(index);
+        entry.* = pty;
+        return pty;
+    }
+
+    return fs.Error.NoSpace;
 }
 
 // =============================================================
@@ -507,7 +561,6 @@ const fs = urd.fs;
 const sync = urd.sync;
 const CondVar = sync.CondVar;
 const Event = sync.Event;
-const Mutex = sync.Mutex;
 const SpinLock = sync.SpinLock;
 const tty = @import("tty.zig");
 const Tty = tty.Tty;

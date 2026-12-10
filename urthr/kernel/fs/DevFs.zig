@@ -60,6 +60,22 @@ pub fn registerDevice(self: *Self, path: []const u8, fops: fs.File.Ops, ctx: ?*a
     }
 }
 
+/// Register an empty directory with the given path.
+///
+/// The path is relative to the root of devfs.
+/// Directories in the path are created if they don't exist.
+pub fn registerDirectory(self: *Self, path: []const u8) fs.Error!void {
+    const ie = self.lock.lockDisableIrq();
+    defer self.lock.unlockRestoreIrq(ie);
+
+    var dir = self.root_inode;
+    var iter = std.mem.splitScalar(u8, path, '/');
+    while (iter.next()) |name| {
+        if (name.len == 0) return fs.Error.InvalidArgument;
+        dir = try self.getOrCreateDirectory(dir, name);
+    }
+}
+
 /// Entries of a directory.
 const Directory = struct {
     /// Entries.

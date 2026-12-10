@@ -108,22 +108,18 @@ pub const Tty = struct {
 /// Open the controlling terminal of the current session.
 fn openCtty(_: *fs.Inode, _: Allocator) fs.Error!*anyopaque {
     const sid = urd.sched.getCurrent().group.getSid();
-    const tty = findBySession(sid) orelse {
-        return fs.Error.NoDevice;
-    };
 
-    try tty.ops.open(tty);
-    return @ptrCast(tty);
-}
-
-/// Find the controlling terminal of the given session.
-fn findBySession(sid: u32) ?*Tty {
     // TODO: should not change behavior depending on TTY kind.
     if (console.console_tty.isOwnedBy(sid)) {
-        return &console.console_tty;
-    } else {
-        return pty.findBySession(sid);
+        const tty = &console.console_tty;
+        try tty.ops.open(tty);
+        return @ptrCast(tty);
     }
+
+    const tty = try pty.openSlaveBySession(sid) orelse {
+        return fs.Error.NoDevice;
+    };
+    return @ptrCast(tty);
 }
 
 // =============================================================

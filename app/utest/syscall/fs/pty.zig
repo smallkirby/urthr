@@ -10,7 +10,7 @@ test "slave is not openable until unlocked" {
     // Cannot open PTS.
     var buf: [32:0]u8 = undefined;
     const path = try std.fmt.bufPrintSentinel(&buf, "/dev/pts/{d}", .{index}, 0);
-    try testing.expectEqual(.NOENT, linux.errno(
+    try testing.expectEqual(.IO, linux.errno(
         linux.open(path, .{ .ACCMODE = .RDWR }, 0),
     ));
 }
@@ -135,7 +135,7 @@ test "reading the slave after the master is closed returns EOF" {
     try testing.expectEqual(0, try readAll(pty.slave, &buf));
 }
 
-test "slot is reusable after both sides are closed" {
+test "PTY number is reusable after both sides are closed" {
     var first: u32 = undefined;
 
     // Open a PTY, get its number, and close it.
@@ -157,6 +157,73 @@ test "slot is reusable after both sides are closed" {
     var buf: [8]u8 = undefined;
     const n = try readAll(pty.slave, &buf);
     try testing.expectEqualStrings("z\n", buf[0..n]);
+}
+
+test "slave is visible in devpts only while the master is open" {
+    // Open a PTY, get its number, and close it.
+    var index: u32 = undefined;
+    {
+        const master = try openMaster();
+        defer _ = linux.close(master);
+        try testing.expectEqual(.SUCCESS, linux.errno(
+            linux.ioctl(master, tiocgptn, @intFromPtr(&index)),
+        ));
+    }
+
+    var buf: [32:0]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&buf, "/dev/pts/{d}", .{index}, 0);
+
+    // The PTS is not visible since the master is closed.
+    try testing.expectEqual(.NOENT, linux.errno(statPath(path)));
+    try testing.expect(!try isListed(index));
+
+    // A new PTY reuses the number and becomes visible.
+    const master = try openMaster();
+    var index2: u32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.ioctl(master, tiocgptn, @intFromPtr(&index2)),
+    ));
+    try testing.expectEqual(index, index2);
+    try testing.expect(try isListed(index));
+
+    // Opening the locked slave fails, but the lookup succeeds.
+    try testing.expectEqual(.IO, linux.errno(statPath(path)));
+    var unlock: i32 = 0;
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.ioctl(master, tiocsptlck, @intFromPtr(&unlock)),
+    ));
+    try testing.expectEqual(.SUCCESS, linux.errno(statPath(path)));
+
+    // Disappears when the master is closed.
+    _ = linux.close(master);
+    try testing.expectEqual(.NOENT, linux.errno(statPath(path)));
+    try testing.expect(!try isListed(index));
+}
+
+test "PTY number is not reused until the slave is closed" {
+    const pty = try Pty.open();
+    defer _ = linux.close(pty.slave);
+
+    var index: u32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.ioctl(pty.master, tiocgptn, @intFromPtr(&index)),
+    ));
+
+    // Close the master.
+    _ = linux.close(pty.master);
+
+    // The number is still occupied by the open slave.
+    const master = try openMaster();
+    defer _ = linux.close(master);
+    var index2: u32 = undefined;
+    try testing.expectEqual(.SUCCESS, linux.errno(
+        linux.ioctl(master, tiocgptn, @intFromPtr(&index2)),
+    ));
+    try testing.expect(index != index2);
+
+    // The slave is hung up.
+    var buf: [8]u8 = undefined;
+    try testing.expectEqual(0, try readAll(pty.slave, &buf));
 }
 
 test "session leader acquires the slave as its controlling terminal" {
@@ -321,6 +388,40 @@ fn openSlave(master: i32) !i32 {
     }, 0);
     try testing.expectEqual(.SUCCESS, linux.errno(fd));
     return @intCast(fd);
+}
+
+/// Get the status of the file.
+fn statPath(path: [:0]const u8) usize {
+    var statxbuf: linux.Statx align(8) = undefined;
+    return linux.statx(linux.AT.FDCWD, path, 0, linux.STATX.BASIC_STATS, &statxbuf);
+}
+
+/// Check if the PTY number is listed in /dev/pts.
+fn isListed(index: u32) !bool {
+    const ret = linux.open("/dev/pts", .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
+    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+    const dir: i32 = @intCast(ret);
+    defer _ = linux.close(dir);
+
+    var want_buf: [16]u8 = undefined;
+    const want = try std.fmt.bufPrint(&want_buf, "{d}", .{index});
+
+    var buf: [1024]u8 align(8) = undefined;
+    while (true) {
+        const n = linux.getdents64(dir, &buf, buf.len);
+        try testing.expectEqual(.SUCCESS, linux.errno(n));
+        if (n == 0) return false;
+
+        var offset: usize = 0;
+        while (offset < n) {
+            const entry: *const linux.dirent64 = @ptrCast(@alignCast(&buf[offset]));
+            const name: [*:0]const u8 = @ptrCast(&buf[offset + @offsetOf(linux.dirent64, "name")]);
+            if (std.mem.eql(u8, std.mem.span(name), want)) {
+                return true;
+            }
+            offset += entry.reclen;
+        }
+    }
 }
 
 /// Read all available data from the fd into the buffer.

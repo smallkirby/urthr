@@ -26,10 +26,12 @@ pub fn sysMount(
     var fsupath: helper.UserPath = .{};
     const fstype = filesystem_type orelse return .err(.inval);
     const fstype_s = fsupath.copyFrom(fstype) orelse return .err(.fault);
-    if (!std.mem.eql(u8, fstype_s, "proc")) {
+    const new_fs = if (std.mem.eql(u8, fstype_s, "proc"))
+        (fs.ProcFs.init(allocator) catch return .err(.nomem)).filesystem()
+    else if (std.mem.eql(u8, fstype_s, "devpts"))
+        (fs.DevPts.init(allocator) catch return .err(.nomem)).filesystem()
+    else
         return .err(.nodev);
-    }
-    const new_fs = (fs.ProcFs.init(allocator) catch return .err(.nomem)).filesystem();
 
     // Mount the new filesystem at the specified target path.
     const resolved = fs.resolve(path, allocator, true) catch |err| return maperror(err);

@@ -1,18 +1,19 @@
+pub const Dentry = @import("fs/Dentry.zig");
+pub const FdTable = @import("fs/FdTable.zig");
+pub const File = @import("fs/File.zig");
 pub const FileSystem = @import("fs/FileSystem.zig");
 pub const Inode = @import("fs/Inode.zig");
-pub const Dentry = @import("fs/Dentry.zig");
-pub const File = @import("fs/File.zig");
 pub const Mount = @import("fs/Mount.zig");
 pub const page_cache = @import("fs/page_cache.zig");
 
-pub const Fat32 = @import("fs/Fat32.zig");
-pub const RootFs = @import("fs/RootFs.zig");
 pub const DevFs = @import("fs/DevFs.zig");
+pub const DevPts = @import("fs/DevPts.zig");
+pub const Fat32 = @import("fs/Fat32.zig");
 pub const PipeFs = @import("fs/PipeFs.zig");
-pub const TimerFs = @import("fs/TimerFs.zig");
-pub const SocketFs = @import("fs/SocketFs.zig");
 pub const ProcFs = @import("fs/ProcFs.zig");
-pub const FdTable = @import("fs/FdTable.zig");
+pub const RootFs = @import("fs/RootFs.zig");
+pub const SocketFs = @import("fs/SocketFs.zig");
+pub const TimerFs = @import("fs/TimerFs.zig");
 
 /// Filesystem-specific errors.
 pub const Error = error{
@@ -189,6 +190,8 @@ pub const Permission = struct {
     pub const none = Permission{};
     /// Read-only permission.
     pub const ro = Permission{ .read = true };
+    /// Write-only permission.
+    pub const wo = Permission{ .write = true };
     /// Read-write permission.
     pub const rw = Permission{ .read = true, .write = true };
     /// Read-execute permission.

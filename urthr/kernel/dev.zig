@@ -35,8 +35,8 @@ pub fn create() fs.Error!void {
     try staticdevs.register(devfs);
     instance = devfs;
 
-    // Register PTY slaves to devfs.
-    try pty.register();
+    // Create the mount point of devpts.
+    try devfs.registerDirectory("pts");
 }
 
 /// Mount devfs at /dev.
@@ -45,9 +45,16 @@ pub fn mount() fs.Error!void {
     const cur = sched.getCurrent();
     rtt.expectEqual(1, cur.id);
 
+    // Mount devfs at /dev.
     const mntpnt = try fs.resolve("/dev", allocator, true);
     defer mntpnt.put();
     try fs.mount(mntpnt, instance.filesystem(), allocator);
+
+    // Mount devpts at /dev/pts.
+    const pts = try fs.resolve("/dev/pts", allocator, true);
+    defer pts.put();
+    const devpts = try fs.DevPts.init(allocator);
+    try fs.mount(pts, devpts.filesystem(), allocator);
 }
 
 /// Register a device under /dev.
