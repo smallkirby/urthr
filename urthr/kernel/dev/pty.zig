@@ -358,8 +358,8 @@ fn masterClose(c: *anyopaque, _: Allocator) void {
     }
 
     // Notify the slave side.
-    self.tty.ldisc.hangup();
     self.tty.signalHangup();
+    self.tty.ldisc.hangup();
     self.cv_write.broadcast();
 
     // Drop the reference to the PTY.
