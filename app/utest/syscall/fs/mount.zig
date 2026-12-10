@@ -27,7 +27,7 @@ test "mount with an unknown filesystem type fails with ENODEV" {
     try testing.expectEqual(.SUCCESS, linux.errno(mkdir_ret));
     defer _ = linux.rmdir(dir_path);
 
-    const mount_ret = linux.mount("tmpfs", dir_path, "tmpfs", 0, 0);
+    const mount_ret = linux.mount("none", dir_path, "nosuchfs", 0, 0);
     try testing.expectEqual(.NODEV, linux.errno(mount_ret));
 }
 

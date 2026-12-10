@@ -14,6 +14,7 @@ pub const ProcFs = @import("fs/ProcFs.zig");
 pub const RootFs = @import("fs/RootFs.zig");
 pub const SocketFs = @import("fs/SocketFs.zig");
 pub const TimerFs = @import("fs/TimerFs.zig");
+pub const TmpFs = @import("fs/TmpFs.zig");
 
 /// Filesystem-specific errors.
 pub const Error = error{

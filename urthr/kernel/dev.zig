@@ -35,8 +35,10 @@ pub fn create() fs.Error!void {
     try staticdevs.register(devfs);
     instance = devfs;
 
-    // Create the mount point of devpts.
+    // Create the mount points of devpts and tmpfs.
+    // TODO: devfs should implement create and mkdir operations and user should create them.
     try devfs.registerDirectory("pts");
+    try devfs.registerDirectory("shm");
 }
 
 /// Mount devfs at /dev.

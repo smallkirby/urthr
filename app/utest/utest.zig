@@ -38,6 +38,11 @@ pub const aperf = @import("aperf.zig");
 // Helpers
 // =============================================================
 
+/// Expect Linux syscall success.
+pub fn expectSuccess(ret: usize) !void {
+    try testing.expectEqual(.SUCCESS, linux.errno(ret));
+}
+
 /// Sleep for the given milliseconds.
 pub fn sleepMs(ms: u64) void {
     const req: linux.timespec = .{

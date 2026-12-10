@@ -28,6 +28,8 @@ pub fn sysMount(
     const fstype_s = fsupath.copyFrom(fstype) orelse return .err(.fault);
     const new_fs = if (std.mem.eql(u8, fstype_s, "proc"))
         (fs.ProcFs.init(allocator) catch return .err(.nomem)).filesystem()
+    else if (std.mem.eql(u8, fstype_s, "tmpfs"))
+        (fs.TmpFs.init(allocator, fs.TmpFs.default_max_bytes) catch return .err(.nomem)).filesystem()
     else if (std.mem.eql(u8, fstype_s, "devpts"))
         (fs.DevPts.init(allocator) catch return .err(.nomem)).filesystem()
     else
