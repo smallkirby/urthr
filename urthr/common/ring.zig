@@ -124,6 +124,30 @@ pub fn RingBuffer(comptime T: type, comptime static: ?usize) type {
             return n;
         }
 
+        /// Copies values to the given buffer as much as possible without removing them.
+        ///
+        /// The first `offset` elements from the front are skipped.
+        /// Returns the number of elements successfully copied.
+        pub fn peekSlice(self: *const Self, offset: usize, out: []T) usize {
+            if (offset >= self.len()) {
+                return 0;
+            }
+
+            const n = @min(out.len, self.len() - offset);
+            const start = (self._head + offset) % self.capacity();
+            const size_first = @min(n, self.capacity() - start);
+            const size_second = n - size_first;
+
+            @memcpy(out[0..size_first], self.data[start..self.capacity()][0..size_first]);
+            @memcpy(out[size_first..n], self.data[0..self.capacity()][0..size_second]);
+            return n;
+        }
+
+        /// Discards up to `n` elements from the front of the ring buffer.
+        pub fn discard(self: *Self, n: usize) void {
+            self._head += @min(n, self.len());
+        }
+
         /// Returns the front element of the ring buffer without removing it.
         pub fn front(self: *const Self) ?T {
             if (self.isEmpty()) {

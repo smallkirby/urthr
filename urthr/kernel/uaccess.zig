@@ -17,6 +17,65 @@ pub fn accessOk(uaddr: usize, len: usize) bool {
     return user.start <= uaddr and end <= user.end;
 }
 
+/// I/O writer for user-space memory.
+pub const Writer = struct {
+    const Self = @This();
+
+    /// User address of the memory to write data to.
+    addr: usize,
+    /// Length of the user memory.
+    len: usize,
+    /// I/O writer interface.
+    writer: std.Io.Writer,
+    /// Number of bytes successfully written.
+    done: usize,
+    /// Failure reason.
+    err: ?enum {
+        /// User buffer is full.
+        /// `done` indicates the number of bytes successfully written to the buffer.
+        full,
+        /// Fault occurred while accessing user memory.
+        fault,
+    } = null,
+
+    pub fn init(uaddr: usize, len: usize) Self {
+        return .{
+            .addr = uaddr,
+            .len = len,
+            .writer = .{ .vtable = &vtable, .buffer = &.{} },
+            .done = 0,
+        };
+    }
+
+    /// Returns the remaining capacity of the user-space buffer.
+    pub fn capacity(self: *const Self) usize {
+        return self.len - self.done;
+    }
+
+    const vtable = std.Io.Writer.VTable{
+        .drain = drain,
+    };
+
+    fn drain(w: *std.Io.Writer, data: []const []const u8, _: usize) !usize {
+        const self: *Self = @fieldParentPtr("writer", w);
+        var written: usize = 0;
+        for (data) |bytes| {
+            if (self.done + bytes.len > self.len) {
+                self.err = .full;
+                return std.Io.Writer.Error.WriteFailed;
+            }
+
+            copyToUser(self.addr + self.done, bytes) catch {
+                self.err = .fault;
+                return std.Io.Writer.Error.WriteFailed;
+            };
+            written += bytes.len;
+            self.done += bytes.len;
+        }
+        return written;
+    }
+};
+
 /// Copies data from the user address into the kernel buffer.
 ///
 /// Returns error if the range is invalid or a byte cannot be read.

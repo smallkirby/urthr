@@ -4,6 +4,7 @@ pub const bits = @import("common/bits.zig");
 pub const block = @import("common/block.zig");
 pub const input_codes = @import("common/input_codes.zig");
 pub const io = @import("common/io.zig");
+pub const log_buffer = @import("common/log_buffer.zig");
 pub const mem = @import("common/mem.zig");
 pub const pcpu = @import("common/pcpu.zig");
 pub const perf = @import("common/perf.zig");

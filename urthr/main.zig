@@ -103,6 +103,7 @@ fn zmain() !void {
     // Initialize time subsystem.
     log.info("Initializing time subsystem.", .{});
     urd.time.initGlobal();
+    urd.klog.enableTimestamp();
     urd.time.initLocal();
 
     // Initialize IPI subsystem.
