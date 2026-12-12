@@ -148,6 +148,10 @@ pub fn open(path: fs.Path, access: AccessMode, allocator: Allocator) Error!*File
     const file = try allocator.create(File);
     errdefer allocator.destroy(file);
 
+    if (access.writable and node.ftype == .regular) {
+        try fs.checkWritable(path.mount);
+    }
+
     const ctx = try node.fops.open(node, allocator);
     file.* = .{
         .path = path,
@@ -189,6 +193,7 @@ pub fn write(self: *Self, buf: []const u8) Error!usize {
     if (self.inode().ftype == .directory) return Error.NotFile;
     if (!self.access.writable) return Error.BadAccess;
     if (self.ops.write == null) return Error.Unsupported;
+    if (self.inode().ftype == .regular) try fs.checkWritable(self.path.mount);
 
     if (self.status_flags.append) {
         self.offset = self.size();
@@ -205,6 +210,7 @@ pub fn pwrite(self: *Self, buf: []const u8, pos: usize) Error!usize {
     if (!self.access.writable) return Error.BadAccess;
     if (!self.seekable) return Error.IllegalSeek;
     if (self.ops.write == null) return Error.Unsupported;
+    if (self.inode().ftype == .regular) try fs.checkWritable(self.path.mount);
 
     self.utimeUpdate();
     return self.writeAt(buf, pos);
@@ -216,6 +222,7 @@ pub fn pwrite(self: *Self, buf: []const u8, pos: usize) Error!usize {
 pub fn truncate(self: *Self, new_size: usize) Error!void {
     if (self.inode().ftype == .directory) return Error.NotFile;
     if (!self.access.writable) return Error.BadAccess;
+    try fs.checkWritable(self.path.mount);
 
     if (self.ops.truncate) |f| {
         self.utimeUpdate();
@@ -309,6 +316,7 @@ pub fn poll(self: *Self) Error!PollResult {
 
 /// Change the permission granted to this file.
 pub fn chmod(self: *Self, mode: fs.FileMode) Error!void {
+    try fs.checkWritable(self.path.mount);
     return self.inode().chmod(mode);
 }
 
@@ -316,6 +324,7 @@ pub fn chmod(self: *Self, mode: fs.FileMode) Error!void {
 ///
 /// A null argument leaves the corresponding ID unchanged.
 pub fn chown(self: *Self, uid: ?u32, gid: ?u32) Error!void {
+    try fs.checkWritable(self.path.mount);
     return self.inode().chown(uid, gid);
 }
 

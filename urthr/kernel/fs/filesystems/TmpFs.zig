@@ -10,6 +10,18 @@ const Self = @This();
 /// Default upper limit of the total bytes of file data.
 pub const default_max_bytes = 64 * units.mib;
 
+/// Options to instantiate the filesystem.
+pub const Options = struct {
+    /// Upper limit of the total bytes of file data.
+    max_bytes: usize = default_max_bytes,
+    /// Mode of the root directory.
+    mode: fs.FileMode = .{},
+    /// Owner user ID of the root directory.
+    uid: u32 = 0,
+    /// Owner group ID of the root directory.
+    gid: u32 = 0,
+};
+
 /// Root inode of this filesystem.
 root_inode: *InodeImpl,
 /// Inode number to be assigned to the next inode.
@@ -25,20 +37,20 @@ allocator: Allocator,
 lock: Mutex = .{},
 
 /// Instantiate the filesystem.
-pub fn init(allocator: Allocator, max_bytes: usize) fs.Error!*Self {
+pub fn init(allocator: Allocator, options: Options) fs.Error!*Self {
     const self = try allocator.create(Self);
     errdefer allocator.destroy(self);
 
     self.* = .{
         .allocator = allocator,
         .root_inode = undefined,
-        .max_bytes = max_bytes,
+        .max_bytes = options.max_bytes,
     };
-    self.root_inode = try self.newInode(.{ .directory = .{} }, .{
-        .user = .rwx,
-        .group = .rwx,
-        .other = .rwx,
-    });
+    self.root_inode = try self.newInode(.{
+        .directory = .{},
+    }, options.mode);
+    self.root_inode.common.uid = options.uid;
+    self.root_inode.common.gid = options.gid;
 
     return self;
 }

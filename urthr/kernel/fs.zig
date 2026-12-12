@@ -70,6 +70,8 @@ pub const Error = error{
     MessageTooLong,
     /// No such device.
     NoDevice,
+    /// The filesystem is read-only.
+    ReadOnly,
 } || block.Error;
 
 pub const max_fds: usize = FdTable.max_fds;
@@ -381,6 +383,13 @@ pub fn syncFsAt(path: Path) Error!void {
     return mnt.filesystem.sync();
 }
 
+/// Check if the filesystem of the mount accepts modifications.
+pub fn checkWritable(mnt: ?*Mount) Error!void {
+    if (mnt) |m| {
+        if (m.readonly) return Error.ReadOnly;
+    }
+}
+
 /// Create a directory under the given directory with the given name.
 pub fn mkdirAt(dir: Path, path: []const u8, mode: FileMode, allocator: Allocator) Error!void {
     glock.lock();
@@ -393,6 +402,8 @@ pub fn mkdirAt(dir: Path, path: []const u8, mode: FileMode, allocator: Allocator
     );
     const cur = followDown(parent);
     defer cur.put();
+
+    try checkWritable(cur.mount);
 
     if (basename.len == 0) {
         return Error.AlreadyExists;
@@ -437,6 +448,8 @@ pub fn symlinkAt(dir: Path, linkpath: []const u8, target: []const u8, allocator:
     const cur = followDown(parent);
     defer cur.put();
 
+    try checkWritable(cur.mount);
+
     if (basename.len == 0) {
         return Error.AlreadyExists;
     }
@@ -479,6 +492,8 @@ pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.Access
     );
     const cur = followDown(parent);
     defer cur.put();
+
+    try checkWritable(cur.mount);
 
     if (basename.len == 0) {
         return Error.InvalidArgument;
@@ -682,6 +697,8 @@ pub fn unlinkAt(dir: Path, s: []const u8, allocator: Allocator) Error!void {
 
 /// Detach the directory entry.
 fn unlinkImpl(path: Path, s: []const u8) Error!void {
+    try checkWritable(path.mount);
+
     if (path.dentry.getInode().ftype == .directory) {
         return Error.NotFile;
     }
@@ -730,6 +747,8 @@ pub fn rmdirAt(dir: Path, s: []const u8, allocator: Allocator) Error!void {
 
 /// Detach the directory entry for an empty directory.
 fn rmdirImpl(path: Path, s: []const u8, allocator: Allocator) Error!void {
+    try checkWritable(path.mount);
+
     if (path.dentry.getInode().ftype != .directory) {
         return Error.NotDirectory;
     }
@@ -803,6 +822,8 @@ pub fn renameAt(old_dir: Path, old_name: []const u8, new_dir: Path, new_name: []
     if (old_cur.dentry.getInode().ftype != .directory) return Error.NotDirectory;
     if (new_cur.dentry.getInode().ftype != .directory) return Error.NotDirectory;
     if (old_cur.mount != new_cur.mount) return Error.CrossDevice;
+
+    try checkWritable(old_cur.mount);
 
     // The source must exist.
     const old_path = try resolvePath(

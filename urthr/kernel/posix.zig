@@ -118,6 +118,8 @@ pub const ErrorEnum = enum(i64) {
     nospace = -28,
     /// Is socket or pipe.
     spipe = -29,
+    /// Read-only filesystem.
+    rofs = -30,
     /// Broken pipe.
     pipe = -32,
     /// Result too large.

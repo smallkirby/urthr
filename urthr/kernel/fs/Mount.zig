@@ -16,6 +16,8 @@ root: *Dentry,
 parent: ?*Mount,
 /// Dentry of a directory to which this mount is attached.
 mntpoint: *Dentry,
+/// Whether this mount is read-only.
+readonly: bool = false,
 
 /// List of mounts in the system.
 pub const Table = struct {

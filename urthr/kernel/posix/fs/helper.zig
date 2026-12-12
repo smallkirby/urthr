@@ -22,6 +22,18 @@ pub const UserPath = struct {
             @intFromPtr(user),
         ) catch null;
     }
+
+    /// Copy a NULL-terminated path from user space.
+    ///
+    /// When the user pointer is null, the default path is used.
+    /// When the copy fails, returns null.
+    pub fn tryCopyFrom(self: *UserPath, user: ?[*:0]const u8, default: []const u8) ?[]const u8 {
+        if (user) |u| {
+            return self.copyFrom(u);
+        } else {
+            return default;
+        }
+    }
 };
 
 /// Convert a filesystem error to syscall return type.
@@ -45,6 +57,7 @@ pub fn maperror(err: anyerror) ReturnType {
         Error.Unsupported => .perm,
         Error.Loop => .loop,
         Error.NoDevice => .nxio,
+        Error.ReadOnly => .rofs,
         else => .io,
     });
 }

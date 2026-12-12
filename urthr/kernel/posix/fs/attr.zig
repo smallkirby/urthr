@@ -197,6 +197,11 @@ pub fn sysUtimensAt(
         return .success(0);
     }
 
+    // Check if FS allows the modification.
+    fs.checkWritable(file.path.mount) catch |err| {
+        return maperror(err);
+    };
+
     // Update the timestamps.
     const inode = file.path.dentry.getInode();
     inode.utimes(atime, mtime) catch |err| {
