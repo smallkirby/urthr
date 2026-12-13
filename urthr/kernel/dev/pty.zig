@@ -228,13 +228,8 @@ fn masterRead(file: *fs.File, buf: []u8, _: usize) fs.Error!usize {
         };
     }
 
-    const n = @min(buf.len, self.out.len());
-    for (buf[0..n]) |*b| {
-        b.* = self.out.pop().?;
-    }
-
-    self.cv_write.broadcast();
-    return n;
+    defer self.cv_write.broadcast();
+    return self.out.popSlice(buf);
 }
 
 /// Write data to the master side of the PTY.

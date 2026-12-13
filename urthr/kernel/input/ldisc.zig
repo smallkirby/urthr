@@ -192,12 +192,7 @@ pub const Ldisc = struct {
             };
         }
 
-        var n: usize = 0;
-        while (n < buf.len) : (n += 1) {
-            buf[n] = self.ring.pop() orelse break;
-        }
-
-        return n;
+        return self.ring.popSlice(buf);
     }
 
     /// Line discipline in canonical mode.
