@@ -330,16 +330,24 @@ pub fn poll(self: *Self) Error!PollResult {
 
 /// Change the permission granted to this file.
 pub fn chmod(self: *Self, mode: fs.FileMode) Error!void {
+    const cred = credential();
+    const node = self.inode();
+
     try fs.checkWritable(self.path.mount);
-    return self.inode().chmod(mode);
+    try node.checkModeChangeable(cred);
+    return node.chmod(mode);
 }
 
 /// Change the owner user and/or group of this file.
 ///
 /// A null argument leaves the corresponding ID unchanged.
 pub fn chown(self: *Self, uid: ?u32, gid: ?u32) Error!void {
+    const cred = credential();
+    const node = self.inode();
+
     try fs.checkWritable(self.path.mount);
-    return self.inode().chown(uid, gid);
+    try node.checkOwnerChangeable(cred, uid, gid);
+    return node.chown(uid, gid);
 }
 
 /// Get the type of this file.
@@ -413,6 +421,11 @@ fn addChecked(base: usize, offset: i64) Error!i64 {
     return std.math.add(i64, base_i64, offset) catch Error.InvalidArgument;
 }
 
+/// Get a copy of the current task's credential.
+inline fn credential() Credential {
+    return urd.sched.getCurrent().group.getCredential();
+}
+
 // =============================================================
 // Imports
 // =============================================================
@@ -423,6 +436,7 @@ const common = @import("common");
 const rtt = common.rtt;
 const urd = @import("urthr");
 const fs = urd.fs;
+const Credential = urd.task.Credential;
 const Inode = @import("Inode.zig");
 const Path = fs.Path;
 const PollEvents = fs.PollEvents;

@@ -368,6 +368,29 @@ pub fn checkAccess(self: *const Self, cred: Credential, want: fs.Permission) err
     }
 }
 
+/// Check if the given credential can change the mode of this inode.
+pub fn checkModeChangeable(self: *const Self, cred: Credential) error{NotPermitted}!void {
+    if (cred.isPrivileged() or cred.euid == self.uid) {
+        return;
+    }
+    return error.NotPermitted;
+}
+
+/// Check if the given credential can change the owner or group of this inode.
+pub fn checkOwnerChangeable(self: *const Self, cred: Credential, uid: ?u32, gid: ?u32) error{NotPermitted}!void {
+    if (cred.isPrivileged()) {
+        return;
+    }
+
+    const is_owner = cred.euid == self.uid;
+    if (uid) |v| {
+        if (!is_owner or v != self.uid) return error.NotPermitted;
+    }
+    if (gid) |v| {
+        if (!is_owner or !(v == self.gid or cred.isInGroup(v))) return error.NotPermitted;
+    }
+}
+
 // =============================================================
 // Helpers
 // =============================================================

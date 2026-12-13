@@ -394,6 +394,94 @@ test "rename: write and search permission on both parents are required" {
 }
 
 // =============================================================
+// chmod / chown
+
+test "chmod: only the owner or the super-user can change the mode" {
+    try setup();
+    defer Tmpfs.deinit();
+
+    try makeFile(f, bob, 0o666);
+    try makeFile(mnt ++ "/g", alice, 0o600);
+    try runAs(alice, struct {
+        pub fn lambda() !void {
+            try expectErrno(.PERM, linux.chmod(f, 0o600));
+            try utest.expectSuccess(linux.chmod(mnt ++ "/g", 0o644));
+        }
+    });
+    try utest.expectSuccess(linux.chmod(f, 0o600));
+}
+
+test "chmod: owner can change the mode regardless of the current mode" {
+    try setup();
+    defer Tmpfs.deinit();
+
+    try makeFile(f, alice, 0o000);
+    try runAs(alice, struct {
+        pub fn lambda() !void {
+            try utest.expectSuccess(linux.chmod(f, 0o600));
+        }
+    });
+}
+
+test "chmod: group membership does not allow changing the mode" {
+    try setup();
+    defer Tmpfs.deinit();
+
+    try makeFile(f, .{ .uid = bob.uid, .gid = alice.gid }, 0o777);
+    try runAs(alice, struct {
+        pub fn lambda() !void {
+            try expectErrno(.PERM, linux.chmod(f, 0o700));
+        }
+    });
+}
+
+test "chown: only the super-user can change the owner user" {
+    try setup();
+    defer Tmpfs.deinit();
+
+    try makeFile(f, alice, 0o644);
+    try runAs(alice, struct {
+        pub fn lambda() !void {
+            try expectErrno(.PERM, linux.chown(f, bob.uid, alice.gid));
+            try utest.expectSuccess(linux.chown(f, alice.uid, alice.gid));
+        }
+    });
+    try utest.expectSuccess(linux.chown(f, bob.uid, bob.gid));
+    try expectOwner(f, bob);
+}
+
+test "chown: non-owner cannot change the group" {
+    try setup();
+    defer Tmpfs.deinit();
+
+    try makeFile(f, bob, 0o666);
+    try runAs(alice, struct {
+        pub fn lambda() !void {
+            try expectErrno(.PERM, linux.chown(f, std.math.maxInt(u32), alice.gid));
+        }
+    });
+}
+
+test "chown: owner can change the group only to one they belong to" {
+    try setup();
+    defer Tmpfs.deinit();
+
+    try makeFile(f, alice, 0o644);
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            const groups = [_]u32{3000};
+            try utest.expectSuccess(linux.setgroups(groups.len, &groups));
+            try dropTo(alice);
+
+            const keep = std.math.maxInt(u32);
+            try expectErrno(.PERM, linux.chown(f, keep, bob.gid));
+            try utest.expectSuccess(linux.chown(f, keep, 3000));
+            try utest.expectSuccess(linux.chown(f, keep, alice.gid));
+        }
+    });
+}
+
+// =============================================================
 // access / faccessat
 
 test "access: mode bits are checked against the real user" {

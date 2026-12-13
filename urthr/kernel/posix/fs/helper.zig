@@ -59,6 +59,7 @@ pub fn maperror(err: anyerror) ReturnType {
         Error.NoDevice => .nxio,
         Error.ReadOnly => .rofs,
         Error.NoPermission => .nacces,
+        Error.NotPermitted => .perm,
         else => .io,
     });
 }

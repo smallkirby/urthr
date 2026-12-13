@@ -72,8 +72,10 @@ pub const Error = error{
     NoDevice,
     /// The filesystem is read-only.
     ReadOnly,
-    /// Permission denied.
+    /// Permission denied by file attributes.
     NoPermission,
+    /// Operation not permitted.
+    NotPermitted,
 } || block.Error;
 
 pub const max_fds: usize = FdTable.max_fds;
@@ -1201,6 +1203,7 @@ fn isCaseInsensitive(mnt: ?*Mount) bool {
 inline fn credential() Credential {
     return urd.sched.getCurrent().group.getCredential();
 }
+
 // =============================================================
 // Path resolution
 // =============================================================
