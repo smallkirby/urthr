@@ -13,6 +13,7 @@ comptime {
     _ = @import("fs/mode.zig");
     _ = @import("fs/mount.zig");
     _ = @import("fs/open.zig");
+    _ = @import("fs/permission.zig");
     _ = @import("fs/pipe.zig");
     _ = @import("fs/pty.zig");
     _ = @import("fs/ppoll.zig");

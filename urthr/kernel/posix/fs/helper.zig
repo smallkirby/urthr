@@ -58,6 +58,7 @@ pub fn maperror(err: anyerror) ReturnType {
         Error.Loop => .loop,
         Error.NoDevice => .nxio,
         Error.ReadOnly => .rofs,
+        Error.NoPermission => .nacces,
         else => .io,
     });
 }
@@ -116,7 +117,7 @@ pub const ResolveFile = struct {
         return .{ .file = try openFileAt(
             dirfd,
             pathname,
-            .{},
+            .none,
             allocator,
             !flags.symlink_nofollow,
         ) };

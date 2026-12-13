@@ -337,6 +337,37 @@ pub fn rmdir(self: *Self, child: *Dentry) Error!void {
     }
 }
 
+/// Set the owner of a newly created inode to the given credential.
+pub fn setOwner(self: *Self, cred: Credential) void {
+    self.uid = cred.euid;
+    self.gid = cred.egid;
+}
+
+/// Check if the given credential has access to this inode.
+pub fn checkAccess(self: *const Self, cred: Credential, want: fs.Permission) error{NoPermission}!void {
+    if (cred.isPrivileged()) {
+        if (!want.exec) {
+            return;
+        }
+        // Even super-user can't execute it if the inode does not have execute permission.
+        if (self.ftype == .directory) {
+            return;
+        }
+        if (self.mode.user.exec or self.mode.group.exec or self.mode.other.exec) {
+            return;
+        }
+        return error.NoPermission;
+    }
+
+    if (cred.euid == self.uid) {
+        return if (self.mode.user.has(want)) {} else error.NoPermission;
+    } else if (cred.isInGroup(self.gid)) {
+        return if (self.mode.group.has(want)) {} else error.NoPermission;
+    } else {
+        return if (self.mode.other.has(want)) {} else error.NoPermission;
+    }
+}
+
 // =============================================================
 // Helpers
 // =============================================================
@@ -357,6 +388,7 @@ const Allocator = std.mem.Allocator;
 const common = @import("common");
 const rtt = common.rtt;
 const urd = @import("urthr");
+const Credential = urd.task.Credential;
 const SharedLock = urd.sync.SharedLock;
 const fs = urd.fs;
 const Dentry = @import("Dentry.zig");

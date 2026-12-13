@@ -47,6 +47,11 @@ pub const AccessMode = struct {
     /// The file is writable.
     writable: bool = true,
 
+    pub const none = AccessMode{
+        .readable = false,
+        .writable = false,
+    };
+
     pub const write_only = AccessMode{
         .readable = false,
         .writable = true,
@@ -56,6 +61,15 @@ pub const AccessMode = struct {
         .readable = true,
         .writable = false,
     };
+
+    /// Convert to a corresponding permission.
+    pub fn permission(self: AccessMode) fs.Permission {
+        return .{
+            .read = self.readable,
+            .write = self.writable,
+            .exec = false,
+        };
+    }
 };
 
 /// Reference point for repositioning a file offset.

@@ -9,7 +9,7 @@ pub fn sysFchmodAt(dirfd: i32, pathname: [*:0]const u8, mode: Mode) ReturnType {
     const file = openFileAt(
         dirfd,
         path,
-        .{},
+        .none,
         urd.mem.bin,
         true,
     ) catch |err| return maperror(err);
@@ -111,15 +111,30 @@ pub fn sysFaccessAt(dirfd: i32, pathname: [*:0]const u8, mode: AccessFlags) Retu
     var upath: helper.UserPath = .{};
     const path = upath.copyFrom(pathname) orelse return .err(.fault);
 
-    // TODO: perform access check.
-    const file = openFileAt(
-        dirfd,
-        path,
-        .{},
-        urd.mem.bin,
-        true,
-    ) catch |err| return maperror(err);
-    file.unref();
+    // Check existence.
+    const file = openFileAt(dirfd, path, .none, urd.mem.bin, true) catch |err| {
+        return maperror(err);
+    };
+    defer file.unref();
+
+    // Check permission using real UID and GID.
+    const want = fs.Permission{
+        .read = mode.read,
+        .write = mode.write,
+        .exec = mode.exec,
+    };
+    var cred = sched.getCurrent().group.getCredential();
+    cred.euid = cred.uid;
+    cred.egid = cred.gid;
+
+    if (want.write) {
+        fs.checkWritable(file.path.mount) catch |err| {
+            return maperror(err);
+        };
+    }
+    file.path.dentry.checkAccess(cred, want) catch |err| {
+        return maperror(err);
+    };
 
     return .success(0);
 }
@@ -179,7 +194,7 @@ pub fn sysUtimensAt(
         break :blk openFileAt(
             dirfd,
             p,
-            .{},
+            .none,
             urd.mem.bin,
             true,
         ) catch |err| {

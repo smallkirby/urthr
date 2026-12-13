@@ -326,6 +326,7 @@ pub fn sysExecve(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: 
         error.InvalidElf, error.NotSupported => .err(.noexec),
         error.NotFound => .err(.noent),
         error.NotDirectory => .err(.notdir),
+        error.NoPermission => .err(.nacces),
         else => .err(.inval),
     };
 

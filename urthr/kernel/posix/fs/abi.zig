@@ -174,9 +174,9 @@ pub const Mode = packed struct(u32) {
 
 /// Access permission for a single target.
 const Permission = packed struct(u3) {
-    read: bool,
-    write: bool,
     exec: bool,
+    write: bool,
+    read: bool,
 
     const ro = Permission{ .read = true, .write = false, .exec = false };
     const rw = Permission{ .read = true, .write = true, .exec = false };

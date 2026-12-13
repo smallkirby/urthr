@@ -39,6 +39,10 @@ pub fn sysChdir(pathname: [*:0]const u8) ReturnType {
         resolved.put();
         return .err(.notdir);
     }
+    resolved.dentry.checkAccess(credential(), .xo) catch |err| {
+        resolved.put();
+        return maperror(err);
+    };
     sched.getCurrent().fs.info.setCwd(resolved);
 
     return .success(0);
@@ -52,6 +56,9 @@ pub fn sysFchdir(fd: i32) ReturnType {
     if (file.getType() != .directory) {
         return .err(.notdir);
     }
+    file.path.dentry.checkAccess(credential(), .xo) catch |err| {
+        return maperror(err);
+    };
     sched.getCurrent().fs.info.setCwd(file.path.get());
 
     return .success(0);
@@ -128,6 +135,11 @@ pub fn sysGetDents64(fd: i32, ents: [*]u8, count: usize) ReturnType {
     }
 
     return .success(@bitCast(consumed));
+}
+
+/// Get a copy of the credential of the calling process.
+inline fn credential() urd.task.Credential {
+    return sched.getCurrent().group.getCredential();
 }
 
 /// Linux-compatible linux_dirent64 structure.

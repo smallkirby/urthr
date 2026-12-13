@@ -60,12 +60,7 @@ pub const Shebang = struct {
 /// Returns null if the file does not start with shebang.
 /// Caller is responsible for freeing the returned resource.
 pub fn parseShebang(filename: []const u8, allocator: Allocator) Error!?Shebang {
-    const file = try fs.open(
-        filename,
-        .read_only,
-        allocator,
-        true,
-    );
+    const file = try open(filename, allocator);
     defer file.unref();
 
     // Check if the first line has a shebang directive.
@@ -115,11 +110,26 @@ pub fn load(th: *Thread, filename: []const u8) Error!LoadInfo {
     return info;
 }
 
+/// Open an executable file for reading.
+fn open(filename: []const u8, allocator: Allocator) Error!*fs.File {
+    const path = try fs.resolve(filename, allocator, true);
+    defer path.put();
+
+    const cred = urd.sched.getCurrent().group.getCredential();
+    const inode = path.dentry.getInode();
+    if (inode.ftype != .regular) {
+        return Error.NoPermission;
+    }
+    try inode.checkAccess(cred, .xo);
+
+    return fs.File.open(path, .read_only, allocator);
+}
+
 /// Load an ELF image.
 ///
 /// The load address is chosen based on the given hint from the free virtual address space.
 fn loadImage(th: *Thread, filename: []const u8, hint: usize) Error!LoadInfo {
-    const file = try fs.open(filename, .read_only, urd.mem.bin, true);
+    const file = try open(filename, urd.mem.bin);
     defer file.unref();
     if (file.size() < @sizeOf(Elf64_Ehdr)) return Error.InvalidElf;
 

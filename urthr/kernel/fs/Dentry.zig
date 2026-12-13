@@ -74,6 +74,11 @@ pub fn isNegative(self: *Self) bool {
     return self._inode == null;
 }
 
+/// Check if the given credential has access to the inode this dentry refers to.
+pub fn checkAccess(self: *const Self, cred: Credential, want: fs.Permission) error{NoPermission}!void {
+    return self._inode.?.checkAccess(cred, want);
+}
+
 /// Deinitialize the dentry and release its resources.
 fn deinit(self: *Self) void {
     if (self._inode) |inode| inode.unref();
@@ -305,6 +310,7 @@ const common = @import("common");
 const bits = common.bits;
 const rtt = common.rtt;
 const urd = @import("urthr");
+const Credential = urd.task.Credential;
 const SpinLock = urd.sync.SpinLock;
 const fs = urd.fs;
 const Inode = @import("Inode.zig");

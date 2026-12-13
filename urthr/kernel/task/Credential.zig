@@ -26,3 +26,16 @@ ngroups: u32 = 0,
 pub fn isPrivileged(self: Self) bool {
     return self.euid == 0;
 }
+
+/// Check if this credential belongs to the given GUID.
+///
+/// Returns true if it's in the primary or supplementary groups.
+pub fn isInGroup(self: Self, gid: u32) bool {
+    if (self.egid == gid) {
+        return true;
+    }
+    for (self.groups[0..self.ngroups]) |g| {
+        if (g == gid) return true;
+    }
+    return false;
+}

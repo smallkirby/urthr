@@ -72,6 +72,8 @@ pub const Error = error{
     NoDevice,
     /// The filesystem is read-only.
     ReadOnly,
+    /// Permission denied.
+    NoPermission,
 } || block.Error;
 
 pub const max_fds: usize = FdTable.max_fds;
@@ -191,16 +193,27 @@ pub const Permission = struct {
 
     /// Not accessible.
     pub const none = Permission{};
+    /// Execute-only permission.
+    pub const xo = Permission{ .exec = true };
     /// Read-only permission.
     pub const ro = Permission{ .read = true };
     /// Write-only permission.
     pub const wo = Permission{ .write = true };
+    /// Write-execute permission.
+    pub const wx = Permission{ .write = true, .exec = true };
     /// Read-write permission.
     pub const rw = Permission{ .read = true, .write = true };
     /// Read-execute permission.
     pub const rx = Permission{ .read = true, .exec = true };
     /// Read-write-execute permission.
     pub const rwx = Permission{ .read = true, .write = true, .exec = true };
+
+    /// Check if this permission includes all the requested permissions.
+    pub fn has(self: Permission, want: Permission) bool {
+        return (!want.read or self.read) and
+            (!want.write or self.write) and
+            (!want.exec or self.exec);
+    }
 
     /// Clear the bits set in the given mask.
     pub fn clear(self: Permission, mask: Permission) Permission {
@@ -403,6 +416,11 @@ pub fn mkdirAt(dir: Path, path: []const u8, mode: FileMode, allocator: Allocator
     const cur = followDown(parent);
     defer cur.put();
 
+    if (cur.dentry.getInode().ftype != .directory) {
+        return Error.NotDirectory;
+    }
+
+    try cur.dentry.checkAccess(credential(), .wx);
     try checkWritable(cur.mount);
 
     if (basename.len == 0) {
@@ -417,6 +435,7 @@ pub fn mkdirAt(dir: Path, path: []const u8, mode: FileMode, allocator: Allocator
         mode,
         allocator,
     );
+    inode.setOwner(credential());
 
     const dentry = try insertDentry(cur, basename, inode, allocator);
     dentry.unref();
@@ -448,6 +467,11 @@ pub fn symlinkAt(dir: Path, linkpath: []const u8, target: []const u8, allocator:
     const cur = followDown(parent);
     defer cur.put();
 
+    if (cur.dentry.getInode().ftype != .directory) {
+        return Error.NotDirectory;
+    }
+
+    try cur.dentry.checkAccess(credential(), .wx);
     try checkWritable(cur.mount);
 
     if (basename.len == 0) {
@@ -462,6 +486,7 @@ pub fn symlinkAt(dir: Path, linkpath: []const u8, target: []const u8, allocator:
         target,
         allocator,
     );
+    inode.setOwner(credential());
 
     const dentry = try insertDentry(cur, basename, inode, allocator);
     dentry.unref();
@@ -493,6 +518,11 @@ pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.Access
     const cur = followDown(parent);
     defer cur.put();
 
+    if (cur.dentry.getInode().ftype != .directory) {
+        return Error.NotDirectory;
+    }
+
+    try cur.dentry.checkAccess(credential(), .wx);
     try checkWritable(cur.mount);
 
     if (basename.len == 0) {
@@ -502,16 +532,13 @@ pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.Access
         return Error.AlreadyExists;
     }
 
-    if (cur.dentry.getInode().ftype != .directory) {
-        return Error.NotDirectory;
-    }
-
     // Create new file in the directory.
     const inode = try cur.dentry.getInode().create(
         basename,
         mode,
         allocator,
     );
+    inode.setOwner(credential());
 
     const dentry = try insertDentry(cur, basename, inode, allocator);
     defer dentry.unref();
@@ -640,6 +667,9 @@ pub fn open(s: []const u8, access: File.AccessMode, allocator: Allocator, follow
     const path = try resolve(s, allocator, follow);
     defer path.put();
 
+    const inode = path.dentry.getInode();
+    try inode.checkAccess(credential(), access.permission());
+
     return File.open(path, access, allocator);
 }
 
@@ -656,6 +686,9 @@ pub fn openAt(dir: Path, s: []const u8, access: File.AccessMode, allocator: Allo
 
     const path = try resolvePath(dir, s, allocator, follow);
     defer path.put();
+
+    const inode = path.dentry.getInode();
+    try inode.checkAccess(credential(), access.permission());
 
     return File.open(path, access, allocator);
 }
@@ -705,6 +738,8 @@ fn unlinkImpl(path: Path, s: []const u8) Error!void {
 
     // A regular file always has a parent.
     const parent_dentry = path.dentry.parent.?;
+    try parent_dentry.checkAccess(credential(), .wx);
+
     const basename = std.fs.path.basenamePosix(s);
 
     try parent_dentry.getInode().unlink(path.dentry);
@@ -760,6 +795,7 @@ fn rmdirImpl(path: Path, s: []const u8, allocator: Allocator) Error!void {
 
     // The root of a filesystem has no parent.
     const parent_dentry = path.dentry.parent orelse return Error.Busy;
+    try parent_dentry.checkAccess(credential(), .wx);
     // Something else is mounted on top of this directory.
     if (path.dentry.mount != null) {
         return Error.Busy;
@@ -823,6 +859,8 @@ pub fn renameAt(old_dir: Path, old_name: []const u8, new_dir: Path, new_name: []
     if (new_cur.dentry.getInode().ftype != .directory) return Error.NotDirectory;
     if (old_cur.mount != new_cur.mount) return Error.CrossDevice;
 
+    try old_cur.dentry.checkAccess(credential(), .wx);
+    try new_cur.dentry.checkAccess(credential(), .wx);
     try checkWritable(old_cur.mount);
 
     // The source must exist.
@@ -958,21 +996,28 @@ fn resolvePathImpl(base: Path, s: []const u8, allocator: Allocator, follow: bool
 
     cur = followDown(cur);
     errdefer cur.put();
+    const cred = credential();
 
     var iter = ComponentIterator.init(s);
     while (iter.next()) |c| {
+        // Check if the current dentry is a mount point.
+        cur = followDown(cur);
+        const ci = isCaseInsensitive(cur.mount);
+
+        // Check search permission.
+        if (cur.dentry.getInode().ftype != .directory) {
+            return Error.NotDirectory;
+        }
+        try cur.dentry.checkAccess(cred, .xo);
+
+        // Check special directory entries.
         if (std.mem.eql(u8, ".", c.name)) {
             continue;
         }
-
         if (std.mem.eql(u8, "..", c.name)) {
             cur = follow2dots(cur);
             continue;
         }
-
-        // Check if the current dentry is a mount point.
-        cur = followDown(cur);
-        const ci = isCaseInsensitive(cur.mount);
 
         // Resolve this component.
         var next: Path = undefined;
@@ -998,9 +1043,6 @@ fn resolvePathImpl(base: Path, s: []const u8, allocator: Allocator, follow: bool
             }
         } else {
             // Look up the child dentry.
-            if (cur.dentry.getInode().ftype != .directory) {
-                return Error.NotDirectory;
-            }
             const child = try cur.dentry.getInode().lookup(c.name) orelse {
                 // Put a negative dentry into the cache.
                 const ndent = insertDentry(
@@ -1155,6 +1197,10 @@ fn isCaseInsensitive(mnt: ?*Mount) bool {
     return if (mnt) |m| m.filesystem.case_insensitive else false;
 }
 
+/// Get a copy of the current task's credential.
+inline fn credential() Credential {
+    return urd.sched.getCurrent().group.getCredential();
+}
 // =============================================================
 // Path resolution
 // =============================================================
@@ -1192,5 +1238,6 @@ const common = @import("common");
 const block = common.block;
 const urd = @import("urthr");
 const sched = urd.sched;
+const Credential = urd.task.Credential;
 const Event = urd.sync.Event;
 const Mutex = urd.sync.Mutex;
