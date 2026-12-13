@@ -100,7 +100,7 @@ test "open: effective IDs are used rather than the real ones" {
     defer Tmpfs.deinit();
 
     try makeFile(f, alice, 0o600);
-    try makeFile(mnt ++ "/g", root, 0o600);
+    try makeFile(g, root, 0o600);
 
     // Real UID is root, but the effective UID is Alice.
     try utest.runChild(struct {
@@ -109,7 +109,7 @@ test "open: effective IDs are used rather than the real ones" {
             try utest.expectSuccess(linux.setresuid(0, alice.uid, 0));
 
             try expectOpen(f, rdwr, .SUCCESS);
-            try expectOpen(mnt ++ "/g", rdonly, .ACCES);
+            try expectOpen(g, rdonly, .ACCES);
         }
     });
 }
@@ -119,10 +119,10 @@ test "open: super-user bypasses read and write permission" {
     defer Tmpfs.deinit();
 
     try makeFile(f, root, 0o000);
-    try makeFile(mnt ++ "/g", alice, 0o000);
+    try makeFile(g, alice, 0o000);
 
     try expectOpen(f, rdwr, .SUCCESS);
-    try expectOpen(mnt ++ "/g", rdwr, .SUCCESS);
+    try expectOpen(g, rdwr, .SUCCESS);
 }
 
 test "open: permission is not checked again on operations through the fd" {
@@ -401,11 +401,11 @@ test "chmod: only the owner or the super-user can change the mode" {
     defer Tmpfs.deinit();
 
     try makeFile(f, bob, 0o666);
-    try makeFile(mnt ++ "/g", alice, 0o600);
+    try makeFile(g, alice, 0o600);
     try runAs(alice, struct {
         pub fn lambda() !void {
             try expectErrno(.PERM, linux.chmod(f, 0o600));
-            try utest.expectSuccess(linux.chmod(mnt ++ "/g", 0o644));
+            try utest.expectSuccess(linux.chmod(g, 0o644));
         }
     });
     try utest.expectSuccess(linux.chmod(f, 0o600));
@@ -557,11 +557,11 @@ test "access: super-user needs at least one execute bit for X_OK" {
     defer Tmpfs.deinit();
 
     try makeFile(f, alice, 0o666);
-    try makeFile(mnt ++ "/g", alice, 0o001);
+    try makeFile(g, alice, 0o001);
     try makeFile(mnt ++ "/h", alice, 0o000);
 
     try expectErrno(.ACCES, linux.access(f, linux.X_OK));
-    try utest.expectSuccess(linux.access(mnt ++ "/g", linux.X_OK));
+    try utest.expectSuccess(linux.access(g, linux.X_OK));
     try utest.expectSuccess(linux.access(mnt ++ "/h", linux.R_OK | linux.W_OK));
 }
 
@@ -607,14 +607,14 @@ test "execve: execute permission is checked before the file format" {
     defer Tmpfs.deinit();
 
     try makeFile(f, alice, 0o700);
-    try makeFile(mnt ++ "/g", bob, 0o700);
+    try makeFile(g, bob, 0o700);
 
     try runAs(alice, struct {
         pub fn lambda() !void {
             // Executable but not a valid image.
             try expectErrno(.NOEXEC, tryExec(f));
             // Others cannot execute it.
-            try expectErrno(.ACCES, tryExec(mnt ++ "/g"));
+            try expectErrno(.ACCES, tryExec(g));
         }
     });
 }
@@ -624,6 +624,7 @@ test "execve: execute permission is checked before the file format" {
 
 // Test file paths.
 const f = mnt ++ "/f";
+const g = mnt ++ "/g";
 const d = mnt ++ "/d";
 
 /// Users.
