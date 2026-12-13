@@ -61,6 +61,8 @@ keys: KeySet = .empty,
 grabber: ?Grab = null,
 /// Whether events have been reported since the last sync.
 dirty: bool = false,
+/// Key repeat state.
+repeater: Repeater = .{},
 /// Lock protecting the device state.
 lock: SpinLock = .{},
 
@@ -81,24 +83,40 @@ pub fn reportKey(self: *Self, key: Key, state: KeyState) void {
     const index = @backingInt(key);
     if (index >= key_capacity) return;
 
-    const ie = self.lock.lockDisableIrq();
-    defer self.lock.unlockRestoreIrq(ie);
+    var update_repeat = false;
+    {
+        const ie = self.lock.lockDisableIrq();
+        defer self.lock.unlockRestoreIrq(ie);
 
-    const pressed = self.keys.isSet(index);
-    switch (state) {
-        .press => {
-            if (pressed) return;
-            self.keys.set(index);
-        },
-        .release => {
-            if (!pressed) return;
-            self.keys.unset(index);
-        },
-        .repeat => if (!pressed) return,
+        const pressed = self.keys.isSet(index);
+        switch (state) {
+            .press => {
+                if (pressed) return;
+                self.keys.set(index);
+                self.repeater.key = key;
+                update_repeat = true;
+            },
+            .release => {
+                if (!pressed) return;
+                self.keys.unset(index);
+                if (self.repeater.key == key) {
+                    self.repeater.key = null;
+                    update_repeat = true;
+                }
+            },
+            .repeat => if (!pressed) return,
+        }
+
+        self.dirty = true;
+        Handler.dispatchKey(self, key, state);
     }
 
-    self.dirty = true;
-    Handler.dispatchKey(self, key, state);
+    if (update_repeat) {
+        self.repeater.cancel();
+        if (state == .press) {
+            self.repeater.start();
+        }
+    }
 }
 
 /// Report the end of a packet of events.
@@ -157,6 +175,52 @@ pub fn isPressed(self: *const Self, key: Key) bool {
     return index < key_capacity and self.keys.isSet(index);
 }
 
+/// Tracks the state of key repetition by holding a key.
+const Repeater = struct {
+    /// Key currently being repeated.
+    key: ?Key = null,
+    /// Timer to generate repeat events.
+    timer: time.Timer = .{
+        .deadline_ns = 0,
+        .callback = onRepeat,
+        .fired = true,
+    },
+
+    /// Delay before key holding starts to repeat in nanoseconds.
+    const delay_ns = 300 * std.time.ns_per_ms;
+    /// Interval between repeats of a key repeat in nanoseconds.
+    const period_ns = 40 * std.time.ns_per_ms;
+
+    /// Arm the repeater timer to start generating repeat events.
+    pub fn start(self: *Repeater) void {
+        const now = time.getMonotonic();
+        self.timer.deadline_ns = now +| delay_ns;
+        self.timer.interval_ns = period_ns;
+        time.scheduleTimer(&self.timer);
+    }
+
+    /// Cancel the current repeat timer.
+    pub fn cancel(self: *Repeater) void {
+        _ = time.cancelTimer(&self.timer);
+    }
+
+    /// Generate a repeat event of the key held down.
+    ///
+    /// Called in IRQ context with the lock of the timer queue held.
+    pub fn onRepeat(timer: *time.Timer) void {
+        const repeater: *Repeater = @fieldParentPtr("timer", timer);
+        const self: *Self = @fieldParentPtr("repeater", repeater);
+
+        const key = blk: {
+            const ie = self.lock.lockDisableIrq();
+            defer self.lock.unlockRestoreIrq(ie);
+            break :blk repeater.key orelse return;
+        };
+        self.reportKey(key, .repeat);
+        self.sync();
+    }
+};
+
 // =============================================================
 // Imports
 // =============================================================
@@ -167,5 +231,6 @@ const rtt = common.rtt;
 const Key = common.input_codes.Key;
 const urd = @import("urthr");
 const fs = urd.fs;
+const time = urd.time;
 const SpinLock = urd.sync.SpinLock;
 const Handler = @import("Handler.zig");
