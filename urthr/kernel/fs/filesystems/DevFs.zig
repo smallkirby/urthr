@@ -13,9 +13,6 @@ next_inum: usize = 2,
 /// Lock protecting the directory entries.
 lock: SpinLock = .{},
 
-/// Maximum number of entries in a directory.
-const max_entries = 64;
-
 /// Instantiate the device filesystem.
 pub fn init(allocator: Allocator) fs.Error!*Self {
     const self = try allocator.create(Self);
@@ -79,13 +76,11 @@ pub fn registerDirectory(self: *Self, path: []const u8) fs.Error!void {
 /// Entries of a directory.
 const Directory = struct {
     /// Entries.
-    entries: [max_entries]DevEntry = undefined,
-    /// The number of entries.
-    count: usize = 0,
+    entries: std.ArrayList(DevEntry) = .empty,
 
     /// Find an entry by name.
     fn find(self: *const Directory, name: []const u8) ?DevEntry {
-        for (self.entries[0..self.count]) |entry| {
+        for (self.entries.items) |entry| {
             if (std.mem.eql(u8, entry.name, name)) return entry;
         } else return null;
     }
@@ -185,13 +180,13 @@ fn addEntry(self: *Self, parent: *InodeImpl, name: []const u8, inode: *InodeImpl
 
     const dir = parent.dir.?;
     if (dir.find(name) != null) return fs.Error.AlreadyExists;
-    if (dir.count == max_entries) return fs.Error.NoSpace;
 
-    dir.entries[dir.count] = .{
-        .name = try self.allocator.dupe(u8, name),
+    const name_copy = try self.allocator.dupe(u8, name);
+    errdefer self.allocator.free(name_copy);
+    try dir.entries.append(self.allocator, .{
+        .name = name_copy,
         .inode = inode,
-    };
-    dir.count += 1;
+    });
 }
 
 /// Get the entry of the directory at the given index.
@@ -200,7 +195,7 @@ fn entryAt(self: *Self, parent: *InodeImpl, index: usize) ?DevEntry {
     defer self.lock.unlockRestoreIrq(ie);
 
     const dir = parent.dir.?;
-    return if (index < dir.count) dir.entries[index] else null;
+    return if (index < dir.entries.items.len) dir.entries.items[index] else null;
 }
 
 // =============================================================
@@ -268,7 +263,10 @@ fn ideinit(inode: *fs.Inode) void {
     const ctx = InodeImpl.from(inode);
     const allocator = ctx.devfs.allocator;
 
-    if (ctx.dir) |dir| allocator.destroy(dir);
+    if (ctx.dir) |dir| {
+        dir.entries.deinit(allocator);
+        allocator.destroy(dir);
+    }
     allocator.destroy(ctx);
 }
 
