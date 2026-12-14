@@ -32,8 +32,8 @@ pub fn sysWait4(pid: i32, wstatus: ?*i32, options: WaitOptions, rusage: usize) R
 
     if (rusage != 0) {
         const usage = Rusage{
-            .utime = .fromNs(ticksToNs(result.cpu_times.user)),
-            .stime = .fromNs(ticksToNs(result.cpu_times.sys)),
+            .utime = .fromNs(urd.time.ticksToNs(result.cpu_times.user)),
+            .stime = .fromNs(urd.time.ticksToNs(result.cpu_times.sys)),
         };
         urd.uaccess.copyToUser(rusage, std.mem.asBytes(&usage)) catch return .err(.fault);
     }
@@ -61,8 +61,8 @@ pub fn sysGetRusage(who: Rusage.Who, usage: *align(1) Rusage) ReturnType {
     };
 
     const res = Rusage{
-        .utime = .fromNs(ticksToNs(time.user)),
-        .stime = .fromNs(ticksToNs(time.sys)),
+        .utime = .fromNs(urd.time.ticksToNs(time.user)),
+        .stime = .fromNs(urd.time.ticksToNs(time.sys)),
     };
     urd.uaccess.copyToUser(usage, std.mem.asBytes(&res)) catch return .err(.fault);
 
@@ -90,17 +90,10 @@ const Rusage = extern struct {
     };
 };
 
-/// Convert raw timer ticks to nanoseconds without overflow.
-fn ticksToNs(ticks: u64) u64 {
-    const freq: u64 = arch.timer.getFreq();
-    return (ticks / freq * std.time.ns_per_s) +
-        (ticks % freq * std.time.ns_per_s / freq);
-}
-
 /// Convert raw timer ticks to userland clock ticks.
 fn ticksToUserTicks(ticks: u64) i64 {
     const ns_per_tick = std.time.ns_per_s / clock_ticks_per_sec;
-    return @intCast(ticksToNs(ticks) / ns_per_tick);
+    return @intCast(urd.time.ticksToNs(ticks) / ns_per_tick);
 }
 
 /// Clock ticks per second exposed to userland.

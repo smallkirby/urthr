@@ -62,7 +62,7 @@ pub fn localInit(cpu: usize) void {
         return;
     }
 
-    arch.setPerCpuBase(@intFromPtr(rawGetCpuHead(cpu)) -% @intFromPtr(&__per_cpu_start));
+    arch.setPerCpuBase(baseOf(cpu));
 
     percpu_thiscpu_initialized[cpu] = true;
 }
@@ -81,6 +81,27 @@ pub inline fn get(comptime pointer: anytype) @typeInfo(@TypeOf(pointer)).pointer
     const ie = arch.intr.maskAll();
     defer arch.intr.setMask(ie);
     return ptr(pointer).*;
+}
+
+/// Get the address of the per-CPU variable for the specified CPU.
+///
+/// This function does not perform any synchronization with other CPUs.
+/// Caller is responsible for synchronizing access to the per-CPU variable.
+pub inline fn ptrFor(comptime pointer: anytype, cpu: usize) @TypeOf(pointer) {
+    return common.pcpu.ptrAt(baseOf(cpu), pointer);
+}
+
+/// Get the value of the per-CPU variable for the specified CPU.
+///
+/// This function does not perform any synchronization with other CPUs.
+/// Caller is responsible for synchronizing access to the per-CPU variable.
+pub inline fn getFor(comptime pointer: anytype, cpu: usize) @typeInfo(@TypeOf(pointer)).pointer.child {
+    return ptrFor(pointer, cpu).*;
+}
+
+/// Get the per-CPU base offset for the specified CPU.
+inline fn baseOf(cpu: usize) usize {
+    return @intFromPtr(rawGetCpuHead(cpu)) -% @intFromPtr(&__per_cpu_start);
 }
 
 /// Get the virtual address of per-CPU data area for the given CPU.

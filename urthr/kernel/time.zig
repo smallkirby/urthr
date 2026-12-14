@@ -171,14 +171,17 @@ pub fn getTime(clock: Clock) Ktimestamp {
     };
 }
 
+/// Convert raw timer ticks to nanoseconds without overflow.
+pub fn ticksToNs(ticks: u64) u64 {
+    const freq: u64 = arch.timer.getFreq();
+    const sec = ticks / freq;
+    const rem = ticks % freq;
+    return (sec * std.time.ns_per_s) + (rem * std.time.ns_per_s / freq);
+}
+
 /// Get the current monotonic kernel timestamp in nanoseconds.
 pub fn getMonotonic() Ktimestamp {
-    const count: u64 = arch.timer.getCount();
-    const freq: u64 = arch.timer.getFreq();
-
-    const sec = count / freq;
-    const rem = count % freq;
-    return sec * std.time.ns_per_s + rem * std.time.ns_per_s / freq;
+    return ticksToNs(arch.timer.getCount());
 }
 
 /// Get the current wall-clock time in nanoseconds since the UNIX epoch.

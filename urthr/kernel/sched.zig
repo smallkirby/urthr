@@ -431,6 +431,40 @@ fn getIdle() *Thread {
     return pcpu.get(&idle);
 }
 
+/// Get the idle thread for the specified core.
+///
+/// Caller must ensure that the core has been initialized, and has its idle thread.
+fn getIdleFor(core: usize) *Thread {
+    rtt.expect(lock.isLocked());
+    rtt.expect(core < board.num_cpus);
+    return pcpu.getFor(&idle, core);
+}
+
+/// Check if the specified core is currently idle.
+fn isCoreIdle(core: usize) bool {
+    return (idle_cores & (@as(CpuMask, 1) << @intCast(core))) != 0;
+}
+
+/// Count the total CPU time in nanoseconds spent in idle threads across all cores.
+///
+/// Caller must ensure that all cores have been initialized and have their idle threads set.
+pub fn countIdleTime() u64 {
+    const ie = lock.lockDisableIrq();
+    defer lock.unlockRestoreIrq(ie);
+    const now = arch.timer.getCount();
+
+    var total: usize = 0;
+    for (0..board.num_cpus) |core| {
+        const th = getIdleFor(core);
+        total += th.cpu.times.total();
+
+        if (isCoreIdle(core)) {
+            total += now -| th.cpu.last_exec_start;
+        }
+    }
+    return time.ticksToNs(total);
+}
+
 // =============================================================
 // Timer
 // =============================================================
@@ -499,6 +533,7 @@ const options = @import("options");
 const common = @import("common");
 const rtt = common.rtt;
 const page_size = common.mem.size_4kib;
+const board = @import("board").impl;
 const urd = @import("urthr");
 const pcpu = urd.pcpu;
 const sperf = urd.sperf;

@@ -8,6 +8,7 @@ const Self = @This();
 const root_node: Node = .dyndir("", &.{
     @import("procfs/meminfo.zig").node,
     @import("procfs/self.zig").node,
+    @import("procfs/uptime.zig").node,
 }, .{
     .child = &@import("procfs/pid.zig").node,
     .next = dPidNext,
