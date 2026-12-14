@@ -14,6 +14,11 @@ pub const Clock = enum {
     monotonic,
 };
 
+/// Constant clock ticks per second exposed to userland.
+///
+/// Independent of the hardware timer frequency nor kernel timer implementation.
+pub const user_hz = 100;
+
 /// Offset of the wall-clock time from the monotonic timestamp in nanoseconds.
 var realtime_offset: std.atomic.Value(Ktimestamp) = .init(0);
 
@@ -177,6 +182,11 @@ pub fn ticksToNs(ticks: u64) u64 {
     const sec = ticks / freq;
     const rem = ticks % freq;
     return (sec * std.time.ns_per_s) + (rem * std.time.ns_per_s / freq);
+}
+
+/// Convert raw timer ticks to userland clock ticks.
+pub fn ticksToUserHz(ticks: u64) u64 {
+    return ticksToNs(ticks) / (std.time.ns_per_s / user_hz);
 }
 
 /// Get the current monotonic kernel timestamp in nanoseconds.

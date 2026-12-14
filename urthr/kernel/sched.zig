@@ -10,6 +10,8 @@ var current: ?*Thread linksection(pcpu.section) = null;
 var pending_unlock: ?*SpinLock linksection(pcpu.section) = null;
 /// Counter of disabled preemption on this core.
 var preempt_disable_count: usize linksection(pcpu.section) = 0;
+/// CPU time accounted on this core.
+var cpu_stat: CpuStat linksection(pcpu.section) = .{};
 
 /// Bitmask of cores running their idle thread.
 var idle_cores: CpuMask = 0;
@@ -445,24 +447,49 @@ fn isCoreIdle(core: usize) bool {
     return (idle_cores & (@as(CpuMask, 1) << @intCast(core))) != 0;
 }
 
-/// Count the total CPU time in nanoseconds spent in idle threads across all cores.
+/// CPU time of a core in raw timer ticks.
+pub const CpuStat = struct {
+    /// Time spent in userland.
+    user: u64 = 0,
+    /// Time spent in kernel, excluding idle.
+    sys: u64 = 0,
+    /// Time spent in the idle thread.
+    idle: u64 = 0,
+
+    /// Accumulate CPU time.
+    pub fn add(self: *CpuStat, other: CpuStat) void {
+        self.user += other.user;
+        self.sys += other.sys;
+        self.idle += other.idle;
+    }
+};
+
+/// Get the CPU time in raw timer ticks accounted on each core.
 ///
 /// Caller must ensure that all cores have been initialized and have their idle threads set.
-pub fn countIdleTime() u64 {
+pub fn getCpuStats() [board.num_cpus]CpuStat {
     const ie = lock.lockDisableIrq();
     defer lock.unlockRestoreIrq(ie);
     const now = arch.timer.getCount();
 
-    var total: usize = 0;
-    for (0..board.num_cpus) |core| {
-        const th = getIdleFor(core);
-        total += th.cpu.times.total();
+    var stats: [board.num_cpus]CpuStat = undefined;
+    for (&stats, 0..) |*stat, core| {
+        stat.* = pcpu.getFor(&cpu_stat, core);
 
         if (isCoreIdle(core)) {
-            total += now -| th.cpu.last_exec_start;
+            stat.idle += now -| getIdleFor(core).cpu.last_exec_start;
         }
     }
-    return time.ticksToNs(total);
+    return stats;
+}
+
+/// Get the CPU time in raw timer ticks accounted across all cores.
+pub fn getCpuStat() CpuStat {
+    var total: CpuStat = .{};
+    for (getCpuStats()) |stat| {
+        total.add(stat);
+    }
+    return total;
 }
 
 // =============================================================
@@ -510,10 +537,20 @@ fn accountRuntime() void {
     const now = arch.timer.getCount();
     const delta = now - cur.cpu.last_exec_start;
 
+    // Account of the current thread's runtime.
     cur.cpu.last_exec_start = now;
     switch (cur.cpu.mode) {
         .user => cur.cpu.times.user += delta,
         .kernel => cur.cpu.times.sys += delta,
+    }
+
+    // Account of the current core's CPU time.
+    const stat = pcpu.ptr(&cpu_stat);
+    if (cur == getIdle()) {
+        stat.idle += delta;
+    } else switch (cur.cpu.mode) {
+        .user => stat.user += delta,
+        .kernel => stat.sys += delta,
     }
 }
 

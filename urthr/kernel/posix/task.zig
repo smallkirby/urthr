@@ -92,14 +92,8 @@ const Rusage = extern struct {
 
 /// Convert raw timer ticks to userland clock ticks.
 fn ticksToUserTicks(ticks: u64) i64 {
-    const ns_per_tick = std.time.ns_per_s / clock_ticks_per_sec;
-    return @intCast(urd.time.ticksToNs(ticks) / ns_per_tick);
+    return @intCast(urd.time.ticksToUserHz(ticks));
 }
-
-/// Clock ticks per second exposed to userland.
-///
-/// Independent of the hardware timer frequency nor kernel timer implementation.
-const clock_ticks_per_sec = 100;
 
 /// syscall: times
 pub fn sysTimes(buf: ?*align(1) Tms) ReturnType {
@@ -116,7 +110,7 @@ pub fn sysTimes(buf: ?*align(1) Tms) ReturnType {
         }) catch return .err(.fault);
     }
 
-    const ns_per_tick = std.time.ns_per_s / clock_ticks_per_sec;
+    const ns_per_tick = std.time.ns_per_s / urd.time.user_hz;
     return .success(@intCast(urd.time.getMonotonic() / ns_per_tick));
 }
 
