@@ -260,6 +260,19 @@ pub fn findMember(self: *Self, tid: thread.Id) ?*Thread {
     } else return null;
 }
 
+/// Count live members of this group in the given state.
+pub fn countMembersIn(self: *Self, state: thread.State) usize {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    var total: usize = 0;
+    var it = self._members.iter();
+    while (it.next()) |th| {
+        if (th.state == state) total += 1;
+    }
+    return total;
+}
+
 /// Mark every member of this group for termination with the given status.
 pub fn markDying(self: *Self, status: thread.ExitStatus) void {
     const ie = self._lock.lockDisableIrq();

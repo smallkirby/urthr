@@ -10,8 +10,11 @@ var current: ?*Thread linksection(pcpu.section) = null;
 var pending_unlock: ?*SpinLock linksection(pcpu.section) = null;
 /// Counter of disabled preemption on this core.
 var preempt_disable_count: usize linksection(pcpu.section) = 0;
+
 /// CPU time accounted on this core.
 var cpu_stat: CpuStat linksection(pcpu.section) = .{};
+/// Number of context switches on this core.
+var ctxt_count: u64 linksection(pcpu.section) = 0;
 
 /// Bitmask of cores running their idle thread.
 var idle_cores: CpuMask = 0;
@@ -328,6 +331,7 @@ fn rescheduleImpl(caller_lock: ?*SpinLock, next_state: thread.State, skip: ?*con
         }
         setCurrent(next);
         setIdle(next == getIdle());
+        pcpu.ptr(&ctxt_count).* += 1;
 
         // Switch user-space page table if needed.
         arch.mmu.switchAddressSpace(next.vmm.as, urd.mem.page);
@@ -488,6 +492,32 @@ pub fn getCpuStat() CpuStat {
     var total: CpuStat = .{};
     for (getCpuStats()) |stat| {
         total.add(stat);
+    }
+    return total;
+}
+
+/// Count the number of context switches since boot across all cores.
+pub fn getCtxtSwitchCount() u64 {
+    var total: u64 = 0;
+    for (0..board.num_cpus) |core| {
+        total += pcpu.ptrFor(&ctxt_count, core).*;
+    }
+    return total;
+}
+
+/// Count runnable threads.
+pub fn countRunnable() usize {
+    const ie = lock.lockDisableIrq();
+    defer lock.unlockRestoreIrq(ie);
+
+    // Count threads in the ready queue.
+    var total: usize = 0;
+    var it = qready.iter();
+    while (it.next()) |_| total += 1;
+    // Count threads currently running on each core.
+    for (0..board.num_cpus) |core| {
+        const cur = pcpu.getFor(&current, core) orelse continue;
+        if (cur != getIdleFor(core)) total += 1;
     }
     return total;
 }

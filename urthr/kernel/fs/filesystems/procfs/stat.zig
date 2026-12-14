@@ -22,6 +22,22 @@ fn generate(_: ?Tgid, writer: *Writer) Writer.Error!void {
 
     // "intr"
     try printIntr(writer);
+
+    // "ctxt", "btime", "processes", "procs_running", "procs_blocked"
+    try writer.print(
+        \\ctxt {d}
+        \\btime {d}
+        \\processes {d}
+        \\procs_running {d}
+        \\procs_blocked {d}
+        \\
+    , .{
+        urd.sched.getCtxtSwitchCount(),
+        urd.time.getBootTime(),
+        urd.task.countCreated(),
+        urd.sched.countRunnable(),
+        urd.task.countThreadsIn(.blocked),
+    });
 }
 
 /// Print a row of CPU times.

@@ -213,6 +213,11 @@ pub fn setRealtime(ns: Ktimestamp) error{InvalidArgument}!void {
     realtime_offset.store(ns - now, .release);
 }
 
+/// Get the boot time in seconds since the UNIX epoch.
+pub fn getBootTime() u64 {
+    return realtime_offset.load(.acquire) / std.time.ns_per_s;
+}
+
 /// Get the monotonic timestamp after the specified duration in nanoseconds.
 inline fn getMonotonicAfter(ns: u64) Ktimestamp {
     return getMonotonic() +| ns;

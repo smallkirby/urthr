@@ -794,6 +794,24 @@ pub fn forEachProcess(pgid: thread.Pgid, ctx: anytype, action: fn (@TypeOf(ctx),
     return found;
 }
 
+/// Count the number of threads created since boot.
+pub fn countCreated() u64 {
+    return id_next.load(.monotonic) - 1;
+}
+
+/// Count live threads in the given state.
+pub fn countThreadsIn(state: thread.State) usize {
+    const ie = ptable_lock.lockDisableIrq();
+    defer ptable_lock.unlockRestoreIrq(ie);
+
+    var total: usize = 0;
+    var it = ptable.iterator();
+    while (it.next()) |node| {
+        total += node.container().countMembersIn(state);
+    }
+    return total;
+}
+
 // =============================================================
 // Internals
 
