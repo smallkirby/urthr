@@ -12,7 +12,7 @@ test "syscall: utimensat" {
 }
 
 test "utimensat sets the timestamps of a path" {
-    const fd = try makeTempFile(filename);
+    const fd = try utest.fs.createfd(filename);
     defer _ = linux.close(fd);
     defer _ = linux.unlink(filename);
 
@@ -30,7 +30,7 @@ test "utimensat sets the timestamps of a path" {
 }
 
 test "utimensat honors UTIME_NOW and UTIME_OMIT" {
-    const fd = try makeTempFile(filename);
+    const fd = try utest.fs.createfd(filename);
     defer _ = linux.close(fd);
     defer _ = linux.unlink(filename);
 
@@ -116,7 +116,7 @@ test "futimens updates an open file descriptor" {
 }
 
 test "utimensat leaves a field unchanged for UTIME_OMIT" {
-    const fd = try makeTempFile(filename);
+    const fd = try utest.fs.createfd(filename);
     defer _ = linux.close(fd);
     defer _ = linux.unlink(filename);
 
@@ -138,7 +138,7 @@ test "utimensat leaves a field unchanged for UTIME_OMIT" {
 }
 
 test "utimensat with null times sets both to the current time" {
-    const fd = try makeTempFile(filename);
+    const fd = try utest.fs.createfd(filename);
     defer _ = linux.close(fd);
     defer _ = linux.unlink(filename);
 
@@ -156,7 +156,7 @@ test "utimensat with null times sets both to the current time" {
 }
 
 test "write updates the modification time" {
-    const fd = try makeTempFile(filename);
+    const fd = try utest.fs.createfd(filename);
     defer _ = linux.close(fd);
     defer _ = linux.unlink(filename);
 
@@ -187,17 +187,6 @@ const UTIME_OMIT: i64 = (1 << 30) - 2;
 
 /// Test filename.
 const filename = Test.base_dir ++ "utime.txt";
-
-/// Create a writable file for a test and return its fd.
-fn makeTempFile(path: [*:0]const u8) !i32 {
-    const fd = linux.open(path, .{
-        .ACCMODE = .RDWR,
-        .CREAT = true,
-        .TRUNC = true,
-    }, 0o644);
-    try utest.expectSuccess(fd);
-    return @intCast(fd);
-}
 
 // =============================================================
 // Imports

@@ -1,5 +1,5 @@
 test "fsync on a written regular file succeeds" {
-    const fd = try createFile(path);
+    const fd = try utest.fs.createfd(path);
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
@@ -7,7 +7,7 @@ test "fsync on a written regular file succeeds" {
 }
 
 test "fdatasync on a written regular file succeeds" {
-    const fd = try createFile(path);
+    const fd = try utest.fs.createfd(path);
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
@@ -15,7 +15,7 @@ test "fdatasync on a written regular file succeeds" {
 }
 
 test "fsync does not change the file content" {
-    const fd = try createFile(path);
+    const fd = try utest.fs.createfd(path);
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
@@ -42,7 +42,7 @@ test "fsync on a pipe fails with EINVAL" {
 }
 
 test "syncfs on a regular file succeeds" {
-    const fd = try createFile(path);
+    const fd = try utest.fs.createfd(path);
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
@@ -54,7 +54,7 @@ test "syncfs with an unopened fd fails with EBADF" {
 }
 
 test "sync succeeds" {
-    const fd = try createFile(path);
+    const fd = try utest.fs.createfd(path);
     defer cleanup(fd);
 
     try testing.expectEqual(@as(usize, 4), linux.write(fd, "abcd", 4));
@@ -66,16 +66,6 @@ test "sync succeeds" {
 // =============================================================
 
 const path = "/synct1";
-
-fn createFile(p: [:0]const u8) !i32 {
-    const ret = linux.open(p, .{
-        .ACCMODE = .RDWR,
-        .CREAT = true,
-        .TRUNC = true,
-    }, 0o644);
-    try utest.expectSuccess(ret);
-    return @intCast(ret);
-}
 
 fn cleanup(fd: i32) void {
     _ = linux.close(fd);

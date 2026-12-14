@@ -2,7 +2,7 @@ test "write, read, truncate on tmpfs" {
     try Tmpfs.setup();
     defer Tmpfs.deinit();
 
-    const fd = try openFd(mnt ++ "/f", .{
+    const fd = try utest.fs.openfd(mnt ++ "/f", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -30,7 +30,7 @@ test "sparse write reads zeros in the hole" {
     try Tmpfs.setup();
     defer Tmpfs.deinit();
 
-    const fd = try openFd(mnt ++ "/sparse", .{
+    const fd = try utest.fs.openfd(mnt ++ "/sparse", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -46,7 +46,7 @@ test "write beyond the capacity fails with ENOSPC" {
     try Tmpfs.setup();
     defer Tmpfs.deinit();
 
-    const fd = try openFd(mnt ++ "/big", .{
+    const fd = try utest.fs.openfd(mnt ++ "/big", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -64,7 +64,7 @@ test "directory holds more than a handful of entries and survives removals" {
     var names: [200][32:0]u8 = undefined;
     for (&names, 0..) |*n, i| {
         _ = try std.fmt.bufPrintSentinel(n, mnt ++ "/e{d}", .{i}, 0);
-        const fd = try openFd(n, .{
+        const fd = try utest.fs.openfd(n, .{
             .ACCMODE = .RDWR,
             .CREAT = true,
         });
@@ -90,7 +90,7 @@ test "unlinked file stays usable while open" {
     try Tmpfs.setup();
     defer Tmpfs.deinit();
 
-    const fd = try openFd(mnt ++ "/u", .{
+    const fd = try utest.fs.openfd(mnt ++ "/u", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -116,7 +116,7 @@ test "rename replaces an existing file and moves across directories" {
 
     // Create /tmpfs/a.
     try utest.expectSuccess(linux.mkdir(mnt ++ "/d", 0o755));
-    const a = try openFd(mnt ++ "/a", .{
+    const a = try utest.fs.openfd(mnt ++ "/a", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -124,7 +124,7 @@ test "rename replaces an existing file and moves across directories" {
     _ = linux.close(a);
 
     // Create /tmpfs/d/b.
-    const b = try openFd(mnt ++ "/d/b", .{ .ACCMODE = .RDWR, .CREAT = true });
+    const b = try utest.fs.openfd(mnt ++ "/d/b", .{ .ACCMODE = .RDWR, .CREAT = true });
     _ = linux.close(b);
 
     // Rename /tmpfs/a to /tmpfs/d/b, replacing the existing file.
@@ -135,7 +135,7 @@ test "rename replaces an existing file and moves across directories" {
     );
 
     // /tmpfs/d/b now holds the contents of the original /tmpfs/a.
-    const fd = try openFd(mnt ++ "/d/b", .{});
+    const fd = try utest.fs.openfd(mnt ++ "/d/b", .{});
     defer _ = linux.close(fd);
     var c: [1]u8 = undefined;
     try testing.expectEqual(1, linux.read(fd, &c, 1));
@@ -163,7 +163,7 @@ test "chmod and utimensat on tmpfs" {
     try Tmpfs.setup();
     defer Tmpfs.deinit();
 
-    const fd = try openFd(mnt ++ "/m", .{
+    const fd = try utest.fs.openfd(mnt ++ "/m", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -180,13 +180,6 @@ test "chmod and utimensat on tmpfs" {
 
 const Tmpfs = utest.fs.Tmpfs;
 const mnt = Tmpfs.mnt;
-
-/// Open a file and returns its file descriptor.
-fn openFd(path: [*:0]const u8, flags: linux.O) !i32 {
-    const ret = linux.open(path, flags, 0o644);
-    try utest.expectSuccess(ret);
-    return @intCast(ret);
-}
 
 // =============================================================
 // Imports

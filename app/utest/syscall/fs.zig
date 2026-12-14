@@ -109,6 +109,22 @@ pub fn statxfd(fd: i32) !linux.Statx {
     return stx;
 }
 
+/// Open the file with mode 0o644 and return its file descriptor.
+pub fn openfd(path: [*:0]const u8, flags: linux.O) !i32 {
+    const ret = linux.open(path, flags, 0o644);
+    try utest.expectSuccess(ret);
+    return @intCast(ret);
+}
+
+/// Create a readable and writable file and return its file descriptor.
+pub fn createfd(path: [*:0]const u8) !i32 {
+    return openfd(path, .{
+        .ACCMODE = .RDWR,
+        .CREAT = true,
+        .TRUNC = true,
+    });
+}
+
 /// Helper to mount a fresh tmpfs for a test.
 pub const Tmpfs = struct {
     /// Mount point for the tmpfs.
