@@ -5,7 +5,7 @@ pub const node: Node = .file("stat", &seq.fops(generate));
 fn generate(_: ?Tgid, writer: *Writer) Writer.Error!void {
     const stats = urd.sched.getCpuStats();
 
-    // CPU rows.
+    // "cpu<N>"
     {
         // Total.
         var total: urd.sched.CpuStat = .{};
@@ -19,6 +19,9 @@ fn generate(_: ?Tgid, writer: *Writer) Writer.Error!void {
             try printCpuRow(writer, name, stat);
         }
     }
+
+    // "intr"
+    try printIntr(writer);
 }
 
 /// Print a row of CPU times.
@@ -49,6 +52,27 @@ fn printCpuRow(writer: *Writer, name: []const u8, stat: anytype) Writer.Error!vo
     });
 }
 
+/// Print the row of interrupt counts.
+///
+/// Vectors after the last one that has ever fired are omitted.
+fn printIntr(writer: *Writer) Writer.Error!void {
+    var total = except.countLarge();
+    var last: usize = 0;
+    for (0..except.num_fixed_vectors) |vector| {
+        const count = except.countOf(vector);
+        total += count;
+        if (count != 0) last = vector;
+    }
+
+    // Numbered + unnumbered interrupts.
+    try writer.print("intr {d}", .{total});
+    // Numbered interrupts.
+    for (0..last + 1) |vector| {
+        try writer.print(" {d}", .{except.countOf(vector)});
+    }
+    try writer.writeByte('\n');
+}
+
 // =============================================================
 // Imports
 // =============================================================
@@ -57,6 +81,7 @@ const std = @import("std");
 const Writer = std.Io.Writer;
 const common = @import("common");
 const urd = @import("urthr");
+const except = urd.exception;
 const Node = urd.fs.ProcFs.Node;
 const Tgid = urd.task.thread.Tgid;
 const seq = @import("seq.zig");

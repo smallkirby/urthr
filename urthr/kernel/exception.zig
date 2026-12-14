@@ -20,6 +20,8 @@ pub const HandlerInfo = struct {
 /// Interrupt vector number.
 pub const Vector = u64;
 
+/// Number of fixed vectors that have a statistic counter.
+pub const num_fixed_vectors = num_interrupts;
 /// Number of supported fixed-size exceptions.
 const num_interrupts = 512;
 /// The first interrupt vector for large interrupts.
@@ -29,6 +31,11 @@ const large_interrupts_start = 8192;
 var handlers: [num_interrupts]?HandlerInfo = @splat(null);
 /// Interrupt handlers for large exceptions.
 var large_handlers: LargeIrq.Tree = .{};
+
+/// Number of handled interrupts per fixed vector on this core.
+var fixed_counts: [num_interrupts]u64 linksection(pcpu.section) = @splat(0);
+/// Number of handled interrupts of large vectors on this core.
+var large_count: u64 linksection(pcpu.section) = 0;
 
 /// Initialize IRQ handling common to all CPUs.
 ///
@@ -57,6 +64,7 @@ pub fn initLocal() urd.mem.Error!void {
 fn call(vector: Vector) ?void {
     switch (getExceptionType(vector)) {
         .fixed => if (handlers[vector]) |handler| {
+            pcpu.ptr(&fixed_counts)[vector] += 1;
             handler.function(@intCast(vector), handler.ctx);
         } else {
             log.warn("No handler registered for interrupt vector: {}", .{vector});
@@ -64,6 +72,7 @@ fn call(vector: Vector) ?void {
         },
 
         .large => if (large_handlers.find(vector)) |irq| {
+            pcpu.ptr(&large_count).* += 1;
             const handler = irq.container().handler;
             handler.function(@intCast(vector), handler.ctx);
         } else {
@@ -101,6 +110,24 @@ pub fn setHandler(vector: Vector, handler: HandlerInfo) Error!void {
 
         .invalid => return Error.InvalidVector,
     }
+}
+
+/// Get the number of handled interrupts of the fixed vector across all cores.
+pub fn countOf(vector: usize) u64 {
+    var total: u64 = 0;
+    for (0..board.num_cpus) |cpu| {
+        total += pcpu.ptrFor(&fixed_counts, cpu)[vector];
+    }
+    return total;
+}
+
+/// Get the number of handled interrupts of large vectors across all cores.
+pub fn countLarge() u64 {
+    var total: u64 = 0;
+    for (0..board.num_cpus) |cpu| {
+        total += pcpu.getFor(&large_count, cpu);
+    }
+    return total;
 }
 
 // =============================================================
@@ -161,3 +188,4 @@ const RbTree = @import("common").RbTree;
 const board = @import("board").impl;
 const arch = @import("arch").impl;
 const urd = @import("urthr");
+const pcpu = urd.pcpu;
