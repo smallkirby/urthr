@@ -4,7 +4,7 @@ test "fails with EINVAL for an unaligned address" {
         0x1000,
         .{ .READ = true },
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "succeeds with a zero length" {
@@ -102,7 +102,7 @@ test "fails with EACCES when making a MAP_SHARED mapping of a read-only fd writa
         len,
         .{ .READ = true, .WRITE = true },
     );
-    try testing.expectEqual(.ACCES, linux.errno(prot_ret));
+    try utest.expectErrno(.ACCES, prot_ret);
 }
 
 // =============================================================

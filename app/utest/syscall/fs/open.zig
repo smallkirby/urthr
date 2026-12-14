@@ -35,8 +35,8 @@ test "creating a file after a failed lookup of the same name succeeds" {
     const init = utest.getInit();
     const path = Test.base_dir ++ "negopen";
 
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(path, .{}, 0)));
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(path, .{}, 0)));
+    try utest.expectErrno(.NOENT, linux.open(path, .{}, 0));
+    try utest.expectErrno(.NOENT, linux.open(path, .{}, 0));
 
     const file = try std.Io.Dir.createFileAbsolute(init.io, path, .{});
     file.close(init.io);
@@ -45,19 +45,19 @@ test "creating a file after a failed lookup of the same name succeeds" {
     opened.close(init.io);
 
     try utest.expectSuccess(linux.unlink(path));
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(path, .{}, 0)));
+    try utest.expectErrno(.NOENT, linux.open(path, .{}, 0));
 }
 
 test "syscall: open with a null pathname fails with EFAULT" {
     if (comptime !builtin.cpu.arch.isX86()) return error.SkipZigTest;
 
     const ret = linux.syscall3(.open, 0, 0, 0);
-    try testing.expectEqual(.FAULT, linux.errno(ret));
+    try utest.expectErrno(.FAULT, ret);
 }
 
 test "syscall: openat with a null pathname fails with EFAULT" {
     const ret = linux.syscall4(.openat, @bitCast(@as(isize, linux.AT.FDCWD)), 0, 0, 0);
-    try testing.expectEqual(.FAULT, linux.errno(ret));
+    try utest.expectErrno(.FAULT, ret);
 }
 
 test "syscall: openat" {
@@ -113,7 +113,7 @@ test "openat resolves relative to a directory fd" {
 
 test "openat with an unopened dirfd fails with EBADF" {
     const ret = linux.openat(999, "somefile", .{}, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "openat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -122,7 +122,7 @@ test "openat with a regular-file fd as dirfd fails with ENOTDIR" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.openat(@intCast(fd), "somefile", .{}, 0);
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "openat with O_DIRECTORY on a regular file fails with ENOTDIR" {
@@ -132,7 +132,7 @@ test "openat with O_DIRECTORY on a regular file fails with ENOTDIR" {
         .{ .DIRECTORY = true },
         0,
     );
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "opening a directory with write access fails with EISDIR" {
@@ -143,7 +143,7 @@ test "opening a directory with write access fails with EISDIR" {
             .{ .ACCMODE = .WRONLY },
             0,
         );
-        try testing.expectEqual(.ISDIR, linux.errno(ret));
+        try utest.expectErrno(.ISDIR, ret);
     }
 
     {
@@ -153,7 +153,7 @@ test "opening a directory with write access fails with EISDIR" {
             .{ .ACCMODE = .RDWR },
             0,
         );
-        try testing.expectEqual(.ISDIR, linux.errno(ret));
+        try utest.expectErrno(.ISDIR, ret);
     }
 }
 
@@ -170,7 +170,7 @@ test "openat with O_DIRECTORY on a directory succeeds" {
 
 test "openat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
     const ret = linux.openat(-2, "somefile", .{}, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "openat with a regular file as a non-final path component fails with ENOTDIR" {
@@ -187,7 +187,7 @@ test "openat with a regular file as a non-final path component fails with ENOTDI
         .{},
         0,
     );
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "openat to create long filename" {
@@ -385,7 +385,7 @@ test "openat with O_CREAT and O_EXCL on an existing file fails with EEXIST" {
         .{ .CREAT = true, .EXCL = true },
         0,
     );
-    try testing.expectEqual(.EXIST, linux.errno(ret));
+    try utest.expectErrno(.EXIST, ret);
 }
 
 // =============================================================

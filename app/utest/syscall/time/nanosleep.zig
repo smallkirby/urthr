@@ -1,7 +1,7 @@
 test "fails with EINVAL when tv_nsec is out of range" {
     const req: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_s };
     const ret = linux.nanosleep(&req, null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "sleeps for the requested relative duration" {
@@ -24,7 +24,7 @@ test "fails with EINTR and reports the remaining time when signaled" {
             const req: linux.timespec = .{ .sec = 5, .nsec = 0 };
             var rem: linux.timespec = .{ .sec = -1, .nsec = 0 };
             const ret = linux.nanosleep(&req, &rem);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
             try testing.expect(handler_called);
             try testing.expect(rem.sec >= 0 and rem.sec < 5);
             try testing.expect(rem.sec > 0 or rem.nsec > 0);
@@ -55,9 +55,10 @@ test "not restarted even signaled with handler with SA_RESTART" {
             }
 
             const req: linux.timespec = .{ .sec = 5, .nsec = 0 };
-            try testing.expectEqual(.INTR, linux.errno(
+            try utest.expectErrno(
+                .INTR,
                 linux.nanosleep(&req, null),
-            ));
+            );
 
             try testing.expect(handler_called);
             try utest.expectWaitChild(@intCast(sender), 0);

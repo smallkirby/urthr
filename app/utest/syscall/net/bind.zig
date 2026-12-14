@@ -52,7 +52,7 @@ test "binding two sockets to the same explicit port fails with EADDRINUSE" {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.ADDRINUSE, linux.errno(ret2));
+    try utest.expectErrno(.ADDRINUSE, ret2);
 }
 
 test "with a short addrlen fails with EINVAL" {
@@ -66,7 +66,7 @@ test "with a short addrlen fails with EINVAL" {
 
     const addr: linux.sockaddr.in = .{ .port = 0, .addr = 0 };
     const ret = linux.bind(@intCast(fd), @ptrCast(&addr), 4);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "on a non-socket fd fails with EINVAL" {
@@ -80,7 +80,7 @@ test "on a non-socket fd fails with EINVAL" {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "explicitly binding before connect still allows a UDP socket to connect" {

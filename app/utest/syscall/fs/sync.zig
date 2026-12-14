@@ -28,8 +28,8 @@ test "fsync does not change the file content" {
 }
 
 test "fsync with an unopened fd fails with EBADF" {
-    try testing.expectEqual(.BADF, linux.errno(linux.fsync(999)));
-    try testing.expectEqual(.BADF, linux.errno(linux.fdatasync(999)));
+    try utest.expectErrno(.BADF, linux.fsync(999));
+    try utest.expectErrno(.BADF, linux.fdatasync(999));
 }
 
 test "fsync on a pipe fails with EINVAL" {
@@ -38,7 +38,7 @@ test "fsync on a pipe fails with EINVAL" {
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
-    try testing.expectEqual(.INVAL, linux.errno(linux.fsync(fds[1])));
+    try utest.expectErrno(.INVAL, linux.fsync(fds[1]));
 }
 
 test "syncfs on a regular file succeeds" {
@@ -50,7 +50,7 @@ test "syncfs on a regular file succeeds" {
 }
 
 test "syncfs with an unopened fd fails with EBADF" {
-    try testing.expectEqual(.BADF, linux.errno(linux.syncfs(999)));
+    try utest.expectErrno(.BADF, linux.syncfs(999));
 }
 
 test "sync succeeds" {

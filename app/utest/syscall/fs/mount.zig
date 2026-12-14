@@ -28,12 +28,12 @@ test "mount with an unknown filesystem type fails with ENODEV" {
     defer _ = linux.rmdir(dir_path);
 
     const mount_ret = linux.mount("none", dir_path, "nosuchfs", 0, 0);
-    try testing.expectEqual(.NODEV, linux.errno(mount_ret));
+    try utest.expectErrno(.NODEV, mount_ret);
 }
 
 test "mount on a non-existent target fails with ENOENT" {
     const mount_ret = linux.mount("proc", Test.base_dir ++ "mountnoexist", "proc", 0, 0);
-    try testing.expectEqual(.NOENT, linux.errno(mount_ret));
+    try utest.expectErrno(.NOENT, mount_ret);
 }
 
 test "mount with MS_REMOUNT succeeds" {
@@ -59,7 +59,7 @@ test "mount tmpfs with size= limits the capacity" {
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
     try testing.expectEqual(1, linux.pwrite(@intCast(fd), "x", 1, 16 * 1024 * 1024 - 1));
-    try testing.expectEqual(.NOSPC, linux.errno(linux.pwrite(@intCast(fd), "x", 1, 16 * 1024 * 1024)));
+    try utest.expectErrno(.NOSPC, linux.pwrite(@intCast(fd), "x", 1, 16 * 1024 * 1024));
 }
 
 test "mount tmpfs accepts size suffixes and rejects malformed options" {
@@ -67,15 +67,18 @@ test "mount tmpfs accepts size suffixes and rejects malformed options" {
     try utest.expectSuccess(linux.mkdir(dir, 0o755));
     defer _ = linux.rmdir(dir);
 
-    try testing.expectEqual(.INVAL, linux.errno(
+    try utest.expectErrno(
+        .INVAL,
         linux.mount("tmpfs", dir, "tmpfs", 0, @intFromPtr("size=abc")),
-    ));
-    try testing.expectEqual(.INVAL, linux.errno(
+    );
+    try utest.expectErrno(
+        .INVAL,
         linux.mount("tmpfs", dir, "tmpfs", 0, @intFromPtr("dne=1")),
-    ));
-    try testing.expectEqual(.INVAL, linux.errno(
+    );
+    try utest.expectErrno(
+        .INVAL,
         linux.mount("tmpfs", dir, "tmpfs", 0, @intFromPtr("size=101%")),
-    ));
+    );
 
     try utest.expectSuccess(linux.mount("tmpfs", dir, "tmpfs", 0, @intFromPtr("size=64k,mode=0700")));
     defer _ = linux.umount2(dir, 0);
@@ -120,14 +123,14 @@ test "mount with MS_RDONLY rejects modifications with EROFS" {
 
     // Remount as read-only.
     try utest.expectSuccess(linux.mount(null, dir, null, linux.MS.REMOUNT | linux.MS.RDONLY, 0));
-    try testing.expectEqual(.ROFS, linux.errno(linux.mkdir(dir ++ "/d", 0o755)));
-    try testing.expectEqual(.ROFS, linux.errno(linux.open(dir ++ "/g", .{ .ACCMODE = .RDWR, .CREAT = true }, 0o644)));
-    try testing.expectEqual(.ROFS, linux.errno(linux.open(dir ++ "/f", .{ .ACCMODE = .WRONLY }, 0)));
-    try testing.expectEqual(.ROFS, linux.errno(linux.unlink(dir ++ "/f")));
-    try testing.expectEqual(.ROFS, linux.errno(linux.rename(dir ++ "/f", dir ++ "/h")));
-    try testing.expectEqual(.ROFS, linux.errno(linux.chmod(dir ++ "/f", 0o600)));
-    try testing.expectEqual(.ROFS, linux.errno(linux.chown(dir ++ "/f", 1, 1)));
-    try testing.expectEqual(.ROFS, linux.errno(linux.utimensat(linux.AT.FDCWD, dir ++ "/f", null, 0)));
+    try utest.expectErrno(.ROFS, linux.mkdir(dir ++ "/d", 0o755));
+    try utest.expectErrno(.ROFS, linux.open(dir ++ "/g", .{ .ACCMODE = .RDWR, .CREAT = true }, 0o644));
+    try utest.expectErrno(.ROFS, linux.open(dir ++ "/f", .{ .ACCMODE = .WRONLY }, 0));
+    try utest.expectErrno(.ROFS, linux.unlink(dir ++ "/f"));
+    try utest.expectErrno(.ROFS, linux.rename(dir ++ "/f", dir ++ "/h"));
+    try utest.expectErrno(.ROFS, linux.chmod(dir ++ "/f", 0o600));
+    try utest.expectErrno(.ROFS, linux.chown(dir ++ "/f", 1, 1));
+    try utest.expectErrno(.ROFS, linux.utimensat(linux.AT.FDCWD, dir ++ "/f", null, 0));
 
     // Reading is still possible.
     const rfd = linux.open(dir ++ "/f", .{ .ACCMODE = .RDONLY }, 0);

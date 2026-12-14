@@ -18,15 +18,15 @@ test "mkdirat on an existing directory fails with EEXIST" {
     defer _ = linux.rmdir(path);
 
     const ret2 = linux.mkdirat(linux.AT.FDCWD, path, 0o755);
-    try testing.expectEqual(.EXIST, linux.errno(ret2));
+    try utest.expectErrno(.EXIST, ret2);
 }
 
 test "mkdirat after a failed lookup of the same name succeeds" {
     const init = utest.getInit();
     const path = Test.base_dir ++ "negmkdir";
 
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(path, .{}, 0)));
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(path, .{}, 0)));
+    try utest.expectErrno(.NOENT, linux.open(path, .{}, 0));
+    try utest.expectErrno(.NOENT, linux.open(path, .{}, 0));
 
     try utest.expectSuccess(linux.mkdirat(linux.AT.FDCWD, path, 0o755));
     defer _ = linux.rmdir(path);
@@ -37,7 +37,7 @@ test "mkdirat after a failed lookup of the same name succeeds" {
 
 test "mkdirat with an unopened dirfd fails with EBADF" {
     const ret = linux.mkdirat(999, "somedir1", 0o755);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "mkdirat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -46,7 +46,7 @@ test "mkdirat with a regular-file fd as dirfd fails with ENOTDIR" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.mkdirat(@intCast(fd), "somedir1", 0o755);
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "mkdirat resolves relative to a directory fd" {
@@ -106,7 +106,7 @@ test "mkdirat on a relative path whose parent is missing fails with ENOENT" {
     defer root.close(init.io);
 
     const rc = linux.mkdirat(@intCast(root.handle), "mkdir1/leaf", 0o755);
-    try testing.expectEqual(.NOENT, linux.errno(rc));
+    try utest.expectErrno(.NOENT, rc);
 }
 
 test "openat O_CREAT with a relative path creates the file under its subdirectory" {

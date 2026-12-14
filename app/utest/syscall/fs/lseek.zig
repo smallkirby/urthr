@@ -4,7 +4,7 @@ test "with an unopened fd fails with EBADF" {
         0,
         linux.SEEK.SET,
     );
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with an invalid whence fails with EINVAL" {
@@ -18,7 +18,7 @@ test "with an invalid whence fails with EINVAL" {
     defer file.close(init.io);
 
     const ret = linux.lseek(@intCast(file.handle), 0, 99);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "to a negative offset fails with EINVAL" {
@@ -32,7 +32,7 @@ test "to a negative offset fails with EINVAL" {
     defer file.close(init.io);
 
     const ret = linux.lseek(@intCast(file.handle), -1, linux.SEEK.SET);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "seeking past the maximum representable offset fails with EINVAL" {
@@ -52,7 +52,7 @@ test "seeking past the maximum representable offset fails with EINVAL" {
 
     // Advancing by 1 from here overflows the signed 64-bit offset space.
     const ret = linux.lseek(@intCast(file.handle), 1, linux.SEEK.CUR);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "on a pipe fails with ESPIPE" {
@@ -63,7 +63,7 @@ test "on a pipe fails with ESPIPE" {
     defer _ = linux.close(fds[1]);
 
     const seek = linux.lseek(fds[0], 0, linux.SEEK.SET);
-    try testing.expectEqual(.SPIPE, linux.errno(seek));
+    try utest.expectErrno(.SPIPE, seek);
 }
 
 // =============================================================

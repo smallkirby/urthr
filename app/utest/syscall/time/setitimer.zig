@@ -92,10 +92,10 @@ test "fails with ENOSYS for ITIMER_VIRTUAL and ITIMER_PROF" {
     };
 
     const ret_virtual = time.setitimer(.VIRTUAL, &value, null);
-    try testing.expectEqual(.NOSYS, linux.errno(ret_virtual));
+    try utest.expectErrno(.NOSYS, ret_virtual);
 
     const ret_prof = time.setitimer(.PROF, &value, null);
-    try testing.expectEqual(.NOSYS, linux.errno(ret_prof));
+    try utest.expectErrno(.NOSYS, ret_prof);
 }
 
 /// Number of times the SIGALRM handler has fired since it was last reset.

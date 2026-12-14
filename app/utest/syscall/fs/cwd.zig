@@ -12,12 +12,12 @@ test "chdir" {
 
 test "chdir to a non-existent path fails with ENOENT" {
     const rc = linux.chdir(Test.base_dir ++ "/no-such-dir");
-    try testing.expectEqual(.NOENT, linux.errno(rc));
+    try utest.expectErrno(.NOENT, rc);
 }
 
 test "chdir to a regular file fails with ENOTDIR" {
     const rc = linux.chdir(utest.myname);
-    try testing.expectEqual(.NOTDIR, linux.errno(rc));
+    try utest.expectErrno(.NOTDIR, rc);
 }
 
 test "fchdir" {
@@ -39,7 +39,7 @@ test "fchdir" {
 
 test "fchdir with an unopened fd fails with EBADF" {
     const rc = linux.fchdir(999);
-    try testing.expectEqual(.BADF, linux.errno(rc));
+    try utest.expectErrno(.BADF, rc);
 }
 
 test "fchdir on a regular file fails with ENOTDIR" {
@@ -48,24 +48,24 @@ test "fchdir on a regular file fails with ENOTDIR" {
     defer _ = linux.close(@intCast(fd));
 
     const rc = linux.fchdir(@intCast(fd));
-    try testing.expectEqual(.NOTDIR, linux.errno(rc));
+    try utest.expectErrno(.NOTDIR, rc);
 }
 
 test "getcwd with a zero-sized buffer fails with EINVAL" {
     var buf: [1]u8 = undefined;
     const rc = linux.getcwd(&buf, 0);
-    try testing.expectEqual(.INVAL, linux.errno(rc));
+    try utest.expectErrno(.INVAL, rc);
 }
 
 test "getcwd with a too-small buffer fails with ERANGE" {
     var buf: [1]u8 = undefined;
     const rc = linux.getcwd(&buf, buf.len);
-    try testing.expectEqual(.RANGE, linux.errno(rc));
+    try utest.expectErrno(.RANGE, rc);
 }
 
 test "getcwd into an unmapped buffer fails with EFAULT" {
     const rc = linux.getcwd(@ptrFromInt(0xDEAD0000), 4096);
-    try testing.expectEqual(.FAULT, linux.errno(rc));
+    try utest.expectErrno(.FAULT, rc);
 }
 
 // =============================================================

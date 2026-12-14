@@ -47,7 +47,7 @@ test "reading from the write-end of a pipe fails with EBADF" {
 
     var buf: [4]u8 = undefined;
     const rret = linux.read(fds[1], &buf, buf.len);
-    try testing.expectEqual(.BADF, linux.errno(rret));
+    try utest.expectErrno(.BADF, rret);
 }
 
 test "writing to the read-end of a pipe fails with EBADF" {
@@ -59,7 +59,7 @@ test "writing to the read-end of a pipe fails with EBADF" {
 
     const content = "x";
     const wret = linux.write(fds[0], content, content.len);
-    try testing.expectEqual(.BADF, linux.errno(wret));
+    try utest.expectErrno(.BADF, wret);
 }
 
 test "reading from a pipe after the write-end is closed returns EOF" {
@@ -94,7 +94,7 @@ test "writing to a pipe after the read-end is closed fails with EPIPE" {
 
     const content = "x";
     const wret = linux.write(fds[1], content, content.len);
-    try testing.expectEqual(.PIPE, linux.errno(wret));
+    try utest.expectErrno(.PIPE, wret);
 }
 
 test "pipe2 with O_CLOEXEC sets the close-on-exec flag on both ends" {
@@ -116,7 +116,7 @@ test "pipe2 with an invalid flag bit fails with EINVAL" {
     var fds: [2]i32 = undefined;
     const O_CREAT = 0o100;
     const ret = linux.syscall2(.pipe2, @intFromPtr(&fds), O_CREAT);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "a single write wakes all readers blocked on the same pipe" {
@@ -166,7 +166,7 @@ test "read blocked on an empty pipe fails with EINTR when signaled" {
 
             var buf: [1]u8 = undefined;
             const ret = linux.read(fds[0], &buf, buf.len);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
 
             try utest.expectWaitChild(sender, 0);
         }
@@ -187,7 +187,7 @@ test "write blocked on a full pipe fails with EINTR when signaled" {
                 ret = linux.write(fds[1], &buf, buf.len);
             }
             // Write is blocked and interrupted by signal.
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
 
             try utest.expectWaitChild(sender, 0);
         }

@@ -1,6 +1,6 @@
 test "fails with EINVAL for an unaligned address" {
     const ret = linux.munmap(@ptrFromInt(1), 0x1000);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL when length is zero" {
@@ -15,7 +15,7 @@ test "fails with EINVAL when length is zero" {
     defer _ = linux.munmap(@ptrFromInt(map_ret), len);
 
     const ret = linux.munmap(@ptrFromInt(map_ret), 0);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL for a length that is not page-aligned" {
@@ -30,7 +30,7 @@ test "fails with EINVAL for a length that is not page-aligned" {
     defer _ = linux.munmap(@ptrFromInt(map_ret), len);
 
     const ret = linux.munmap(@ptrFromInt(map_ret), 1);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

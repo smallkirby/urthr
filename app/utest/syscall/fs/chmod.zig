@@ -12,17 +12,17 @@ test "fchmodat on a non-existent file fails with ENOENT" {
         Test.base_dir ++ "/no-such-file",
         0o644,
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "fchmodat with an unopened dirfd fails with EBADF" {
     const ret = linux.fchmodat(999, "somefile", 0o644);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "fchmodat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
     const ret = linux.fchmodat(-2, "somefile", 0o644);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "fchmodat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -31,7 +31,7 @@ test "fchmodat with a regular-file fd as dirfd fails with ENOTDIR" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.fchmodat(@intCast(fd), "somefile", 0o644);
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "fchmodat resolves relative to a directory fd" {
@@ -58,7 +58,7 @@ test "syscall: chmod" {
 
 test "chmod on a non-existent file fails with ENOENT" {
     const ret = linux.chmod(Test.base_dir ++ "/no-such-file", 0o644);
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "chmod changes the permission bits" {

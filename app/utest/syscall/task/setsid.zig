@@ -3,7 +3,7 @@ test "fails with EPERM when the caller is already a process group leader" {
     try utest.expectSuccess(linux.setpgid(0, 0));
 
     const ret = linux.setsid();
-    try testing.expectEqual(.PERM, linux.errno(ret));
+    try utest.expectErrno(.PERM, ret);
 }
 
 // =============================================================

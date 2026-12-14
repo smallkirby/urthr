@@ -41,7 +41,7 @@ test "times reports user time in clock ticks" {
 test "invalid WHO is rejected" {
     var ru: linux.rusage = undefined;
     const ret = linux.getrusage(-2, &ru);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================
@@ -83,3 +83,4 @@ fn nowNs() u64 {
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

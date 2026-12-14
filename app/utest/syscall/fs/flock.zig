@@ -3,12 +3,12 @@
 
 test "with an unopened fd fails with EBADF" {
     const ret = linux.flock(999, LOCK_SH);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     const ret = linux.flock(-1, LOCK_EX);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a closed fd fails with EBADF" {
@@ -19,7 +19,7 @@ test "with a closed fd fails with EBADF" {
     try utest.expectSuccess(linux.close(fd));
 
     const ret = linux.flock(fd, LOCK_EX);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "invalid combination of operations fails with EINVAL" {
@@ -40,7 +40,7 @@ test "invalid combination of operations fails with EINVAL" {
 
     for (ops) |op| {
         const ret = linux.flock(fd, op);
-        try testing.expectEqual(.INVAL, linux.errno(ret));
+        try utest.expectErrno(.INVAL, ret);
     }
 }
 
@@ -512,9 +512,10 @@ test "blocking flock fails with EINTR when signaled" {
             const fd = try openFile(.{ .ACCMODE = .RDWR });
             const sender = try utest.signalParentLater(.{});
 
-            try testing.expectEqual(.INTR, linux.errno(
+            try utest.expectErrno(
+                .INTR,
                 linux.flock(fd, LOCK_EX),
-            ));
+            );
             try utest.expectWaitChild(sender, 0);
         }
     });
@@ -659,7 +660,7 @@ fn expectFlockSuccess(fd: i32, op: i32) !void {
 }
 
 fn expectFlockBlock(fd: i32, op: i32) !void {
-    try testing.expectEqual(.AGAIN, linux.errno(linux.flock(fd, op)));
+    try utest.expectErrno(.AGAIN, linux.flock(fd, op));
 }
 
 fn expectBlockedUntilRelease(op_held: i32, op_request: i32) !void {

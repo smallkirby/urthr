@@ -7,12 +7,12 @@ test "with signal 0 checks for process existence without sending a signal" {
 test "fails with EINVAL for an out-of-range signal number" {
     const pid = linux.getpid();
     const ret = linux.kill(pid, @fromBackingInt(@intCast(999)));
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with ESRCH for a nonexistent pid" {
     const ret = linux.kill(999_999, @fromBackingInt(@intCast(0)));
-    try testing.expectEqual(.SRCH, linux.errno(ret));
+    try utest.expectErrno(.SRCH, ret);
 }
 
 test "terminates another process by pid" {
@@ -62,7 +62,7 @@ test "fails with EPERM when the sender's UID does not match the target's UID" {
 
             // Try to kill the parent process whose UID is different.
             const ret = linux.kill(parent_pid, @fromBackingInt(@intCast(0)));
-            try testing.expectEqual(.PERM, linux.errno(ret));
+            try utest.expectErrno(.PERM, ret);
         }
     });
 }

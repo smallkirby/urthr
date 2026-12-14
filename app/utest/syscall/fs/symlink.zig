@@ -7,12 +7,12 @@ test "symlinkat a new name on the FAT32 root fails with EPERM" {
         linux.AT.FDCWD,
         Test.base_dir ++ "symlnk1",
     );
-    try testing.expectEqual(.PERM, linux.errno(ret));
+    try utest.expectErrno(.PERM, ret);
 }
 
 test "symlink (cwd-relative) also fails with EPERM on the FAT32 root" {
     const ret = linux.symlink("target1", Test.base_dir ++ "symlnk2");
-    try testing.expectEqual(.PERM, linux.errno(ret));
+    try utest.expectErrno(.PERM, ret);
 }
 
 test "symlinkat over an existing name fails with EEXIST" {
@@ -28,7 +28,7 @@ test "symlinkat over an existing name fails with EEXIST" {
         linux.AT.FDCWD,
         Test.base_dir ++ Test.file_name,
     );
-    try testing.expectEqual(.EXIST, linux.errno(ret));
+    try utest.expectErrno(.EXIST, ret);
 }
 
 test "symlinkat to a non-existent parent directory fails with ENOENT" {
@@ -37,12 +37,12 @@ test "symlinkat to a non-existent parent directory fails with ENOENT" {
         linux.AT.FDCWD,
         Test.base_dir ++ "nosuchdir/symlnk3",
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "symlinkat with an unopened dirfd fails with EBADF" {
     const ret = linux.symlinkat("target1", 999, "symlnk4");
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "symlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -51,7 +51,7 @@ test "symlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.symlinkat("target1", @intCast(fd), "symlnk5");
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 // =============================================================
@@ -85,7 +85,7 @@ test "readlinkat on a regular file fails with EINVAL" {
         &buf,
         buf.len,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "readlink fails with EINVAL on a regular file" {
@@ -102,7 +102,7 @@ test "readlink fails with EINVAL on a regular file" {
         &buf,
         buf.len,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "readlinkat on a non-existent path fails with ENOENT" {
@@ -113,7 +113,7 @@ test "readlinkat on a non-existent path fails with ENOENT" {
         &buf,
         buf.len,
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "readlinkat with an unopened dirfd fails with EBADF" {
@@ -124,7 +124,7 @@ test "readlinkat with an unopened dirfd fails with EBADF" {
         &buf,
         buf.len,
     );
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "readlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -139,7 +139,7 @@ test "readlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
         &buf,
         buf.len,
     );
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 // =============================================================

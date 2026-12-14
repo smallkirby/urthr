@@ -118,9 +118,10 @@ test "large directory lookup" {
         // A never-matching name is not cached and forces a full directory scan.
         const neg_start = now();
         for (0..probes) |_| {
-            try testing.expectEqual(.NOENT, linux.errno(
+            try utest.expectErrno(
+                .NOENT,
                 statAt(dirfd, "nomatch", &statbuf),
-            ));
+            );
         }
         const neg_end = now();
 
@@ -164,11 +165,11 @@ test "large directory lookup" {
 test "non existing file lookup" {
     const iter = 10000;
 
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(
+    try utest.expectErrno(.NOENT, linux.open(
         "/not-exist",
         .{ .CREAT = false },
         0o644,
-    )));
+    ));
 
     const start = now();
     for (0..iter) |_| {

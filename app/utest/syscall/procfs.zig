@@ -90,7 +90,7 @@ test "/proc/<pid> exists only while the process is alive" {
 
     // PID directory no longer exists after the child has terminated.
     const dead = linux.readlink(path, &buf, buf.len);
-    try testing.expectEqual(.NOENT, linux.errno(dead));
+    try utest.expectErrno(.NOENT, dead);
 }
 
 test "/proc/self/fd/<fd> is a link to the open file" {
@@ -109,7 +109,7 @@ test "/proc/self/fd/<fd> is a link to the open file" {
     // The link no longer exists after the descriptor is closed.
     try utest.expectSuccess(linux.close(@intCast(fd)));
     const closed = linux.readlink(path, &buf, buf.len);
-    try testing.expectEqual(.NOENT, linux.errno(closed));
+    try utest.expectErrno(.NOENT, closed);
 }
 
 test "/proc/self/fd lists the open descriptors" {

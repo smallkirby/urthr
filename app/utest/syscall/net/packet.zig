@@ -94,21 +94,22 @@ test "recvfrom on a non-blocking socket fails with EAGAIN when no packet is pend
     defer _ = linux.close(@intCast(fd));
 
     var buf: [16]u8 = undefined;
-    try testing.expectEqual(.AGAIN, linux.errno(
+    try utest.expectErrno(
+        .AGAIN,
         linux.recvfrom(@intCast(fd), &buf, buf.len, 0, null, null),
-    ));
+    );
 }
 
 test "with an unsupported type fails with ESOCKTNOSUPPORT" {
     const fd = linux.socket(linux.AF.PACKET, linux.SOCK.STREAM, eth_p_ip);
-    try testing.expectEqual(.SOCKTNOSUPPORT, linux.errno(fd));
+    try utest.expectErrno(.SOCKTNOSUPPORT, fd);
 }
 
 test "without the privilege fails with EPERM" {
     try utest.expectSuccess(linux.setreuid(1000, 1000));
 
     const fd = linux.socket(linux.AF.PACKET, linux.SOCK.DGRAM, eth_p_ip);
-    try testing.expectEqual(.PERM, linux.errno(fd));
+    try utest.expectErrno(.PERM, fd);
 }
 
 test "bind with invalid arguments fails" {
@@ -117,15 +118,15 @@ test "bind with invalid arguments fails" {
 
     // Unknown interface.
     var addr = linkAddr(1000, &.{});
-    try testing.expectEqual(.NODEV, linux.errno(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.ll))));
+    try utest.expectErrno(.NODEV, linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.ll)));
 
     // Too short address.
     addr = linkAddr(loopback_index, &.{});
-    try testing.expectEqual(.INVAL, linux.errno(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.in))));
+    try utest.expectErrno(.INVAL, linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.in)));
 
     // Address of another family.
     const in = inet(0, 0);
-    try testing.expectEqual(.INVAL, linux.errno(linux.bind(fd, @ptrCast(&in), @sizeOf(linux.sockaddr.in))));
+    try utest.expectErrno(.INVAL, linux.bind(fd, @ptrCast(&in), @sizeOf(linux.sockaddr.in)));
 }
 
 test "sendto with invalid arguments fails" {
@@ -209,9 +210,10 @@ fn inet(addr: u32, port: u16) linux.sockaddr.in {
 
 /// Perform `sendto` and expect the given result.
 fn expectSendTo(expected: linux.E, fd: i32, data: []const u8, dest: *const linux.sockaddr.ll) !void {
-    try testing.expectEqual(expected, linux.errno(
+    try utest.expectErrno(
+        expected,
         linux.sendto(fd, data.ptr, data.len, 0, @ptrCast(dest), @sizeOf(linux.sockaddr.ll)),
-    ));
+    );
 }
 
 /// Receive a packet from the packet socket.

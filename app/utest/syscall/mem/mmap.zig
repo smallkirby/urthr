@@ -5,7 +5,7 @@ test "fails with EINVAL when length is zero" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL when neither MAP_SHARED nor MAP_PRIVATE is set" {
@@ -15,7 +15,7 @@ test "fails with EINVAL when neither MAP_SHARED nor MAP_PRIVATE is set" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_ANONYMOUS,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL for an unaligned MAP_FIXED address" {
@@ -25,7 +25,7 @@ test "fails with EINVAL for an unaligned MAP_FIXED address" {
         mem.PROT_READ | mem.PROT_WRITE,
         mem.MAP_PRIVATE | mem.MAP_ANONYMOUS | mem.MAP_FIXED,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "anonymous shared mapping is readable and writable by the same process" {
@@ -86,7 +86,7 @@ test "fails with EACCES for MAP_SHARED with PROT_WRITE on read-only fd" {
         @intCast(fd),
         0,
     );
-    try testing.expectEqual(.ACCES, linux.errno(ret));
+    try utest.expectErrno(.ACCES, ret);
 }
 
 test "with a file descriptor succeeds and reads the file's content lazily" {
@@ -155,7 +155,7 @@ test "fails with EBADF for an invalid file descriptor" {
         @as(u64, @bitCast(@as(i64, -2))),
         0,
     );
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with MAP_FIXED succeeds at a free page-aligned address" {

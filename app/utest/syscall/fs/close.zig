@@ -1,11 +1,11 @@
 test "with an unopened fd fails with EBADF" {
     const ret = linux.close(999);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     const ret = linux.close(-1);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "closing the same fd twice fails with EBADF on the second call" {
@@ -14,7 +14,7 @@ test "closing the same fd twice fails with EBADF on the second call" {
     const fd: i32 = @intCast(ret_open);
 
     try utest.expectSuccess(linux.close(fd));
-    try testing.expectEqual(.BADF, linux.errno(linux.close(fd)));
+    try utest.expectErrno(.BADF, linux.close(fd));
 }
 
 // =============================================================

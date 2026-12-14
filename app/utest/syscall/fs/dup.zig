@@ -22,12 +22,12 @@ test "syscall: dup" {
 
 test "with an unopened fd fails with EBADF" {
     const ret = linux.dup(999);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     const ret = linux.dup(-1);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================
@@ -80,7 +80,7 @@ test "dup2 with equal oldfd and newfd is a no-op returning newfd" {
 
 test "dup2 with an unopened oldfd fails with EBADF" {
     const ret = linux.dup2(999, 50);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "dup2 with a negative newfd fails with EBADF" {
@@ -89,7 +89,7 @@ test "dup2 with a negative newfd fails with EBADF" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup2(@intCast(fd), -1);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "dup2 closes an already-open newfd before reuse" {
@@ -178,12 +178,12 @@ test "dup3 with equal oldfd and newfd fails with EINVAL" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup3(@intCast(fd), @intCast(fd), 0);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "dup3 with an unopened oldfd fails with EBADF" {
     const ret = linux.dup3(999, 50, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "dup3 with a negative newfd fails with EBADF" {
@@ -192,12 +192,12 @@ test "dup3 with a negative newfd fails with EBADF" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup3(@intCast(fd), -1, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "dup3 with a negative oldfd fails with EBADF" {
     const ret = linux.dup3(-1, 50, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "dup3 with a newfd beyond the fd table limit fails with EBADF" {
@@ -206,7 +206,7 @@ test "dup3 with a newfd beyond the fd table limit fails with EBADF" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.dup3(@intCast(fd), 1000, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "dup3 closes an already-open newfd before reuse" {

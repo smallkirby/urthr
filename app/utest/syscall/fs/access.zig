@@ -10,12 +10,12 @@ test "access checks R_OK/W_OK/X_OK" {
 
 test "access on a non-existent file fails with ENOENT" {
     const ret = linux.access(Test.base_dir ++ "/no-such-file", linux.F_OK);
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "access with an invalid mode bit fails with EINVAL" {
     const ret = linux.access(utest.myname, 0x8);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "syscall: faccessat" {
@@ -25,12 +25,12 @@ test "syscall: faccessat" {
 
 test "faccessat with an unopened dirfd fails with EBADF" {
     const ret = linux.faccessat(999, "somefile", linux.F_OK, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "faccessat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
     const ret = linux.faccessat(-2, "somefile", linux.F_OK, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "faccessat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -39,7 +39,7 @@ test "faccessat with a regular-file fd as dirfd fails with ENOTDIR" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.faccessat(@intCast(fd), "somefile", linux.F_OK, 0);
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "faccessat resolves relative to a directory fd" {

@@ -79,9 +79,10 @@ test "getpeername on an unconnected socket fails with ENOTCONN" {
 
     var addr: linux.sockaddr.in = undefined;
     var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    try testing.expectEqual(.NOTCONN, linux.errno(
+    try utest.expectErrno(
+        .NOTCONN,
         linux.getpeername(fd, @ptrCast(&addr), &len),
-    ));
+    );
 }
 
 test "getsockname reports the ephemeral port assigned by listen" {
@@ -103,9 +104,10 @@ test "accept on a non-blocking listener fails with EAGAIN" {
     const server = try net.listenOn(41004, linux.SOCK.NONBLOCK);
     defer _ = linux.close(server);
 
-    try testing.expectEqual(.AGAIN, linux.errno(
+    try utest.expectErrno(
+        .AGAIN,
         linux.accept(server, null, null),
-    ));
+    );
 }
 
 test "accept4 applies SOCK_NONBLOCK and SOCK_CLOEXEC to the new socket" {
@@ -207,7 +209,7 @@ test "listen on a non-socket fd fails with ENOTSOCK" {
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
-    try testing.expectEqual(.NOTSOCK, linux.errno(linux.listen(fds[0], 1)));
+    try utest.expectErrno(.NOTSOCK, linux.listen(fds[0], 1));
 }
 
 test "accept on a non-socket fd fails with ENOTSOCK" {
@@ -216,7 +218,7 @@ test "accept on a non-socket fd fails with ENOTSOCK" {
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
 
-    try testing.expectEqual(.NOTSOCK, linux.errno(linux.accept(fds[0], null, null)));
+    try utest.expectErrno(.NOTSOCK, linux.accept(fds[0], null, null));
 }
 
 test "getsockname on a non-socket fd fails with ENOTSOCK" {
@@ -227,7 +229,7 @@ test "getsockname on a non-socket fd fails with ENOTSOCK" {
 
     // std's wrapper does not accept NULL, so invoke the syscall directly.
     const ret = linux.syscall3(.getsockname, @intCast(fds[0]), 0, 0);
-    try testing.expectEqual(.NOTSOCK, linux.errno(ret));
+    try utest.expectErrno(.NOTSOCK, ret);
 }
 
 test "accept4 with an unknown flag fails with EINVAL" {
@@ -236,9 +238,10 @@ test "accept4 with an unknown flag fails with EINVAL" {
     const server = try net.listenOn(41010, 0);
     defer _ = linux.close(server);
 
-    try testing.expectEqual(.INVAL, linux.errno(
+    try utest.expectErrno(
+        .INVAL,
         linux.accept4(server, null, null, 0x1),
-    ));
+    );
 }
 
 test "listen on a UDP socket fails with EOPNOTSUPP" {
@@ -247,9 +250,10 @@ test "listen on a UDP socket fails with EOPNOTSUPP" {
     const fd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(fd);
 
-    try testing.expectEqual(.OPNOTSUPP, linux.errno(
+    try utest.expectErrno(
+        .OPNOTSUPP,
         linux.listen(fd, 1),
-    ));
+    );
 }
 
 // =============================================================

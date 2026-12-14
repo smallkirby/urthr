@@ -24,7 +24,7 @@ test "fills the timezone with zeros" {
 
 test "fails with EFAULT for an unmapped buffer" {
     const ret = linux.gettimeofday(@ptrFromInt(0xDEAD0000), null);
-    try testing.expectEqual(.FAULT, linux.errno(ret));
+    try utest.expectErrno(.FAULT, ret);
 }
 
 // =============================================================

@@ -36,14 +36,14 @@ test "with an unopened fd fails with EBADF" {
     const part = "x";
     const iov = [_]posix.iovec_const{.{ .base = part.ptr, .len = part.len }};
     const ret = linux.pwritev(999, &iov, iov.len, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     const part = "x";
     const iov = [_]posix.iovec_const{.{ .base = part.ptr, .len = part.len }};
     const ret = linux.pwritev(-1, &iov, iov.len, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "to a read-only-opened file fails with EBADF" {
@@ -66,7 +66,7 @@ test "to a read-only-opened file fails with EBADF" {
     const part = "x";
     const iov = [_]posix.iovec_const{.{ .base = part.ptr, .len = part.len }};
     const ret = linux.pwritev(@intCast(fd), &iov, iov.len, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "at a nonzero offset writes without moving the file offset" {
@@ -128,7 +128,7 @@ test "beyond the maximum FAT32 file size fails with EINVAL" {
         .len = part.len,
     }};
     const ret = linux.pwritev(@intCast(fd), &iov, iov.len, beyond_4gib);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

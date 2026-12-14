@@ -6,9 +6,10 @@ test "accept fails with EINTR when signaled" {
             const server = try net.listenOn(41300, 0);
             const sender = try utest.signalParentLater(.{});
 
-            try testing.expectEqual(.INTR, linux.errno(
+            try utest.expectErrno(
+                .INTR,
                 linux.accept(server, null, null),
-            ));
+            );
             try utest.expectWaitChild(sender, 0);
         }
     });
@@ -69,7 +70,7 @@ test "recvfrom on a TCP socket fails with EINTR when signaled" {
 
             var buf: [1]u8 = undefined;
             const ret = linux.recvfrom(client, &buf, buf.len, 0, null, null);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
             try utest.expectWaitChild(sender, 0);
         }
     });
@@ -94,7 +95,7 @@ test "sendto on a full TCP window reports the progress or fails with EINTR when 
             // Nothing can be sent anymore.
             const second = try utest.signalParentLater(.{});
             const ret = linux.sendto(client, &large, large.len, 0, null, 0);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
             try utest.expectWaitChild(second, 0);
         }
     });
@@ -111,9 +112,10 @@ test "connect can be called again after being interrupted" {
             // The request is dropped.
             const client = try net.newSocket(linux.SOCK.STREAM);
             const sender = try utest.signalParentLater(.{});
-            try testing.expectEqual(.INTR, linux.errno(
+            try utest.expectErrno(
+                .INTR,
                 connect(client, 41305),
-            ));
+            );
             try utest.expectWaitChild(sender, 0);
 
             // Make room in the accept queue.
@@ -169,7 +171,7 @@ test "recvfrom on UDP socket fails with EINTR when signaled" {
 
             var buf: [1]u8 = undefined;
             const ret = linux.recvfrom(sock, &buf, buf.len, 0, null, null);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
             try utest.expectWaitChild(sender, 0);
         }
     });

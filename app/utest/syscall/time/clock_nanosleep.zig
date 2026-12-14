@@ -10,13 +10,13 @@ test "sleep" {
 test "fails with EINVAL for an invalid clock id" {
     const req: linux.timespec = .{ .sec = 0, .nsec = 0 };
     const ret = time.clockNanoSleep(time.CLOCK_INVALID, 0, &req, null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL when tv_nsec is out of range" {
     const req: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_s };
     const ret = time.clockNanoSleep(time.CLOCK_REALTIME, 0, &req, null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "sleeps for the requested relative duration" {

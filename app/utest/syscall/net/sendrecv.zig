@@ -71,7 +71,7 @@ test "recv on a non-blocking connection fails with EAGAIN before any data arrive
         null,
         null,
     );
-    try testing.expectEqual(.AGAIN, linux.errno(got));
+    try utest.expectErrno(.AGAIN, got);
 }
 
 test "ppoll reports POLLIN once the response arrives on a non-blocking socket" {

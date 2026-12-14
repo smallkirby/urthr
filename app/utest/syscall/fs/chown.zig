@@ -32,7 +32,7 @@ test "fchown with owner or group set to -1 leaves that ID unchanged" {
 
 test "fchown with an unopened fd fails with EBADF" {
     const ret = linux.fchown(999, 0, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================
@@ -68,17 +68,17 @@ test "fchownat on a non-existent file fails with ENOENT" {
         0,
         0,
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "fchownat with an unopened dirfd fails with EBADF" {
     const ret = linux.fchownat(999, "somefile", 0, 0, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "fchownat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
     const ret = linux.fchownat(-2, "somefile", 0, 0, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "fchownat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -87,7 +87,7 @@ test "fchownat with a regular-file fd as dirfd fails with ENOTDIR" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.fchownat(@intCast(fd), "somefile", 0, 0, 0);
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "fchownat resolves relative to a directory fd" {
@@ -125,7 +125,7 @@ test "syscall: chown" {
 
 test "chown on a non-existent file fails with ENOENT" {
     const ret = linux.chown(Test.base_dir ++ "/no-such-file", 0, 0);
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "syscall: lchown" {
@@ -146,7 +146,7 @@ test "syscall: lchown" {
 
 test "lchown on a non-existent file fails with ENOENT" {
     const ret = linux.lchown(Test.base_dir ++ "/no-such-file", 0, 0);
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 // =============================================================

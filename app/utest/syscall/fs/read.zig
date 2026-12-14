@@ -17,13 +17,13 @@ test "syscall: read" {
 test "with an unopened fd fails with EBADF" {
     var buf: [4]u8 = undefined;
     const ret = linux.read(999, &buf, buf.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     var buf: [4]u8 = undefined;
     const ret = linux.read(-1, &buf, buf.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "reading from a directory fd fails with EISDIR" {
@@ -33,7 +33,7 @@ test "reading from a directory fd fails with EISDIR" {
 
     var buf: [4]u8 = undefined;
     const ret = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.ISDIR, linux.errno(ret));
+    try utest.expectErrno(.ISDIR, ret);
 }
 
 test "reading from a write-only-opened file fails with EBADF" {
@@ -55,7 +55,7 @@ test "reading from a write-only-opened file fails with EBADF" {
 
     var buf: [4]u8 = undefined;
     const ret = linux.read(@intCast(fd), &buf, buf.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================

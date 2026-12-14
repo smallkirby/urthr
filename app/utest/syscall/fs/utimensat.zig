@@ -63,21 +63,24 @@ test "utimensat with an out-of-range tv_nsec fails with EINVAL" {
         .{ .sec = 0, .nsec = 2_000_000_000 },
         .{ .sec = 0, .nsec = 0 },
     };
-    try testing.expectEqual(.INVAL, linux.errno(
+    try utest.expectErrno(
+        .INVAL,
         linux.utimensat(linux.AT.FDCWD, utest.myname, &times, 0),
-    ));
+    );
 }
 
 test "utimensat on a non-existent file fails with ENOENT" {
-    try testing.expectEqual(.NOENT, linux.errno(
+    try utest.expectErrno(
+        .NOENT,
         linux.utimensat(linux.AT.FDCWD, Test.base_dir ++ "no-such-file", null, 0),
-    ));
+    );
 }
 
 test "utimensat with an unopened dirfd fails with EBADF" {
-    try testing.expectEqual(.BADF, linux.errno(
+    try utest.expectErrno(
+        .BADF,
         linux.utimensat(999, "somefile", null, 0),
-    ));
+    );
 }
 
 test "utimensat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -85,9 +88,10 @@ test "utimensat with a regular-file fd as dirfd fails with ENOTDIR" {
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
-    try testing.expectEqual(.NOTDIR, linux.errno(
+    try utest.expectErrno(
+        .NOTDIR,
         linux.utimensat(@intCast(fd), "somefile", null, 0),
-    ));
+    );
 }
 
 test "utimensat resolves relative to a directory fd" {

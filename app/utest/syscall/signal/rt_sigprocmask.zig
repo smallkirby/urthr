@@ -44,13 +44,13 @@ test "querying with a null set returns the current mask without changing it" {
 test "fails with EINVAL for an invalid how value" {
     var set: u64 = 0;
     const ret = signal.sigProcMask(999, &set, null, signal.mask_size);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL for a wrong sigsetsize" {
     var set: u64 = 0;
     const ret = signal.sigProcMask(signal.SIG_BLOCK, &set, null, signal.mask_size + 1);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "SIGKILL and SIGSTOP cannot be blocked" {

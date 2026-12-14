@@ -24,13 +24,13 @@ test "syscall: write" {
 test "with an unopened fd fails with EBADF" {
     const content = "urthr";
     const ret = linux.write(999, content, content.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     const content = "urthr";
     const ret = linux.write(-1, content, content.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "writing to a directory fd fails with EBADF" {
@@ -45,7 +45,7 @@ test "writing to a directory fd fails with EBADF" {
 
     const content = "x";
     const ret = linux.write(@intCast(fd), content, content.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "writing to a read-only-opened file fails with EBADF" {
@@ -67,7 +67,7 @@ test "writing to a read-only-opened file fails with EBADF" {
 
     const content = "x";
     const ret = linux.write(@intCast(fd), content, content.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================

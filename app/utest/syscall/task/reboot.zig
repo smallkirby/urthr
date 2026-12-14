@@ -6,7 +6,7 @@ test "wrong magic1 fails with EINVAL" {
         @backingInt(linux.LINUX_REBOOT.CMD.POWER_OFF),
         0,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "wrong magic2 fails with EINVAL" {
@@ -17,7 +17,7 @@ test "wrong magic2 fails with EINVAL" {
         @backingInt(linux.LINUX_REBOOT.CMD.POWER_OFF),
         0,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================
@@ -27,3 +27,4 @@ test "wrong magic2 fails with EINVAL" {
 const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
+const utest = @import("utest");

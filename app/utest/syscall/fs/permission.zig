@@ -171,7 +171,7 @@ test "lookup: search permission is required on the directory" {
         pub fn lambda() !void {
             try expectOpen(d ++ "/f", rdonly, .ACCES);
             var stx: linux.Statx = undefined;
-            try expectErrno(.ACCES, linux.statx(linux.AT.FDCWD, d ++ "/f", 0, .{}, &stx));
+            try utest.expectErrno(.ACCES, linux.statx(linux.AT.FDCWD, d ++ "/f", 0, .{}, &stx));
         }
     });
 }
@@ -237,8 +237,8 @@ test "chdir requires search permission on the directory" {
     try makeDir(d ++ "/e", bob, 0o755);
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.ACCES, linux.chdir(d));
-            try expectErrno(.ACCES, linux.chdir(d ++ "/e"));
+            try utest.expectErrno(.ACCES, linux.chdir(d));
+            try utest.expectErrno(.ACCES, linux.chdir(d ++ "/e"));
         }
     });
 }
@@ -305,8 +305,8 @@ test "create: mkdir and symlink require write and search permission on the paren
     try makeDir(d, bob, 0o755);
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.ACCES, linux.mkdir(d ++ "/n", 0o755));
-            try expectErrno(.ACCES, linux.symlink("target", d ++ "/l"));
+            try utest.expectErrno(.ACCES, linux.mkdir(d ++ "/n", 0o755));
+            try utest.expectErrno(.ACCES, linux.symlink("target", d ++ "/l"));
         }
     });
 }
@@ -347,7 +347,7 @@ test "unlink: permission on the parent matters" {
 
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.ACCES, linux.unlink(mnt ++ "/b/f"));
+            try utest.expectErrno(.ACCES, linux.unlink(mnt ++ "/b/f"));
             try utest.expectSuccess(linux.unlink(mnt ++ "/a/f"));
         }
     });
@@ -366,7 +366,7 @@ test "rmdir: permission on the parent matters" {
 
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.ACCES, linux.rmdir(mnt ++ "/b/e"));
+            try utest.expectErrno(.ACCES, linux.rmdir(mnt ++ "/b/e"));
             try utest.expectSuccess(linux.rmdir(mnt ++ "/a/e"));
         }
     });
@@ -384,9 +384,9 @@ test "rename: write and search permission on both parents are required" {
     try runAs(alice, struct {
         pub fn lambda() !void {
             // The source parent is not writable.
-            try expectErrno(.ACCES, linux.rename(mnt ++ "/ro/f", mnt ++ "/rw/g"));
+            try utest.expectErrno(.ACCES, linux.rename(mnt ++ "/ro/f", mnt ++ "/rw/g"));
             // The destination parent is not writable.
-            try expectErrno(.ACCES, linux.rename(mnt ++ "/rw/f", mnt ++ "/ro/g"));
+            try utest.expectErrno(.ACCES, linux.rename(mnt ++ "/rw/f", mnt ++ "/ro/g"));
             // Both are writable.
             try utest.expectSuccess(linux.rename(mnt ++ "/rw/f", mnt ++ "/rw/g"));
         }
@@ -404,7 +404,7 @@ test "chmod: only the owner or the super-user can change the mode" {
     try makeFile(g, alice, 0o600);
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.PERM, linux.chmod(f, 0o600));
+            try utest.expectErrno(.PERM, linux.chmod(f, 0o600));
             try utest.expectSuccess(linux.chmod(g, 0o644));
         }
     });
@@ -430,7 +430,7 @@ test "chmod: group membership does not allow changing the mode" {
     try makeFile(f, .{ .uid = bob.uid, .gid = alice.gid }, 0o777);
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.PERM, linux.chmod(f, 0o700));
+            try utest.expectErrno(.PERM, linux.chmod(f, 0o700));
         }
     });
 }
@@ -442,7 +442,7 @@ test "chown: only the super-user can change the owner user" {
     try makeFile(f, alice, 0o644);
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.PERM, linux.chown(f, bob.uid, alice.gid));
+            try utest.expectErrno(.PERM, linux.chown(f, bob.uid, alice.gid));
             try utest.expectSuccess(linux.chown(f, alice.uid, alice.gid));
         }
     });
@@ -457,7 +457,7 @@ test "chown: non-owner cannot change the group" {
     try makeFile(f, bob, 0o666);
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.PERM, linux.chown(f, std.math.maxInt(u32), alice.gid));
+            try utest.expectErrno(.PERM, linux.chown(f, std.math.maxInt(u32), alice.gid));
         }
     });
 }
@@ -474,7 +474,7 @@ test "chown: owner can change the group only to one they belong to" {
             try dropTo(alice);
 
             const keep = std.math.maxInt(u32);
-            try expectErrno(.PERM, linux.chown(f, keep, bob.gid));
+            try utest.expectErrno(.PERM, linux.chown(f, keep, bob.gid));
             try utest.expectSuccess(linux.chown(f, keep, 3000));
             try utest.expectSuccess(linux.chown(f, keep, alice.gid));
         }
@@ -495,9 +495,9 @@ test "access: mode bits are checked against the real user" {
         pub fn lambda() !void {
             try utest.expectSuccess(linux.access(f, linux.F_OK));
             try utest.expectSuccess(linux.access(f, linux.R_OK));
-            try expectErrno(.ACCES, linux.access(f, linux.W_OK));
-            try expectErrno(.ACCES, linux.access(f, linux.X_OK));
-            try expectErrno(.ACCES, linux.access(f, linux.R_OK | linux.W_OK));
+            try utest.expectErrno(.ACCES, linux.access(f, linux.W_OK));
+            try utest.expectErrno(.ACCES, linux.access(f, linux.X_OK));
+            try utest.expectErrno(.ACCES, linux.access(f, linux.R_OK | linux.W_OK));
             try utest.expectSuccess(linux.access(mnt ++ "/x", linux.R_OK | linux.X_OK));
         }
     });
@@ -514,7 +514,7 @@ test "access: real IDs are used rather than the effective IDs" {
             try utest.expectSuccess(linux.setresgid(alice.gid, alice.gid, alice.gid));
             try utest.expectSuccess(linux.setresuid(alice.uid, 0, 0));
 
-            try expectErrno(.ACCES, linux.access(f, linux.R_OK));
+            try utest.expectErrno(.ACCES, linux.access(f, linux.R_OK));
             try expectOpen(f, rdonly, .SUCCESS);
         }
     });
@@ -534,7 +534,7 @@ test "access: faccessat with a directory fd checks the permission too" {
             defer _ = linux.close(@intCast(dfd));
 
             try utest.expectSuccess(linux.faccessat(@intCast(dfd), "f", linux.R_OK, 0));
-            try expectErrno(.ACCES, linux.faccessat(@intCast(dfd), "f", linux.W_OK, 0));
+            try utest.expectErrno(.ACCES, linux.faccessat(@intCast(dfd), "f", linux.W_OK, 0));
         }
     });
 }
@@ -547,7 +547,7 @@ test "access: search permission on the directories in the path is required" {
     try makeFile(d ++ "/f", alice, 0o666);
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.ACCES, linux.access(d ++ "/f", linux.F_OK));
+            try utest.expectErrno(.ACCES, linux.access(d ++ "/f", linux.F_OK));
         }
     });
 }
@@ -560,7 +560,7 @@ test "access: super-user needs at least one execute bit for X_OK" {
     try makeFile(g, alice, 0o001);
     try makeFile(mnt ++ "/h", alice, 0o000);
 
-    try expectErrno(.ACCES, linux.access(f, linux.X_OK));
+    try utest.expectErrno(.ACCES, linux.access(f, linux.X_OK));
     try utest.expectSuccess(linux.access(g, linux.X_OK));
     try utest.expectSuccess(linux.access(mnt ++ "/h", linux.R_OK | linux.W_OK));
 }
@@ -574,7 +574,7 @@ test "access: W_OK on a read-only filesystem fails with EROFS" {
     defer _ = linux.mount(null, mnt, null, linux.MS.REMOUNT, 0);
 
     try utest.expectSuccess(linux.access(f, linux.R_OK));
-    try expectErrno(.ROFS, linux.access(f, linux.W_OK));
+    try utest.expectErrno(.ROFS, linux.access(f, linux.W_OK));
 }
 
 // =============================================================
@@ -590,14 +590,14 @@ test "execve: a file without execute permission fails with EACCES" {
     // Non-root.
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectErrno(.ACCES, tryExec(f));
-            try expectErrno(.ACCES, tryExec(d));
+            try utest.expectErrno(.ACCES, tryExec(f));
+            try utest.expectErrno(.ACCES, tryExec(d));
         }
     });
     // Root also needs at least one execute bit.
     try runAs(root, struct {
         pub fn lambda() !void {
-            try expectErrno(.ACCES, tryExec(f));
+            try utest.expectErrno(.ACCES, tryExec(f));
         }
     });
 }
@@ -612,9 +612,9 @@ test "execve: execute permission is checked before the file format" {
     try runAs(alice, struct {
         pub fn lambda() !void {
             // Executable but not a valid image.
-            try expectErrno(.NOEXEC, tryExec(f));
+            try utest.expectErrno(.NOEXEC, tryExec(f));
             // Others cannot execute it.
-            try expectErrno(.ACCES, tryExec(g));
+            try utest.expectErrno(.ACCES, tryExec(g));
         }
     });
 }
@@ -694,17 +694,12 @@ fn dropTo(id: Id) !void {
     try utest.expectSuccess(linux.setresuid(id.uid, id.uid, id.uid));
 }
 
-/// Expect that `ret` is an `expected` errno.
-fn expectErrno(expected: linux.E, ret: usize) !void {
-    try testing.expectEqual(expected, linux.errno(ret));
-}
-
 /// Open the file with 0o644 and expect the result to be `expected`.
 ///
 /// The file is closed immediately if opened.
 fn expectOpen(path: [*:0]const u8, flags: linux.O, expected: linux.E) !void {
     const ret = linux.open(path, flags, 0o644);
-    try expectErrno(expected, ret);
+    try utest.expectErrno(expected, ret);
     if (expected == .SUCCESS) _ = linux.close(@intCast(ret));
 }
 

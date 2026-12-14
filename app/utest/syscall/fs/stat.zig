@@ -29,7 +29,7 @@ test "syscall: fstat" {
 test "fstat with an unopened fd fails with EBADF" {
     var statbuf: [4096]u8 = undefined;
     const ret = std.os.linux.syscall2(.fstat, 999, @intFromPtr(&statbuf));
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "fstatat a non-existent file fails with ENOENT" {
@@ -41,7 +41,7 @@ test "fstatat a non-existent file fails with ENOENT" {
         @intFromPtr(&statbuf),
         0,
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "fstatat with an unopened dirfd fails with EBADF" {
@@ -53,7 +53,7 @@ test "fstatat with an unopened dirfd fails with EBADF" {
         @intFromPtr(&statbuf),
         0,
     );
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "fstatat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -69,7 +69,7 @@ test "fstatat with a regular-file fd as dirfd fails with ENOTDIR" {
         @intFromPtr(&statbuf),
         0,
     );
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "fstatat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
@@ -81,7 +81,7 @@ test "fstatat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
         @intFromPtr(&statbuf),
         0,
     );
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "fstatat with a regular file as a non-final path component fails with ENOTDIR" {
@@ -100,7 +100,7 @@ test "fstatat with a regular file as a non-final path component fails with ENOTD
         @intFromPtr(&statbuf),
         0,
     );
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "fstatat via a directory fd with a relative pathname succeeds" {
@@ -189,7 +189,7 @@ test "statx on a non-existent file fails with ENOENT" {
         @as(u32, @bitCast(linux.STATX.BASIC_STATS)),
         @intFromPtr(&statxbuf),
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "statx with an unopened dirfd fails with EBADF" {
@@ -202,7 +202,7 @@ test "statx with an unopened dirfd fails with EBADF" {
         @as(u32, @bitCast(linux.STATX.BASIC_STATS)),
         @intFromPtr(&statxbuf),
     );
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "statx with AT_EMPTY_PATH and an empty pathname stats the dirfd itself" {
@@ -261,7 +261,7 @@ test "stat on a non-existent file fails with ENOENT" {
         @intFromPtr((Test.base_dir ++ "/no-such-file").ptr),
         @intFromPtr(&statbuf),
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "syscall: lstat" {
@@ -297,7 +297,7 @@ test "lstat on a non-existent file fails with ENOENT" {
         @intFromPtr((Test.base_dir ++ "/no-such-file").ptr),
         @intFromPtr(&statbuf),
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 // =============================================================
@@ -315,19 +315,19 @@ test "getdents64 on a regular file fails with ENOTDIR" {
 
     var buf: [256]u8 = undefined;
     const ret = linux.getdents64(@intCast(file.handle), &buf, buf.len);
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "getdents64 with an unopened fd fails with EBADF" {
     var buf: [256]u8 = undefined;
     const ret = linux.getdents64(999, &buf, buf.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "getdents64 with a negative fd fails with EBADF" {
     var buf: [256]u8 = undefined;
     const ret = linux.getdents64(-1, &buf, buf.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "getdents64 with a buffer too small for a single entry fails with EINVAL" {
@@ -342,7 +342,7 @@ test "getdents64 with a buffer too small for a single entry fails with EINVAL" {
 
     var buf: [1]u8 = undefined;
     const ret = linux.getdents64(@intCast(dir.handle), &buf, buf.len);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "getdents64 can find myself in /bin" {

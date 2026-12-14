@@ -103,13 +103,13 @@ test "fstatfs on anonymous files reports their filesystem type" {
 test "statfs fails with ENOENT for a non-existent path" {
     var buf: Statfs = undefined;
     const ret = linux.syscall2(.statfs, @intFromPtr("/dne"), @intFromPtr(&buf));
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "fstatfs fails with EBADF for an invalid fd" {
     var buf: Statfs = undefined;
     const ret = linux.syscall2(.fstatfs, @bitCast(@as(isize, -1)), @intFromPtr(&buf));
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================

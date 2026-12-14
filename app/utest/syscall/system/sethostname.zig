@@ -19,7 +19,7 @@ test "sethostname rejects a name longer than the maximum host name length" {
 
     const too_long: [65]u8 = @splat('a');
     const ret = linux.syscall2(.sethostname, @intFromPtr(&too_long), too_long.len);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

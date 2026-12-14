@@ -1,6 +1,6 @@
 test "fails with EINVAL for an unaligned address" {
     const ret = linux.mremap(@ptrFromInt(1), page, page, .{}, null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL when new length is zero" {
@@ -9,7 +9,7 @@ test "fails with EINVAL when new length is zero" {
     defer _ = linux.munmap(@ptrFromInt(addr), page);
 
     const ret = linux.mremap(@ptrFromInt(addr), page, 0, .{}, null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EFAULT for an unmapped range" {
@@ -20,7 +20,7 @@ test "fails with EFAULT for an unmapped range" {
     const ret = linux.mremap(@ptrFromInt(addr), page, page * 2, .{
         .MAYMOVE = true,
     }, null);
-    try testing.expectEqual(.FAULT, linux.errno(ret));
+    try utest.expectErrno(.FAULT, ret);
 }
 
 test "shrinks a mapping in place" {
@@ -89,7 +89,7 @@ test "fails with ENOMEM when it can't grow in place without MAYMOVE" {
     try utest.expectSuccess(blocker);
 
     const ret = linux.mremap(@ptrFromInt(addr), page, page * 2, .{}, null);
-    try testing.expectEqual(.NOMEM, linux.errno(ret));
+    try utest.expectErrno(.NOMEM, ret);
 }
 
 test "fails with EINVAL for FIXED or DONTUNMAP without MAYMOVE" {
@@ -100,11 +100,11 @@ test "fails with EINVAL for FIXED or DONTUNMAP without MAYMOVE" {
     const fixed = linux.mremap(@ptrFromInt(addr), page, page, .{
         .FIXED = true,
     }, @ptrFromInt(addr + page * 2));
-    try testing.expectEqual(.INVAL, linux.errno(fixed));
+    try utest.expectErrno(.INVAL, fixed);
     const dontunmap = linux.mremap(@ptrFromInt(addr), page, page, .{
         .DONTUNMAP = true,
     }, null);
-    try testing.expectEqual(.INVAL, linux.errno(dontunmap));
+    try utest.expectErrno(.INVAL, dontunmap);
 }
 
 test "fails with EINVAL when FIXED destination overlaps the old range" {
@@ -116,7 +116,7 @@ test "fails with EINVAL when FIXED destination overlaps the old range" {
         .MAYMOVE = true,
         .FIXED = true,
     }, @ptrFromInt(addr + page));
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "moves a mapping to the FIXED address and replaces the existing mapping" {
@@ -139,7 +139,7 @@ test "moves a mapping to the FIXED address and replaces the existing mapping" {
     const again = linux.mremap(@ptrFromInt(addr), page, page, .{
         .MAYMOVE = true,
     }, null);
-    try testing.expectEqual(.FAULT, linux.errno(again));
+    try utest.expectErrno(.FAULT, again);
 }
 
 test "moves and grows a mapping to the FIXED address" {
@@ -167,7 +167,7 @@ test "fails with EINVAL for DONTUNMAP with different sizes" {
         .MAYMOVE = true,
         .DONTUNMAP = true,
     }, null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "keeps the old range mapped with DONTUNMAP" {

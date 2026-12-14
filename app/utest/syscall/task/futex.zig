@@ -160,7 +160,7 @@ test "FUTEX_WAIT returns EAGAIN immediately if the value already differs" {
         .cmd = .WAIT,
         .private = false,
     }, 0, null);
-    try testing.expectEqual(.AGAIN, linux.errno(ret));
+    try utest.expectErrno(.AGAIN, ret);
 }
 
 test "FUTEX_WAIT times out when nobody wakes it" {
@@ -171,7 +171,7 @@ test "FUTEX_WAIT times out when nobody wakes it" {
         .cmd = .WAIT,
         .private = false,
     }, 0, &ts);
-    try testing.expectEqual(.TIMEDOUT, linux.errno(ret));
+    try utest.expectErrno(.TIMEDOUT, ret);
 }
 
 test "FUTEX_WAKE on an address with no waiters wakes nobody" {
@@ -208,7 +208,7 @@ test "FUTEX_WAIT fails with EINTR when signaled" {
                 .cmd = .WAIT,
                 .private = false,
             }, 0, &ts);
-            try testing.expectEqual(.INTR, linux.errno(wret));
+            try utest.expectErrno(.INTR, wret);
 
             try utest.expectWaitChild(@intCast(ret), 0);
         }

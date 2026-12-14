@@ -87,12 +87,12 @@ test "ftruncate extends an empty file beyond a cluster" {
 
 test "ftruncate with an unopened fd fails with EBADF" {
     const ret = linux.ftruncate(999, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "ftruncate with a negative fd fails with EBADF" {
     const ret = linux.ftruncate(-1, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "ftruncate with a negative length fails with EINVAL" {
@@ -113,7 +113,7 @@ test "ftruncate with a negative length fails with EINVAL" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ftruncate(@intCast(fd), -1);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "ftruncate on a directory fd fails with EBADF" {
@@ -127,7 +127,7 @@ test "ftruncate on a directory fd fails with EBADF" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ftruncate(@intCast(fd), 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "ftruncate on a read-only-opened file fails with EBADF" {
@@ -149,7 +149,7 @@ test "ftruncate on a read-only-opened file fails with EBADF" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ftruncate(@intCast(fd), 3);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================

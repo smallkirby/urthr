@@ -67,7 +67,7 @@ test "with an unopened in_fd fails with EBADF" {
     defer deleteFile(dst_name);
 
     const ret = linux.sendfile(out_fd, 999, null, 4);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a out_fd opened in read-only mode fails with EBADF" {
@@ -82,7 +82,7 @@ test "with a out_fd opened in read-only mode fails with EBADF" {
     defer _ = linux.close(out_fd);
 
     const ret = linux.sendfile(out_fd, in_fd, null, 4);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "sendfile with a pipe as in_fd fails with EINVAL" {
@@ -97,7 +97,7 @@ test "sendfile with a pipe as in_fd fails with EINVAL" {
     defer deleteFile(dst_name);
 
     const ret = linux.sendfile(out_fd, fds[0], null, 4);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "sendfile with a socket as in_fd fails with EINVAL" {
@@ -109,7 +109,7 @@ test "sendfile with a socket as in_fd fails with EINVAL" {
     defer deleteFile(dst_name);
 
     const ret = linux.sendfile(out_fd, in_fd, null, 4);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================
@@ -187,7 +187,7 @@ test "copy_file_range with an unopened in_fd fails with EBADF" {
     defer deleteFile(dst_name);
 
     const ret = linux.copy_file_range(999, null, out_fd, null, 4, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "copy_file_range with read-only out_fd fails with EBADF" {
@@ -202,7 +202,7 @@ test "copy_file_range with read-only out_fd fails with EBADF" {
     defer _ = linux.close(out_fd);
 
     const ret = linux.copy_file_range(in_fd, null, out_fd, null, 4, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "copy_file_range fails with EISDIR when fd_in is a directory" {
@@ -214,7 +214,7 @@ test "copy_file_range fails with EISDIR when fd_in is a directory" {
     defer deleteFile(dst_name);
 
     const ret = linux.copy_file_range(in_fd, null, out_fd, null, 4, 0);
-    try testing.expectEqual(.ISDIR, linux.errno(ret));
+    try utest.expectErrno(.ISDIR, ret);
 }
 
 test "copy_file_range fails with EINVAL when source and destination ranges overlap" {
@@ -230,7 +230,7 @@ test "copy_file_range fails with EINVAL when source and destination ranges overl
     var off_in: i64 = 0;
     var off_out: i64 = 4;
     const ret = linux.copy_file_range(in_fd, &off_in, out_fd, &off_out, 6, 0);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

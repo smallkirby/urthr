@@ -1,6 +1,6 @@
 test "with an unopened fd fails with EBADF" {
     const ret = linux.ioctl(999, linux.T.IOCGWINSZ, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "on a regular file fails with ENOTTY" {
@@ -9,12 +9,12 @@ test "on a regular file fails with ENOTTY" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ioctl(@intCast(fd), linux.T.IOCGWINSZ, 0);
-    try testing.expectEqual(.NOTTY, linux.errno(ret));
+    try utest.expectErrno(.NOTTY, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     const ret = linux.ioctl(-1, linux.T.IOCGWINSZ, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "on a directory fails with ENOTTY" {
@@ -23,7 +23,7 @@ test "on a directory fails with ENOTTY" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.ioctl(@intCast(fd), linux.T.IOCGWINSZ, 0);
-    try testing.expectEqual(.NOTTY, linux.errno(ret));
+    try utest.expectErrno(.NOTTY, ret);
 }
 
 // =============================================================

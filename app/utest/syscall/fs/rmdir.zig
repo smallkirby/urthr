@@ -32,7 +32,7 @@ test "rmdir fails with ENOTEMPTY when the directory has entries" {
     try utest.expectSuccess(mkret);
 
     const ret = linux.rmdir(Test.base_dir ++ dir_name);
-    try testing.expectEqual(.NOTEMPTY, linux.errno(ret));
+    try utest.expectErrno(.NOTEMPTY, ret);
 
     // cleanup
     const subret = linux.unlinkat(@intCast(parent_fd), nested_name, linux.AT.REMOVEDIR);
@@ -50,12 +50,12 @@ test "rmdir fails with ENOTDIR when the target is not a directory" {
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ file_name, 0);
 
     const ret = linux.rmdir(Test.base_dir ++ file_name);
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "rmdir a non-existent path fails with ENOENT" {
     const ret = linux.rmdir(Test.base_dir ++ noexist_name);
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "rmdir fails with EINVAL when the last component is dot" {
@@ -63,7 +63,7 @@ test "rmdir fails with EINVAL when the last component is dot" {
     try utest.expectSuccess(mkret);
 
     const ret = linux.rmdir(Test.base_dir ++ dir_name ++ "/.");
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 
     const cleanup = linux.rmdir(Test.base_dir ++ dir_name);
     try utest.expectSuccess(cleanup);
@@ -71,7 +71,7 @@ test "rmdir fails with EINVAL when the last component is dot" {
 
 test "rmdir fails with EBUSY when removing the filesystem root" {
     const ret = linux.rmdir("/"); // horrifying... XD
-    try testing.expectEqual(.BUSY, linux.errno(ret));
+    try utest.expectErrno(.BUSY, ret);
 }
 
 test "cwd inside a removed directory tree keeps working" {
@@ -120,7 +120,7 @@ test "unlinkat with AT_REMOVEDIR removes an empty directory relative to a direct
 
 test "unlinkat with AT_REMOVEDIR and an unopened dirfd fails with EBADF" {
     const ret = linux.unlinkat(999, dir_name, linux.AT.REMOVEDIR);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================

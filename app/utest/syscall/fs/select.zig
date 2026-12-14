@@ -90,7 +90,7 @@ test "pselect6 writes back the remaining time when interrupted" {
             var rset = FdSet.with(fds[0]);
             var timeout: linux.timespec = .{ .sec = 5, .nsec = 0 };
             const ret = pselect6(fds[0] + 1, &rset, null, null, &timeout);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
             try testing.expect(rset.isSet(fds[0]));
 
             const remaining = @as(u64, @intCast(timeout.sec)) * std.time.ns_per_s + @as(u64, @intCast(timeout.nsec));
@@ -105,7 +105,7 @@ test "pselect6 does not modify the timeout on failure" {
     var timeout: linux.timespec = .{ .sec = 5, .nsec = 0 };
     var rset = FdSet.with(999);
     const ret = pselect6(1000, &rset, null, null, &timeout);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
     try testing.expectEqual(5, timeout.sec);
 }
 
@@ -142,19 +142,19 @@ test "pselect6 fails with EBADF for an unopened fd" {
     var rset = FdSet.with(999);
     var timeout: linux.timespec = .{ .sec = 0, .nsec = 0 };
     const ret = pselect6(1000, &rset, null, null, &timeout);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "pselect6 fails with EINVAL when nfds is too large" {
     var timeout: linux.timespec = .{ .sec = 0, .nsec = 0 };
     const ret = pselect6(1025, null, null, null, &timeout);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "pselect6 fails with EINVAL when tv_nsec is out of range" {
     var timeout: linux.timespec = .{ .sec = 0, .nsec = std.time.ns_per_s };
     const ret = pselect6(0, null, null, null, &timeout);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "select reports a readable pipe" {
@@ -190,7 +190,7 @@ test "select fails with EINVAL when tv_usec is out of range" {
         0,
         @intFromPtr(&timeout),
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

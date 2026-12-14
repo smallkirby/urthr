@@ -1,7 +1,7 @@
 test "fails with EINVAL for an invalid clock id" {
     var tp: linux.timespec = undefined;
     const ret = time.clockGetTime(time.CLOCK_INVALID, &tp);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "succeeds for CLOCK_REALTIME and CLOCK_MONOTONIC" {

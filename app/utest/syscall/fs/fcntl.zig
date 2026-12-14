@@ -1,26 +1,26 @@
 test "F_GETFD with an unopened fd fails with EBADF" {
     const ret = linux.fcntl(999, linux.F.GETFD, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "F_SETFD with an unopened fd fails with EBADF" {
     const ret = linux.fcntl(999, linux.F.SETFD, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "F_GETFL with an unopened fd fails with EBADF" {
     const ret = linux.fcntl(999, linux.F.GETFL, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "F_SETFL with an unopened fd fails with EBADF" {
     const ret = linux.fcntl(999, linux.F.SETFL, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "F_DUPFD with an unopened fd fails with EBADF" {
     const ret = linux.fcntl(999, linux.F.DUPFD, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "F_DUPFD duplicates the fd to the lowest available >= arg" {
@@ -79,7 +79,7 @@ test "with an unknown command fails with EINVAL" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.fcntl(@intCast(fd), 0x7FFF, 0);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "F_DUPFD with an out-of-range arg fails with EINVAL" {
@@ -88,7 +88,7 @@ test "F_DUPFD with an out-of-range arg fails with EINVAL" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.fcntl(@intCast(fd), linux.F.DUPFD, std.math.maxInt(usize));
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

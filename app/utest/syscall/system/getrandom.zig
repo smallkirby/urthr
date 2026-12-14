@@ -37,7 +37,7 @@ test "rejects reserved flag bits" {
         buf.len,
         0x8000_0000,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

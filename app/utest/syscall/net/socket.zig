@@ -14,7 +14,7 @@ test "with an unsupported domain fails with EAFNOSUPPORT" {
         linux.SOCK.STREAM,
         0,
     );
-    try testing.expectEqual(.AFNOSUPPORT, linux.errno(fd));
+    try utest.expectErrno(.AFNOSUPPORT, fd);
 }
 
 test "with an unsupported type fails with ESOCKTNOSUPPORT" {
@@ -23,7 +23,7 @@ test "with an unsupported type fails with ESOCKTNOSUPPORT" {
         linux.SOCK.SEQPACKET,
         0,
     );
-    try testing.expectEqual(.SOCKTNOSUPPORT, linux.errno(fd));
+    try utest.expectErrno(.SOCKTNOSUPPORT, fd);
 }
 
 test "with SOCK_RAW and IPPROTO_RAW can be used for ioctl" {
@@ -46,7 +46,7 @@ test "with SOCK_RAW and a protocol other than IPPROTO_RAW fails with EPROTONOSUP
             linux.SOCK.RAW,
             protocol,
         );
-        try testing.expectEqual(.PROTONOSUPPORT, linux.errno(fd));
+        try utest.expectErrno(.PROTONOSUPPORT, fd);
     }
 }
 
@@ -84,7 +84,7 @@ test "with a protocol not matching the socket type fails with EPROTONOSUPPORT" {
         linux.SOCK.STREAM,
         linux.IPPROTO.UDP,
     );
-    try testing.expectEqual(.PROTONOSUPPORT, linux.errno(fd));
+    try utest.expectErrno(.PROTONOSUPPORT, fd);
 }
 
 test "with SOCK_NONBLOCK sets O_NONBLOCK on the fd" {

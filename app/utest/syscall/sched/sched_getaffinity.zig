@@ -36,7 +36,7 @@ test "reflects a mask previously set via sched_setaffinity" {
 test "fails with EINVAL when size is zero" {
     var set: linux.cpu_set_t = undefined;
     const ret = linux.sched_getaffinity(0, 0, &set);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

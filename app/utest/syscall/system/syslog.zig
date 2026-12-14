@@ -60,19 +60,19 @@ test "READ_ALL with zero length returns zero" {
 
 test "READ_ALL rejects a NULL buffer" {
     const ret = linux.syscall3(.syslog, @backingInt(Action.read_all), 0, 16);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "READ_ALL rejects a negative length" {
     var buf: [16]u8 = undefined;
     const neg: usize = @bitCast(@as(isize, -1));
     const ret = linux.syscall3(.syslog, @backingInt(Action.read_all), @intFromPtr(&buf), neg);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "rejects an invalid action type" {
     const ret = syslog(@fromBackingInt(@intCast(0xDEAD)), null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

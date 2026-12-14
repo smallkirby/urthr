@@ -22,13 +22,13 @@ test "setpriority clamps the nice value to the valid range" {
 }
 
 test "setpriority fails with EINVAL for an invalid which" {
-    try testing.expectEqual(.INVAL, linux.errno(setpriority(99, 0, 0)));
-    try testing.expectEqual(.INVAL, linux.errno(getpriority(99, 0)));
+    try utest.expectErrno(.INVAL, setpriority(99, 0, 0));
+    try utest.expectErrno(.INVAL, getpriority(99, 0));
 }
 
 test "setpriority fails with ESRCH for another process" {
-    try testing.expectEqual(.SRCH, linux.errno(setpriority(prio_process, 99999, 0)));
-    try testing.expectEqual(.SRCH, linux.errno(getpriority(prio_process, 99999)));
+    try utest.expectErrno(.SRCH, setpriority(prio_process, 99999, 0));
+    try utest.expectErrno(.SRCH, getpriority(prio_process, 99999));
 }
 
 test "child inherits the nice value" {

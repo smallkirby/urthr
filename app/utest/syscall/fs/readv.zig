@@ -25,14 +25,14 @@ test "with an unopened fd fails with EBADF" {
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.readv(999, &iov, iov.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.readv(-1, &iov, iov.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "from a directory fd fails with EISDIR" {
@@ -43,7 +43,7 @@ test "from a directory fd fails with EISDIR" {
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.readv(@intCast(fd), &iov, iov.len);
-    try testing.expectEqual(.ISDIR, linux.errno(ret));
+    try utest.expectErrno(.ISDIR, ret);
 }
 
 test "from a write-only-opened file fails with EBADF" {
@@ -66,7 +66,7 @@ test "from a write-only-opened file fails with EBADF" {
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.readv(@intCast(fd), &iov, iov.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================

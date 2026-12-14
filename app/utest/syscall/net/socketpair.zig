@@ -10,9 +10,10 @@ test "syscall: socketpair creates a connected bidirectional pair" {
 
 test "with a domain other than AF_UNIX fails with EOPNOTSUPP" {
     var sv: [2]i32 = undefined;
-    try testing.expectEqual(.OPNOTSUPP, linux.errno(
+    try utest.expectErrno(
+        .OPNOTSUPP,
         linux.socketpair(linux.AF.INET, linux.SOCK.STREAM, 0, &sv),
-    ));
+    );
 }
 
 test "closing one end makes the peer read EOF and send fail with EPIPE" {
@@ -25,9 +26,10 @@ test "closing one end makes the peer read EOF and send fail with EPIPE" {
     try expectRecv(sv[0], "last");
     var buf: [4]u8 = undefined;
     try testing.expectEqual(0, linux.read(sv[0], &buf, buf.len));
-    try testing.expectEqual(.PIPE, linux.errno(
+    try utest.expectErrno(
+        .PIPE,
         linux.sendto(sv[0], "x", 1, linux.MSG.NOSIGNAL, null, 0),
-    ));
+    );
 }
 
 test "SHUT_WR delivers EOF to the peer while the socket can still receive" {
@@ -44,9 +46,10 @@ test "SHUT_WR delivers EOF to the peer while the socket can still receive" {
     try expectSend(sv[1], "response");
     try expectRecv(sv[0], "response");
 
-    try testing.expectEqual(.PIPE, linux.errno(
+    try utest.expectErrno(
+        .PIPE,
         linux.sendto(sv[0], "x", 1, linux.MSG.NOSIGNAL, null, 0),
-    ));
+    );
 }
 
 test "poll reports readability and writability" {
@@ -76,9 +79,10 @@ test "with SOCK_NONBLOCK, reading an empty socket fails with EAGAIN" {
     defer closePair(sv);
 
     var buf: [4]u8 = undefined;
-    try testing.expectEqual(.AGAIN, linux.errno(
+    try utest.expectErrno(
+        .AGAIN,
         linux.read(sv[0], &buf, buf.len),
-    ));
+    );
 }
 
 test "with SOCK_CLOEXEC, both ends have FD_CLOEXEC" {

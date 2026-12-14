@@ -52,7 +52,7 @@ test "connecting to a port nobody listens on is refused immediately" {
     );
     _ = linux.clock_gettime(.MONOTONIC, &end);
 
-    try testing.expectEqual(.CONNREFUSED, linux.errno(ret));
+    try utest.expectErrno(.CONNREFUSED, ret);
     try testing.expect(end.sec - start.sec < 2);
 }
 
@@ -67,7 +67,7 @@ test "with a short addrlen fails with EINVAL" {
 
     const addr: linux.sockaddr.in = .{ .port = 0, .addr = 0 };
     const ret = linux.connect(@intCast(fd), @ptrCast(&addr), 4);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "on a non-socket fd fails with EINVAL" {
@@ -84,7 +84,7 @@ test "on a non-socket fd fails with EINVAL" {
         @ptrCast(&addr),
         @sizeOf(linux.sockaddr.in),
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

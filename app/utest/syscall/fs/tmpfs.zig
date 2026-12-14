@@ -52,8 +52,8 @@ test "write beyond the capacity fails with ENOSPC" {
     });
     defer _ = linux.close(fd);
 
-    try testing.expectEqual(.NOSPC, linux.errno(linux.pwrite(fd, "x", 1, 1 << 40)));
-    try testing.expectEqual(.NOSPC, linux.errno(linux.ftruncate(fd, 1 << 40)));
+    try utest.expectErrno(.NOSPC, linux.pwrite(fd, "x", 1, 1 << 40));
+    try utest.expectErrno(.NOSPC, linux.ftruncate(fd, 1 << 40));
 }
 
 test "directory holds more than a handful of entries and survives removals" {
@@ -99,9 +99,10 @@ test "unlinked file stays usable while open" {
 
     // Unlinked file cannot be opened.
     try utest.expectSuccess(linux.unlink(mnt ++ "/u"));
-    try testing.expectEqual(.NOENT, linux.errno(
+    try utest.expectErrno(
+        .NOENT,
         linux.open(mnt ++ "/u", .{}, 0),
-    ));
+    );
 
     // But can be accessed through the open file descriptor.
     var buf: [5]u8 = undefined;
@@ -128,9 +129,10 @@ test "rename replaces an existing file and moves across directories" {
 
     // Rename /tmpfs/a to /tmpfs/d/b, replacing the existing file.
     try utest.expectSuccess(linux.rename(mnt ++ "/a", mnt ++ "/d/b"));
-    try testing.expectEqual(.NOENT, linux.errno(
+    try utest.expectErrno(
+        .NOENT,
         linux.open(mnt ++ "/a", .{}, 0),
-    ));
+    );
 
     // /tmpfs/d/b now holds the contents of the original /tmpfs/a.
     const fd = try openFd(mnt ++ "/d/b", .{});
@@ -140,9 +142,10 @@ test "rename replaces an existing file and moves across directories" {
     try testing.expectEqual('A', c[0]);
 
     // A directory cannot be moved into itself.
-    try testing.expectEqual(.INVAL, linux.errno(
+    try utest.expectErrno(
+        .INVAL,
         linux.rename(mnt ++ "/d", mnt ++ "/d/sub"),
-    ));
+    );
 }
 
 test "rmdir on tmpfs" {
@@ -151,7 +154,7 @@ test "rmdir on tmpfs" {
 
     try utest.expectSuccess(linux.mkdir(mnt ++ "/d", 0o755));
     try utest.expectSuccess(linux.mkdir(mnt ++ "/d/s", 0o755));
-    try testing.expectEqual(.NOTEMPTY, linux.errno(linux.rmdir(mnt ++ "/d")));
+    try utest.expectErrno(.NOTEMPTY, linux.rmdir(mnt ++ "/d"));
     try utest.expectSuccess(linux.rmdir(mnt ++ "/d/s"));
     try utest.expectSuccess(linux.rmdir(mnt ++ "/d"));
 }

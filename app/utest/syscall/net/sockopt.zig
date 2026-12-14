@@ -74,7 +74,7 @@ test "setsockopt: unknown option fails with ENOPROTOOPT" {
         std.mem.asBytes(&val),
         @sizeOf(i32),
     );
-    try testing.expectEqual(.NOPROTOOPT, linux.errno(ret));
+    try utest.expectErrno(.NOPROTOOPT, ret);
 }
 
 test "setsockopt: on a non-socket fd fails with EINVAL" {
@@ -90,7 +90,7 @@ test "setsockopt: on a non-socket fd fails with EINVAL" {
         std.mem.asBytes(&val),
         @sizeOf(i32),
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "getsockopt: SO_ERROR on a connected socket reports no pending error" {
@@ -128,7 +128,7 @@ test "getsockopt: unsupported option fails with ENOPROTOOPT" {
         std.mem.asBytes(&val),
         &len,
     );
-    try testing.expectEqual(.NOPROTOOPT, linux.errno(ret));
+    try utest.expectErrno(.NOPROTOOPT, ret);
 }
 
 test "getsockopt: on a non-socket fd fails with EINVAL" {
@@ -145,7 +145,7 @@ test "getsockopt: on a non-socket fd fails with EINVAL" {
         std.mem.asBytes(&err),
         &len,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 // =============================================================

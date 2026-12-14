@@ -8,9 +8,10 @@ test "slave is not openable until unlocked" {
     // Cannot open PTS.
     var buf: [32:0]u8 = undefined;
     const path = try std.fmt.bufPrintSentinel(&buf, "/dev/pts/{d}", .{index}, 0);
-    try testing.expectEqual(.IO, linux.errno(
+    try utest.expectErrno(
+        .IO,
         linux.open(path, .{ .ACCMODE = .RDWR }, 0),
-    ));
+    );
 }
 
 test "each master has a distinct slave" {
@@ -87,9 +88,10 @@ test "non-blocking read of the master fails with EAGAIN when no data is availabl
     _ = linux.fcntl(pty.master, linux.F.SETFL, flags | @as(usize, @bitCast(@as(isize, 0o4000))));
 
     var buf: [4]u8 = undefined;
-    try testing.expectEqual(.AGAIN, linux.errno(
+    try utest.expectErrno(
+        .AGAIN,
         linux.read(pty.master, &buf, buf.len),
-    ));
+    );
 }
 
 test "poll reports the master readable once the slave writes" {
@@ -114,7 +116,7 @@ test "reading the master after the slave is closed fails with EIO" {
     // Pending data is delivered first.
     var buf: [8]u8 = undefined;
     try testing.expectEqual(1, try readAll(pty.master, &buf));
-    try testing.expectEqual(.IO, linux.errno(linux.read(pty.master, &buf, buf.len)));
+    try utest.expectErrno(.IO, linux.read(pty.master, &buf, buf.len));
 }
 
 test "reading the slave after the master is closed returns EOF" {
@@ -164,7 +166,7 @@ test "slave is visible in devpts only while the master is open" {
     const path = try std.fmt.bufPrintSentinel(&buf, "/dev/pts/{d}", .{index}, 0);
 
     // The PTS is not visible since the master is closed.
-    try testing.expectEqual(.NOENT, linux.errno(statPath(path)));
+    try utest.expectErrno(.NOENT, statPath(path));
     try testing.expect(!try isListed(index));
 
     // A new PTY reuses the number and becomes visible.
@@ -175,14 +177,14 @@ test "slave is visible in devpts only while the master is open" {
     try testing.expect(try isListed(index));
 
     // Opening the locked slave fails, but the lookup succeeds.
-    try testing.expectEqual(.IO, linux.errno(statPath(path)));
+    try utest.expectErrno(.IO, statPath(path));
     var unlock: i32 = 0;
     try utest.expectSuccess(linux.ioctl(master, tiocsptlck, @intFromPtr(&unlock)));
     try utest.expectSuccess(statPath(path));
 
     // Disappears when the master is closed.
     _ = linux.close(master);
-    try testing.expectEqual(.NOENT, linux.errno(statPath(path)));
+    try utest.expectErrno(.NOENT, statPath(path));
     try testing.expect(!try isListed(index));
 }
 

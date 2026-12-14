@@ -30,7 +30,7 @@ test "fails with EINVAL for signal number 0" {
         null,
         signal.mask_size,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL for an out-of-range signal number" {
@@ -40,7 +40,7 @@ test "fails with EINVAL for an out-of-range signal number" {
         null,
         signal.mask_size,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL for SIGKILL" {
@@ -50,7 +50,7 @@ test "fails with EINVAL for SIGKILL" {
         null,
         signal.mask_size,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL for SIGSTOP" {
@@ -60,7 +60,7 @@ test "fails with EINVAL for SIGSTOP" {
         null,
         signal.mask_size,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "fails with EINVAL for a wrong sigsetsize" {
@@ -70,7 +70,7 @@ test "fails with EINVAL for a wrong sigsetsize" {
         null,
         signal.mask_size + 1,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "can query the current action without changing it" {

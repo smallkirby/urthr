@@ -40,14 +40,14 @@ test "with an unopened fd fails with EBADF" {
     const part = "x";
     const iov = [_]posix.iovec_const{.{ .base = part.ptr, .len = part.len }};
     const ret = linux.writev(999, &iov, iov.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     const part = "x";
     const iov = [_]posix.iovec_const{.{ .base = part.ptr, .len = part.len }};
     const ret = linux.writev(-1, &iov, iov.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "to a directory fd fails with EBADF" {
@@ -63,7 +63,7 @@ test "to a directory fd fails with EBADF" {
     const part = "x";
     const iov = [_]posix.iovec_const{.{ .base = part.ptr, .len = part.len }};
     const ret = linux.writev(@intCast(fd), &iov, iov.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "to a read-only-opened file fails with EBADF" {
@@ -86,7 +86,7 @@ test "to a read-only-opened file fails with EBADF" {
     const part = "x";
     const iov = [_]posix.iovec_const{.{ .base = part.ptr, .len = part.len }};
     const ret = linux.writev(@intCast(fd), &iov, iov.len);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 // =============================================================

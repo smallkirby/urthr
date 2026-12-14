@@ -146,8 +146,8 @@ test "renameat to a name that was looked up as missing before" {
     try createWith(init, name_file1, content_a);
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file1, 0);
 
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(Test.base_dir ++ name_file2, .{}, 0)));
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(Test.base_dir ++ name_file2, .{}, 0)));
+    try utest.expectErrno(.NOENT, linux.open(Test.base_dir ++ name_file2, .{}, 0));
+    try utest.expectErrno(.NOENT, linux.open(Test.base_dir ++ name_file2, .{}, 0));
 
     const ret = linux.renameat(
         linux.AT.FDCWD,
@@ -161,7 +161,7 @@ test "renameat to a name that was looked up as missing before" {
     var buf: [32]u8 = undefined;
     const read = try readAll(init, name_file2, &buf);
     try testing.expectEqualSlices(u8, content_a, read);
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(Test.base_dir ++ name_file1, .{}, 0)));
+    try utest.expectErrno(.NOENT, linux.open(Test.base_dir ++ name_file1, .{}, 0));
 }
 
 test "renameat a directory to a name that was looked up as missing before" {
@@ -171,8 +171,8 @@ test "renameat a directory to a name that was looked up as missing before" {
     defer _ = linux.rmdir(Test.base_dir ++ name_dir1);
     try createWith(init, name_dir1 ++ "/" ++ name_file1, content_a);
 
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(Test.base_dir ++ name_dir2, .{}, 0)));
-    try testing.expectEqual(.NOENT, linux.errno(linux.open(Test.base_dir ++ name_dir2, .{}, 0)));
+    try utest.expectErrno(.NOENT, linux.open(Test.base_dir ++ name_dir2, .{}, 0));
+    try utest.expectErrno(.NOENT, linux.open(Test.base_dir ++ name_dir2, .{}, 0));
 
     const ret = linux.renameat(
         linux.AT.FDCWD,
@@ -254,7 +254,7 @@ test "renameat rejects moving a directory into its own subdirectory" {
         @intCast(sub_fd),
         name_noexist,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 
     // cleanup
     const rmsub = linux.unlinkat(@intCast(parent_fd), name_subdir1, linux.AT.REMOVEDIR);
@@ -278,7 +278,7 @@ test "renameat fails with EISDIR when the destination is a directory while the s
         linux.AT.FDCWD,
         Test.base_dir ++ name_dir2,
     );
-    try testing.expectEqual(.ISDIR, linux.errno(ret));
+    try utest.expectErrno(.ISDIR, ret);
 }
 
 test "renameat fails with ENOTDIR when the source is a directory while the destination is not" {
@@ -296,7 +296,7 @@ test "renameat fails with ENOTDIR when the source is a directory while the desti
         linux.AT.FDCWD,
         Test.base_dir ++ name_file1,
     );
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "renameat resolves relative to directory fds" {
@@ -327,12 +327,12 @@ test "renameat a non-existent source fails with ENOENT" {
         linux.AT.FDCWD,
         Test.base_dir ++ name_file2,
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "renameat with an unopened old dirfd fails with EBADF" {
     const ret = linux.renameat(999, name_file1, linux.AT.FDCWD, name_file2);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "renameat with an unopened new dirfd fails with EBADF" {
@@ -341,7 +341,7 @@ test "renameat with an unopened new dirfd fails with EBADF" {
     defer _ = linux.unlinkat(linux.AT.FDCWD, Test.base_dir ++ name_file1, 0);
 
     const ret = linux.renameat(linux.AT.FDCWD, Test.base_dir ++ name_file1, 999, name_file2);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "renameat2 with RENAME_NOREPLACE fails with EEXIST when the destination exists" {
@@ -374,7 +374,7 @@ test "renameat2 with RENAME_NOREPLACE fails with EEXIST when the destination exi
             dirname ++ "/" ++ name_nested_file2,
             .{ .NOREPLACE = true },
         );
-        try testing.expectEqual(.EXIST, linux.errno(ret));
+        try utest.expectErrno(.EXIST, ret);
     }
 }
 

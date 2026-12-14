@@ -106,12 +106,14 @@ test "with an invalid pointer fails with EFAULT" {
     const fd = try net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(fd);
 
-    try testing.expectEqual(.FAULT, linux.errno(
+    try utest.expectErrno(
+        .FAULT,
         linux.ioctl(fd, linux.SIOCGIFINDEX, 0),
-    ));
-    try testing.expectEqual(.FAULT, linux.errno(
+    );
+    try utest.expectErrno(
+        .FAULT,
         linux.ioctl(fd, linux.SIOCGIFCONF, 0),
-    ));
+    );
 }
 
 test "SIOCSIFADDR sets the address and resets the netmask" {
@@ -282,9 +284,10 @@ const IfConf = extern struct {
 
 /// Issue ioctl and expect the given result.
 fn expectIoctl(expected: linux.E, fd: i32, request: u32, arg: anytype) !void {
-    try testing.expectEqual(expected, linux.errno(
+    try utest.expectErrno(
+        expected,
         linux.ioctl(fd, request, @intFromPtr(arg)),
-    ));
+    );
 }
 
 /// Expect the given IPv4 address for the specified interface.

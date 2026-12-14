@@ -116,7 +116,7 @@ test "clone with CLONE_FILES shares the fd table with the parent" {
     try utest.expectWaitChild(@intCast(ret), 0);
 
     // The fd is also closed in the parent.
-    try testing.expectEqual(.BADF, linux.errno(linux.close(@intCast(fd))));
+    try utest.expectErrno(.BADF, linux.close(@intCast(fd)));
 }
 
 test "clone without CLONE_FILES does not share the fd table with the parent" {

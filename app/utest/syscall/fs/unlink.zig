@@ -44,7 +44,7 @@ test "unlinkat a non-existent file fails with ENOENT" {
         Test.base_dir ++ "/no-such-file",
         0,
     );
-    try testing.expectEqual(.NOENT, linux.errno(ret));
+    try utest.expectErrno(.NOENT, ret);
 }
 
 test "unlinkat with an unopened dirfd fails with EBADF" {
@@ -53,7 +53,7 @@ test "unlinkat with an unopened dirfd fails with EBADF" {
         "somefile",
         0,
     );
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "unlinkat a directory fails with EISDIR" {
@@ -62,7 +62,7 @@ test "unlinkat a directory fails with EISDIR" {
         "/bin",
         0,
     );
-    try testing.expectEqual(.ISDIR, linux.errno(ret));
+    try utest.expectErrno(.ISDIR, ret);
 }
 
 test "unlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
@@ -71,7 +71,7 @@ test "unlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
     defer _ = linux.close(@intCast(fd));
 
     const ret = linux.unlinkat(@intCast(fd), "somefile", 0);
-    try testing.expectEqual(.NOTDIR, linux.errno(ret));
+    try utest.expectErrno(.NOTDIR, ret);
 }
 
 test "unlinkat resolves relative to a directory fd" {

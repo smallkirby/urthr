@@ -43,6 +43,11 @@ pub fn expectSuccess(ret: usize) !void {
     try testing.expectEqual(.SUCCESS, linux.errno(ret));
 }
 
+/// Expect Linux syscall to fail with the given errno.
+pub fn expectErrno(expected: linux.E, ret: usize) !void {
+    try testing.expectEqual(expected, linux.errno(ret));
+}
+
 /// Sleep for the given milliseconds.
 pub fn sleepMs(ms: u64) void {
     const req: linux.timespec = .{

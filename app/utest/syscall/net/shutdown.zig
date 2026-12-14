@@ -44,9 +44,10 @@ test "send after SHUT_WR fails with EPIPE" {
     defer c.deinit();
 
     try utest.expectSuccess(linux.shutdown(c.client, linux.SHUT.WR));
-    try testing.expectEqual(.PIPE, linux.errno(
+    try utest.expectErrno(
+        .PIPE,
         linux.sendto(c.client, "x", 1, 0, null, 0),
-    ));
+    );
 }
 
 test "SHUT_RD makes receive return EOF after the buffered data" {
@@ -100,9 +101,10 @@ test "shutdown fails with ENOTCONN on a not-connected socket" {
 
     const fd = try net.newSocket(linux.SOCK.STREAM);
     defer _ = linux.close(fd);
-    try testing.expectEqual(.NOTCONN, linux.errno(
+    try utest.expectErrno(
+        .NOTCONN,
         linux.shutdown(fd, linux.SHUT.WR),
-    ));
+    );
 }
 
 test "shutdown fails with EINVAL for an invalid how" {
@@ -111,9 +113,10 @@ test "shutdown fails with EINVAL for an invalid how" {
     const c = try Connection.init(41205);
     defer c.deinit();
 
-    try testing.expectEqual(.INVAL, linux.errno(
+    try utest.expectErrno(
+        .INVAL,
         linux.shutdown(c.client, 3),
-    ));
+    );
 }
 
 test "send fails with EPIPE and receive returns EOF" {
@@ -130,9 +133,10 @@ test "send fails with EPIPE and receive returns EOF" {
     try utest.expectSuccess(linux.shutdown(c.conn, linux.SHUT.WR));
     utest.sleepMs(100); // Wait for the last ACK
 
-    try testing.expectEqual(.PIPE, linux.errno(
+    try utest.expectErrno(
+        .PIPE,
         linux.sendto(c.conn, "x", 1, 0, null, 0),
-    ));
+    );
     try testing.expectEqual(
         0,
         linux.recvfrom(c.conn, &buf, buf.len, 0, null, null),

@@ -1,17 +1,17 @@
 test "timerfd_create fails with EINVAL for an invalid clock id" {
     const ret = linux.timerfd_create(@fromBackingInt(@intCast(time.CLOCK_INVALID)), .{});
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "timerfd_create fails with EINVAL for an invalid flag" {
     const ret = linux.timerfd_create(.MONOTONIC, @bitCast(@as(u32, 1)));
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "timerfd_settime fails with EBADF for an invalid fd" {
     const spec = itimerspec(0, 0);
     const ret = linux.timerfd_settime(-1, .{}, &spec, null);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "timerfd_settime fails with EINVAL when tv_nsec is out of range" {
@@ -21,7 +21,7 @@ test "timerfd_settime fails with EINVAL when tv_nsec is out of range" {
     var spec = itimerspec(0, 0);
     spec.it_value.nsec = std.time.ns_per_s;
     const ret = linux.timerfd_settime(fd, .{}, &spec, null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "read fails with EINVAL for a buffer smaller than 8 bytes" {
@@ -30,7 +30,7 @@ test "read fails with EINVAL for a buffer smaller than 8 bytes" {
 
     var buf: [4]u8 = undefined;
     const ret = linux.read(fd, &buf, buf.len);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "read fails with EAGAIN on a nonblocking disarmed timer" {
@@ -39,7 +39,7 @@ test "read fails with EAGAIN on a nonblocking disarmed timer" {
 
     var count: u64 = undefined;
     const ret = linux.read(fd, std.mem.asBytes(&count), @sizeOf(u64));
-    try testing.expectEqual(.AGAIN, linux.errno(ret));
+    try utest.expectErrno(.AGAIN, ret);
 }
 
 test "one-shot timer expires once" {
@@ -50,9 +50,10 @@ test "one-shot timer expires once" {
     try utest.expectSuccess(linux.timerfd_settime(fd, .{}, &spec, null));
 
     var count: u64 = undefined;
-    try testing.expectEqual(.AGAIN, linux.errno(
+    try utest.expectErrno(
+        .AGAIN,
         linux.read(fd, std.mem.asBytes(&count), @sizeOf(u64)),
-    ));
+    );
 
     sleepMs(50);
     try testing.expectEqual(
@@ -62,9 +63,10 @@ test "one-shot timer expires once" {
     try testing.expectEqual(1, count);
 
     // Consumed and not re-armed.
-    try testing.expectEqual(.AGAIN, linux.errno(
+    try utest.expectErrno(
+        .AGAIN,
         linux.read(fd, std.mem.asBytes(&count), @sizeOf(u64)),
-    ));
+    );
     var cur: linux.itimerspec = undefined;
     try utest.expectSuccess(linux.timerfd_gettime(fd, &cur));
     try testing.expectEqual(0, cur.it_value.sec);
@@ -156,9 +158,10 @@ test "timerfd_settime with a zero value disarms the timer and returns the old se
 
     var count: u64 = undefined;
     sleepMs(20);
-    try testing.expectEqual(.AGAIN, linux.errno(
+    try utest.expectErrno(
+        .AGAIN,
         linux.read(fd, std.mem.asBytes(&count), @sizeOf(u64)),
-    ));
+    );
 }
 
 test "absolute timer on CLOCK_REALTIME expires at the deadline" {

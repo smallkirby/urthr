@@ -6,7 +6,7 @@ test "fails with ECHILD when the caller has no children" {
         0,
         null,
     );
-    try testing.expectEqual(.CHILD, linux.errno(ret));
+    try utest.expectErrno(.CHILD, ret);
 }
 
 test "with WNOHANG fails with ECHILD when the caller has no children" {
@@ -18,7 +18,7 @@ test "with WNOHANG fails with ECHILD when the caller has no children" {
         WNOHANG,
         null,
     );
-    try testing.expectEqual(.CHILD, linux.errno(ret));
+    try utest.expectErrno(.CHILD, ret);
 }
 
 test "waiting on a non-leader thread's own tid fails with ECHILD" {
@@ -83,7 +83,7 @@ test "waiting on a non-leader thread's own tid fails with ECHILD" {
     // Cannot wait on non-leader thread.
     var status: i32 = undefined;
     ret = linux.wait4(worker_tid, &status, 0, null);
-    try testing.expectEqual(.CHILD, linux.errno(ret));
+    try utest.expectErrno(.CHILD, ret);
 
     // Wait on the leader's PID succeeds.
     const go = [_]u8{1};
@@ -226,9 +226,10 @@ test "wait4 fails with EINTR when signaled" {
             const sender = try utest.signalParentLater(.{});
 
             var status: i32 = undefined;
-            try testing.expectEqual(.INTR, linux.errno(
+            try utest.expectErrno(
+                .INTR,
                 linux.wait4(child, &status, 0, null),
-            ));
+            );
 
             _ = linux.write(gate[1], "x", 1);
             try utest.expectWaitChild(child, 0);

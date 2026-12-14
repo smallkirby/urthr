@@ -55,7 +55,7 @@ test "with too many fds fails with EINVAL" {
 
     var timeout: linux.timespec = .{ .sec = 0, .nsec = 0 };
     const ret = linux.ppoll(&fds, fds.len, &timeout, null);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "with zero fds and null pointer acts as a timed sleep" {
@@ -147,7 +147,7 @@ test "ppoll on an empty pipe fails with EINTR even with SA_RESTART" {
                 .revents = 0,
             }};
             const ret = linux.ppoll(&fds, fds.len, null, null);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
 
             try utest.expectWaitChild(sender, 0);
         }
@@ -168,7 +168,7 @@ test "ppoll on a disarmed timer fails with EINTR even with SA_RESTART" {
                 .revents = 0,
             }};
             const ret = linux.ppoll(&fds, fds.len, null, null);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
 
             try utest.expectWaitChild(sender, 0);
         }

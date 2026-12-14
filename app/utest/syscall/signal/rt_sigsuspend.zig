@@ -1,7 +1,7 @@
 test "fails with EINVAL for a wrong sigsetsize" {
     var set: u64 = 0;
     const ret = signal.sigSuspend(&set, signal.mask_size + 1);
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "blocks until an signal from other process is delivered" {
@@ -54,7 +54,7 @@ test "blocks until an signal from other process is delivered" {
     // Wait for a signal to arrive with empty block mask.
     var suspend_set: u64 = 0;
     const sret = signal.sigSuspend(&suspend_set, signal.mask_size);
-    try testing.expectEqual(.INTR, linux.errno(sret));
+    try utest.expectErrno(.INTR, sret);
     try testing.expectEqual(true, alrm_handler_called);
 
     // Check if the signal mask is restored.
@@ -128,7 +128,7 @@ test "waked up only by unblocked signal" {
     // Wake up by SIGALRM, but not by SIGUSR1.
     var suspend_set: u64 = signal.sigBit(.USR1);
     const sret = signal.sigSuspend(&suspend_set, signal.mask_size);
-    try testing.expectEqual(.INTR, linux.errno(sret));
+    try utest.expectErrno(.INTR, sret);
     try testing.expectEqual(false, usr1_handler_called);
     try testing.expectEqual(true, alrm_handler_called);
 

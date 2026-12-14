@@ -43,7 +43,7 @@ test "time out with EAGAIN when the signal never arrives" {
         &timeout,
         signal.mask_size,
     );
-    try testing.expectEqual(.AGAIN, linux.errno(ret));
+    try utest.expectErrno(.AGAIN, ret);
 }
 
 test "fails with EINVAL for a wrong sigsetsize" {
@@ -55,7 +55,7 @@ test "fails with EINVAL for a wrong sigsetsize" {
         &timeout,
         signal.mask_size + 1,
     );
-    try testing.expectEqual(.INVAL, linux.errno(ret));
+    try utest.expectErrno(.INVAL, ret);
 }
 
 test "consumes the signal so a second wait times out" {
@@ -98,7 +98,7 @@ test "consumes the signal so a second wait times out" {
         &short_timeout,
         signal.mask_size,
     );
-    try testing.expectEqual(.AGAIN, linux.errno(second));
+    try utest.expectErrno(.AGAIN, second);
 }
 
 test "timer can wake up a thread" {
@@ -152,7 +152,7 @@ test "fails with EINTR when interrupted even with SA_RESTART" {
             });
 
             const ret = signal.sigTimedWait(&set, null, null, signal.mask_size);
-            try testing.expectEqual(.INTR, linux.errno(ret));
+            try utest.expectErrno(.INTR, ret);
 
             try utest.expectWaitChild(sender, 0);
         }

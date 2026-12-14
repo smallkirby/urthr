@@ -19,14 +19,14 @@ test "with an unopened fd fails with EBADF" {
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.preadv(999, &iov, iov.len, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "with a negative fd fails with EBADF" {
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.preadv(-1, &iov, iov.len, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "from a write-only-opened file fails with EBADF" {
@@ -49,7 +49,7 @@ test "from a write-only-opened file fails with EBADF" {
     var buf: [4]u8 = undefined;
     const iov = [_]posix.iovec{.{ .base = &buf, .len = buf.len }};
     const ret = linux.preadv(@intCast(fd), &iov, iov.len, 0);
-    try testing.expectEqual(.BADF, linux.errno(ret));
+    try utest.expectErrno(.BADF, ret);
 }
 
 test "at a nonzero offset reads without moving the file offset" {
