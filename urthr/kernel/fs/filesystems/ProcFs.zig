@@ -6,6 +6,7 @@ const Self = @This();
 
 /// Tree of the process file system.
 const root_node: Node = .dyndir("", &.{
+    @import("procfs/loadavg.zig").node,
     @import("procfs/meminfo.zig").node,
     @import("procfs/self.zig").node,
     @import("procfs/stat.zig").node,
