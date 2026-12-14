@@ -22,7 +22,7 @@ test "utimensat sets the timestamps of a path" {
     };
     try utest.expectSuccess(linux.utimensat(linux.AT.FDCWD, filename, &times, 0));
 
-    const sx = try statxFd(fd);
+    const sx = try utest.fs.statxfd(fd);
     try testing.expectEqual(@as(i64, 12), sx.atime.sec);
     try testing.expectEqual(@as(u32, 340), sx.atime.nsec);
     try testing.expectEqual(@as(i64, 56), sx.mtime.sec);
@@ -53,7 +53,7 @@ test "utimensat honors UTIME_NOW and UTIME_OMIT" {
     var t1: linux.timespec = undefined;
     _ = utest.time.clockGetTime(utest.time.CLOCK_REALTIME, &t1);
 
-    const sx = try statxFd(fd);
+    const sx = try utest.fs.statxfd(fd);
     try testing.expect(t0.sec <= sx.atime.sec and sx.atime.sec <= t1.sec);
     try testing.expectEqual(@as(i64, 200), sx.mtime.sec);
 }
@@ -132,7 +132,7 @@ test "utimensat leaves a field unchanged for UTIME_OMIT" {
     };
     try utest.expectSuccess(linux.utimensat(fd, null, &upd, 0));
 
-    const sx = try statxFd(fd);
+    const sx = try utest.fs.statxfd(fd);
     try testing.expectEqual(@as(i64, 33), sx.atime.sec);
     try testing.expectEqual(@as(i64, 22), sx.mtime.sec);
 }
@@ -150,7 +150,7 @@ test "utimensat with null times sets both to the current time" {
     var t1: linux.timespec = undefined;
     _ = utest.time.clockGetTime(utest.time.CLOCK_REALTIME, &t1);
 
-    const sx = try statxFd(fd);
+    const sx = try utest.fs.statxfd(fd);
     try testing.expect(t0.sec <= sx.mtime.sec and sx.mtime.sec <= t1.sec);
     try testing.expect(t0.sec <= sx.atime.sec and sx.atime.sec <= t1.sec);
 }
@@ -172,7 +172,7 @@ test "write updates the modification time" {
     const w = linux.write(fd, "x", 1);
     try utest.expectSuccess(w);
 
-    const sx = try statxFd(fd);
+    const sx = try utest.fs.statxfd(fd);
     try testing.expect(t0.sec <= sx.mtime.sec);
 }
 
@@ -187,20 +187,6 @@ const UTIME_OMIT: i64 = (1 << 30) - 2;
 
 /// Test filename.
 const filename = Test.base_dir ++ "utime.txt";
-
-/// `statx` an open file descriptor via `AT_EMPTY_PATH`.
-fn statxFd(fd: i32) !linux.Statx {
-    var sx: linux.Statx align(8) = undefined;
-    const ret = linux.statx(
-        fd,
-        "",
-        linux.AT.EMPTY_PATH,
-        linux.STATX.BASIC_STATS,
-        &sx,
-    );
-    try utest.expectSuccess(ret);
-    return sx;
-}
 
 /// Create a writable file for a test and return its fd.
 fn makeTempFile(path: [*:0]const u8) !i32 {

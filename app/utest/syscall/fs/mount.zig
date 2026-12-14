@@ -96,12 +96,7 @@ test "mount tmpfs with mode= sets the permission of the root" {
     try utest.expectSuccess(linux.mount("tmpfs", dir, "tmpfs", 0, @intFromPtr("mode=0750,uid=1,gid=2")));
     defer _ = linux.umount2(dir, 0);
 
-    var stx: linux.Statx = undefined;
-    try utest.expectSuccess(linux.statx(linux.AT.FDCWD, dir, 0, .{
-        .MODE = true,
-        .UID = true,
-        .GID = true,
-    }, &stx));
+    const stx = try utest.fs.statx(dir, 0);
     try testing.expectEqual(0o750, stx.mode & 0o7777);
     try testing.expectEqual(1, stx.uid);
     try testing.expectEqual(2, stx.gid);

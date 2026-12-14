@@ -83,6 +83,32 @@ pub const Test = struct {
     }
 };
 
+/// Get the status of the file.
+pub fn statx(path: [*:0]const u8, flags: u32) !linux.Statx {
+    var stx: linux.Statx align(8) = undefined;
+    try utest.expectSuccess(linux.statx(
+        linux.AT.FDCWD,
+        path,
+        flags,
+        linux.STATX.BASIC_STATS,
+        &stx,
+    ));
+    return stx;
+}
+
+/// Get the status of an open file descriptor via `AT_EMPTY_PATH`.
+pub fn statxfd(fd: i32) !linux.Statx {
+    var stx: linux.Statx align(8) = undefined;
+    try utest.expectSuccess(linux.statx(
+        fd,
+        "",
+        linux.AT.EMPTY_PATH,
+        linux.STATX.BASIC_STATS,
+        &stx,
+    ));
+    return stx;
+}
+
 /// Helper to mount a fresh tmpfs for a test.
 pub const Tmpfs = struct {
     /// Mount point for the tmpfs.

@@ -170,10 +170,7 @@ test "chmod and utimensat on tmpfs" {
     defer _ = linux.close(fd);
     try utest.expectSuccess(linux.fchmod(fd, 0o600));
 
-    var stx: linux.Statx = undefined;
-    try utest.expectSuccess(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{
-        .MODE = true,
-    }, &stx));
+    const stx = try utest.fs.statxfd(fd);
     try testing.expectEqual(0o600, stx.mode & 0o777);
 }
 

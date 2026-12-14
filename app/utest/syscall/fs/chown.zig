@@ -9,9 +9,9 @@ test "syscall: fchown" {
     const ret = linux.fchown(@intCast(file.handle), 42, 43);
     try utest.expectSuccess(ret);
 
-    const stat = try fstat(file.handle);
-    try testing.expectEqual(42, stat.st_uid);
-    try testing.expectEqual(43, stat.st_gid);
+    const stat = try utest.fs.statxfd(file.handle);
+    try testing.expectEqual(42, stat.uid);
+    try testing.expectEqual(43, stat.gid);
 }
 
 test "fchown with owner or group set to -1 leaves that ID unchanged" {
@@ -25,9 +25,9 @@ test "fchown with owner or group set to -1 leaves that ID unchanged" {
     try utest.expectSuccess(linux.fchown(@intCast(file.handle), 42, 43));
     try utest.expectSuccess(linux.fchown(@intCast(file.handle), @bitCast(@as(i32, -1)), @bitCast(@as(i32, -1))));
 
-    const stat = try fstat(file.handle);
-    try testing.expectEqual(42, stat.st_uid);
-    try testing.expectEqual(43, stat.st_gid);
+    const stat = try utest.fs.statxfd(file.handle);
+    try testing.expectEqual(42, stat.uid);
+    try testing.expectEqual(43, stat.gid);
 }
 
 test "fchown with an unopened fd fails with EBADF" {
@@ -55,9 +55,9 @@ test "syscall: fchownat" {
     );
     try utest.expectSuccess(ret);
 
-    const stat = try fstat(file.handle);
-    try testing.expectEqual(42, stat.st_uid);
-    try testing.expectEqual(43, stat.st_gid);
+    const stat = try utest.fs.statxfd(file.handle);
+    try testing.expectEqual(42, stat.uid);
+    try testing.expectEqual(43, stat.gid);
 }
 
 test "fchownat on a non-existent file fails with ENOENT" {
@@ -118,9 +118,9 @@ test "syscall: chown" {
     const ret = linux.chown(Test.base_dir ++ "/" ++ Test.file_name, 42, 43);
     try utest.expectSuccess(ret);
 
-    const stat = try fstat(file.handle);
-    try testing.expectEqual(42, stat.st_uid);
-    try testing.expectEqual(43, stat.st_gid);
+    const stat = try utest.fs.statxfd(file.handle);
+    try testing.expectEqual(42, stat.uid);
+    try testing.expectEqual(43, stat.gid);
 }
 
 test "chown on a non-existent file fails with ENOENT" {
@@ -139,9 +139,9 @@ test "syscall: lchown" {
     const ret = linux.lchown(Test.base_dir ++ "/" ++ Test.file_name, 42, 43);
     try utest.expectSuccess(ret);
 
-    const stat = try fstat(file.handle);
-    try testing.expectEqual(42, stat.st_uid);
-    try testing.expectEqual(43, stat.st_gid);
+    const stat = try utest.fs.statxfd(file.handle);
+    try testing.expectEqual(42, stat.uid);
+    try testing.expectEqual(43, stat.gid);
 }
 
 test "lchown on a non-existent file fails with ENOENT" {
@@ -150,109 +150,10 @@ test "lchown on a non-existent file fails with ENOENT" {
 }
 
 // =============================================================
-// Helpers
-
-/// Fetch the stat information of the given fd.
-fn fstat(fd: std.Io.File.Handle) !Stat {
-    var statbuf: [4096]u8 align(8) = undefined;
-    const ret = std.os.linux.syscall2(
-        .fstat,
-        @intCast(fd),
-        @intFromPtr(&statbuf),
-    );
-    if (linux.errno(ret) != .SUCCESS) return error.FstatFailed;
-
-    return @as(*const Stat, @ptrCast(&statbuf)).*;
-}
-
-const Stat = switch (builtin.cpu.arch) {
-    .aarch64, .riscv64 => extern struct {
-        /// Device ID.
-        st_dev: u64,
-        /// Inode number.
-        st_ino: u64,
-        /// File mode.
-        st_mode: u32,
-        /// Number of hard links.
-        st_nlink: u32,
-        /// User ID of owner.
-        st_uid: u32,
-        /// Group ID of owner.
-        st_gid: u32,
-        /// Device ID (if special file).
-        st_rdev: u64,
-        /// Padding.
-        __pad: u64 = 0,
-        /// Total size in bytes.
-        st_size: i64,
-        /// Block size for filesystem I/O.
-        st_blksize: i32,
-        /// Padding.
-        __pad2: i32 = 0,
-        /// Number of 512B blocks allocated.
-        st_blocks: i64,
-        /// Time of last access.
-        st_atime: i64 = 0,
-        /// Nanoseconds of last access.
-        st_atime_nsec: i64 = 0,
-        /// Time of last modification.
-        st_mtime: i64 = 0,
-        /// Nanoseconds of last modification.
-        st_mtime_nsec: i64 = 0,
-        /// Time of last status change.
-        st_ctime: i64 = 0,
-        /// Nanoseconds of last status change.
-        st_ctime_nsec: i64 = 0,
-        /// Padding.
-        __unused: [2]u32 = @splat(0),
-    },
-    .x86_64 => extern struct {
-        /// Device ID.
-        st_dev: u64,
-        /// Inode number.
-        st_ino: u64,
-        /// Number of hard links.
-        st_nlink: u64,
-        /// File mode.
-        st_mode: u32,
-        /// User ID of owner.
-        st_uid: u32,
-        /// Group ID of owner.
-        st_gid: u32,
-        /// Reserved.
-        __pad0: u32 = 0,
-        /// Device ID (if special file).
-        st_rdev: u64,
-        /// Total size, in bytes.
-        st_size: i64,
-        /// Block size for filesystem I/O.
-        st_blksize: i64,
-        /// Number of 512B blocks allocated.
-        st_blocks: i64,
-        /// Time of last access.
-        st_atime: i64 = 0,
-        /// Nanoseconds of last access.
-        st_atime_nsec: i64 = 0,
-        /// Time of last modification.
-        st_mtime: i64 = 0,
-        /// Nanoseconds of last modification.
-        st_mtime_nsec: i64 = 0,
-        /// Time of last status change.
-        st_ctime: i64 = 0,
-        /// Nanoseconds of last status change.
-        st_ctime_nsec: i64 = 0,
-        /// Padding.
-        __unused: [3]i64 = @splat(0),
-    },
-    else => extern struct {},
-};
-
-// =============================================================
 // Imports
 // =============================================================
 
 const std = @import("std");
-const builtin = @import("builtin");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");

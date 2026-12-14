@@ -153,7 +153,7 @@ test "open: O_TRUNC with write-only requires write permission" {
     try runAs(alice, struct {
         pub fn lambda() !void {
             try expectOpen(f, .{ .ACCMODE = .WRONLY, .TRUNC = true }, .ACCES);
-            try testing.expectEqual(3, (try statOf(f)).size);
+            try testing.expectEqual(3, (try utest.fs.statx(f, 0)).size);
         }
     });
 }
@@ -710,20 +710,9 @@ fn tryExec(path: [*:0]const u8) usize {
     return linux.execve(path, &argv, &envp);
 }
 
-/// Get the status of the file without following symlinks.
-fn statOf(path: [*:0]const u8) !linux.Statx {
-    var stx: linux.Statx = undefined;
-    try utest.expectSuccess(linux.statx(linux.AT.FDCWD, path, linux.AT.SYMLINK_NOFOLLOW, .{
-        .UID = true,
-        .GID = true,
-        .SIZE = true,
-    }, &stx));
-    return stx;
-}
-
 /// Expect that the file is owned by `owner`.
 fn expectOwner(path: [*:0]const u8, owner: Id) !void {
-    const stx = try statOf(path);
+    const stx = try utest.fs.statx(path, linux.AT.SYMLINK_NOFOLLOW);
     try testing.expectEqual(owner.uid, stx.uid);
     try testing.expectEqual(owner.gid, stx.gid);
 }
