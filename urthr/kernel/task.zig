@@ -825,6 +825,65 @@ pub fn countThreadsIn(state: thread.State) usize {
     return total;
 }
 
+/// Snapshot of process statistics.
+pub const ProcessStat = struct {
+    /// Parent TGID.
+    ppid: thread.Tgid,
+    /// Process group ID.
+    pgid: thread.Pgid,
+    /// Session ID.
+    sid: thread.Sid,
+    /// State of the leader thread.
+    state: thread.State,
+    /// Nice value of the leader thread.
+    nice: thread.Nice,
+    /// Name of the leader thread, truncated to `comm_max`.
+    name: [comm_max]u8,
+    /// Length of `name`.
+    name_len: usize,
+    /// Number of live threads.
+    num_threads: usize,
+    /// CPU time of the process in raw timer ticks.
+    times: thread.CpuTimes,
+    /// CPU time of waited-for and terminated children in raw timer ticks.
+    children_times: thread.CpuTimes,
+
+    /// Maximum length of the thread name.
+    pub const comm_max = 15;
+};
+
+/// Get the snapshot of the status of the process with the given TGID.
+///
+/// This is a snapshot, so the state may change after the call of this function.
+///
+/// Returns null if there's no such process.
+pub fn getStatOf(tgid: thread.Tgid) ?ProcessStat {
+    const ie = ptable_lock.lockDisableIrq();
+    defer ptable_lock.unlockRestoreIrq(ie);
+
+    const process = if (ptable.find(tgid)) |p| p.container() else {
+        return null;
+    };
+    const leader = process.getLeader();
+
+    var name: [ProcessStat.comm_max]u8 = undefined;
+    const name_len = @min(leader.name.len, ProcessStat.comm_max);
+    @memcpy(name[0..name_len], leader.name[0..name_len]);
+
+    return .{
+        .ppid = process.getPpid(),
+        .pgid = process.getPgid(),
+        .sid = process.getSid(),
+        .state = leader.state,
+        .nice = leader.nice,
+        .name = name,
+        .name_len = name_len,
+        .num_threads = process.countMembers(),
+        .times = process.getCpuTimes(),
+        .children_times = process.getChildrenCpuTimes(),
+    };
+}
+
 // =============================================================
 // Internals
 
