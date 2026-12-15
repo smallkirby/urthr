@@ -848,6 +848,11 @@ pub const ProcessStat = struct {
     /// CPU time of waited-for and terminated children in raw timer ticks.
     children_times: thread.CpuTimes,
 
+    /// Virtual memory size in bytes.
+    vsize: usize,
+    /// Pages actually resident in physical memory.
+    rss: Vmm.Rss,
+
     /// Maximum length of the thread name.
     pub const comm_max = 15;
 };
@@ -865,6 +870,7 @@ pub fn getStatOf(tgid: thread.Tgid) ?ProcessStat {
         return null;
     };
     const leader = process.getLeader();
+    const vmm_info = leader.vmm.getUsage();
 
     var name: [ProcessStat.comm_max]u8 = undefined;
     const name_len = @min(leader.name.len, ProcessStat.comm_max);
@@ -881,6 +887,9 @@ pub fn getStatOf(tgid: thread.Tgid) ?ProcessStat {
         .num_threads = process.countMembers(),
         .times = process.getCpuTimes(),
         .children_times = process.getChildrenCpuTimes(),
+
+        .vsize = vmm_info.vsize,
+        .rss = vmm_info.rss,
     };
 }
 

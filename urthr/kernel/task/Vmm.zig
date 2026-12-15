@@ -39,6 +39,9 @@ refs: std.atomic.Value(usize) = .init(1),
 /// Forces exclusive access to VMM.
 lock: SpinLock = .{},
 
+/// Number of resident pages mapped in the user page table.
+rss: RssCounter = .{},
+
 /// Base virtual address for anonymous mmap allocations.
 const mmap_base: usize = 0x0000_0040_0000_0000;
 
@@ -173,6 +176,7 @@ pub fn clone(self: *Self, allocator: Allocator) Error!*Self {
                 .exact = true,
                 .flush = false,
             }, urd.mem.page);
+            child.rss.add(.of(vma), 1);
 
             // Change the parent's mapping to read-only unless the mapping is shared.
             if (!vma.shared) try arch.mmu.remap4kb(
@@ -225,6 +229,7 @@ pub fn map(self: *Self, vaddr: usize, size: usize, perm: Permission) Error![]u8 
             .perm = perm,
             .attr = .normal,
         }, .{ .exact = true }, urd.mem.page);
+        self.rss.add(.anon, 1);
         errdefer arch.mmu.unmap4kb(
             self.as,
             va,
@@ -395,6 +400,7 @@ pub fn faultIn(self: *Self, va: usize, access: common.mem.AccessType) Error!void
         .exact = true,
         .flush = false,
     }, urd.mem.page);
+    self.rss.add(.of(vma), 1);
     flush = .local;
 }
 
@@ -489,10 +495,11 @@ pub fn unmap(self: *Self, vaddr: usize, size: usize) Error!void {
         };
 
         // Write shared file-backed pages back to the file.
-        if (self.tree.find(va)) |node| {
-            const vma = node.container();
-            if (vma.shared and vma.perm.uw and vma.backing == .file) {
-                try writeBackSharedPage(vma, va, pa);
+        const vma: ?*VmArea = if (self.tree.find(va)) |node| node.container() else null;
+        const kind: RssKind = if (vma) |v| .of(v) else .anon;
+        if (vma) |v| {
+            if (v.shared and v.perm.uw and v.backing == .file) {
+                try writeBackSharedPage(v, va, pa);
             }
         }
 
@@ -508,6 +515,7 @@ pub fn unmap(self: *Self, vaddr: usize, size: usize) Error!void {
             .{ .flush = false },
             urd.mem.page,
         ) catch {};
+        self.rss.sub(kind, 1);
 
         need_flush = true;
     }
@@ -806,6 +814,106 @@ pub fn extendProgramBreak(self: *Self, addr: usize) Error!usize {
     self.brk = addr;
 
     return self.brk;
+}
+
+// =============================================================
+// Statistics
+
+/// Memory usage of an address space.
+pub const MemUsage = struct {
+    /// Total size of virtual memory areas in bytes.
+    vsize: usize,
+    /// Resident pages.
+    rss: Rss,
+};
+
+/// Kind of a resident page.
+const RssKind = enum {
+    /// Private anonymous page.
+    anon,
+    /// File-backed page.
+    file,
+    /// Shared anonymous page.
+    shmem,
+
+    /// Get the kind of pages mapped by the VMA.
+    fn of(vma: *const VmArea) RssKind {
+        return switch (vma.backing) {
+            .file => .file,
+            .anon => if (vma.shared) .shmem else .anon,
+        };
+    }
+};
+
+/// Snapshot of the number of resident pages.
+///
+/// Not demanded-in pages are not counted.
+pub const Rss = struct {
+    /// Private anonymous pages.
+    anon: usize = 0,
+    /// File-backed pages.
+    file: usize = 0,
+    /// Shared anonymous pages.
+    shmem: usize = 0,
+
+    /// Get the total number of resident pages.
+    pub fn total(self: Rss) usize {
+        return self.anon + self.file + self.shmem;
+    }
+};
+
+/// Atomic counters of resident pages.
+const RssCounter = struct {
+    anon: Atomic = .init(0),
+    file: Atomic = .init(0),
+    shmem: Atomic = .init(0),
+
+    const Atomic = std.atomic.Value(usize);
+
+    /// Add pages to the counter of the given kind.
+    pub fn add(self: *RssCounter, kind: RssKind, n: usize) void {
+        _ = self.counter(kind).fetchAdd(n, .monotonic);
+    }
+
+    /// Subtract pages from the counter of the given kind.
+    pub fn sub(self: *RssCounter, kind: RssKind, n: usize) void {
+        _ = self.counter(kind).fetchSub(n, .monotonic);
+    }
+
+    /// Take a snapshot of the counters.
+    pub fn load(self: *const RssCounter) Rss {
+        return .{
+            .anon = self.anon.load(.monotonic),
+            .file = self.file.load(.monotonic),
+            .shmem = self.shmem.load(.monotonic),
+        };
+    }
+
+    /// Get a pointer to the given counter.
+    fn counter(self: *RssCounter, kind: RssKind) *Atomic {
+        return switch (kind) {
+            .anon => &self.anon,
+            .file => &self.file,
+            .shmem => &self.shmem,
+        };
+    }
+};
+
+/// Get the memory usage of this address space.
+pub fn getUsage(self: *Self) MemUsage {
+    const ie = self.lock.lockDisableIrq();
+    defer self.lock.unlockRestoreIrq(ie);
+
+    var vsize: usize = 0;
+    var it = self.tree.iterator();
+    while (it.next()) |node| {
+        vsize += node.container().size;
+    }
+
+    return .{
+        .vsize = vsize,
+        .rss = self.rss.load(),
+    };
 }
 
 // =============================================================

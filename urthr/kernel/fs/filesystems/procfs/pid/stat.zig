@@ -48,8 +48,8 @@ fn generate(tgid: ?Tgid, writer: *Writer) Writer.Error!void {
     // priority, nice, num_threads, itrealvalue, starttime, vsize, rss, rsslim
     const itrealvalue = 0; // hardcoded to 0 as spec
     const starttime = 0;
-    const vsize = 0;
-    const rss = 0;
+    const vsize = stat.vsize;
+    const rss = stat.rss.total();
     const rsslim = 0;
     try writer.print("{d} {d} {d} {d} {d} {d} {d} {d} ", .{
         @as(i32, 20) + stat.nice, stat.nice, stat.num_threads,
