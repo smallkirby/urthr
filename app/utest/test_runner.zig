@@ -35,6 +35,12 @@ pub fn main(init: std.process.Init) !void {
         log.info("Test filter: {s}", .{pattern});
     }
 
+    // Mount procfs at /proc.
+    const mnt_ret = linux.mount("proc", "/proc", "proc", 0, 0);
+    if (linux.errno(mnt_ret) != .SUCCESS) {
+        log.err("Failed to mount /proc: {t}", .{linux.errno(mnt_ret)});
+    }
+
     // Run all tests.
     for (builtin.test_functions) |test_fn| {
         if (matchesFilter(test_fn.name, filters)) {

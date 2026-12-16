@@ -210,10 +210,6 @@ fn initialTask() !void {
     log.info("Mounting devfs.", .{});
     try urd.dev.mount();
 
-    // Mount procfs at /proc.
-    log.info("Mounting procfs.", .{});
-    try urd.proc.init(urd.mem.bin);
-
     // Initialize syscall subsystem.
     log.info("Initializing syscall subsystem.", .{});
     urd.syscall.init();
