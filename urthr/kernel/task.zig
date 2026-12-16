@@ -843,6 +843,8 @@ pub const ProcessStat = struct {
     name_len: usize,
     /// Number of live threads.
     num_threads: usize,
+    /// Raw timer count at which the process was created.
+    start_ticks: u64,
     /// CPU time of the process in raw timer ticks.
     times: thread.CpuTimes,
     /// CPU time of waited-for and terminated children in raw timer ticks.
@@ -885,6 +887,7 @@ pub fn getStatOf(tgid: thread.Tgid) ?ProcessStat {
         .name = name,
         .name_len = name_len,
         .num_threads = process.countMembers(),
+        .start_ticks = process.getStartTicks(),
         .times = process.getCpuTimes(),
         .children_times = process.getChildrenCpuTimes(),
 

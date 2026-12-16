@@ -176,6 +176,11 @@ pub fn getTime(clock: Clock) Ktimestamp {
     };
 }
 
+/// Get the current raw timer count.
+pub fn getTicks() u64 {
+    return arch.timer.getCount();
+}
+
 /// Convert raw timer ticks to nanoseconds without overflow.
 pub fn ticksToNs(ticks: u64) u64 {
     const freq: u64 = arch.timer.getFreq();

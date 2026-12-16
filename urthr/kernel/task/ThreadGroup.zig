@@ -42,6 +42,8 @@ _credential: Credential = .{},
 /// Absolute path of the executable running as this group.
 _exe_path: ?[]const u8 = null,
 
+/// Raw timer count at which this group was created.
+_start_ticks: u64,
 /// CPU time consumed by members that have already exited.
 _exited_times: thread.CpuTimes = .{},
 /// CPU time consumed by children that have been waited-for and terminated.
@@ -70,6 +72,7 @@ pub fn new(allocator: Allocator, leader: *Thread, tgid: thread.Tgid, ppid: threa
         ._ppid = ppid,
         ._pgid = pgid,
         ._sid = sid,
+        ._start_ticks = urd.time.getTicks(),
     };
     return self;
 }
@@ -298,6 +301,11 @@ pub fn markDying(self: *Self, status: thread.ExitStatus) void {
 /// Get the exit status for this group if it is marked dying.
 pub fn dyingStatus(self: *const Self) ?thread.ExitStatus {
     return if (self._dying) self._exit_status else null;
+}
+
+/// Get the raw timer count at which this group was created.
+pub fn getStartTicks(self: *const Self) u64 {
+    return self._start_ticks;
 }
 
 /// Compare two thread groups by TGID.

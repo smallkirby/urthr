@@ -47,7 +47,7 @@ fn generate(tgid: ?Tgid, writer: *Writer) Writer.Error!void {
 
     // priority, nice, num_threads, itrealvalue, starttime, vsize, rss, rsslim
     const itrealvalue = 0; // hardcoded to 0 as spec
-    const starttime = 0;
+    const starttime = urd.time.ticksToUserHz(stat.start_ticks);
     const vsize = stat.vsize;
     const rss = stat.rss.total();
     const rsslim = 0;
