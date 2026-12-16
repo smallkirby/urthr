@@ -5,16 +5,7 @@ pub const node: Node = .file("stat", &seq.fops(generate));
 fn generate(tgid: ?Tgid, writer: *Writer) Writer.Error!void {
     const pid = tgid orelse return;
     const stat = urd.task.getStatOf(pid) orelse return;
-
-    var path_buf: [exe_path_max]u8 = undefined;
-    const npath = urd.task.getExePathOf(pid, &path_buf) orelse 0;
-    const path = path_buf[0..npath];
-
-    // Fall back to thread name when executable path is not available.
-    const comm = if (path.len != 0)
-        std.fs.path.basename(path)
-    else
-        stat.name[0..stat.name_len];
+    const comm = stat.name[0..stat.name_len];
 
     // Collect CPU times in user Hz.
     const utime = urd.time.ticksToUserHz(stat.times.user);
@@ -24,8 +15,8 @@ fn generate(tgid: ?Tgid, writer: *Writer) Writer.Error!void {
 
     // pid, comm, state, ppid, pgrp, session
     try writer.print("{d} ({s}) {c} {d} {d} {d} ", .{
-        pid,       comm[0..@min(comm.len, comm_max)], stateChar(stat.state),
-        stat.ppid, stat.pgid,                         stat.sid,
+        pid,       comm,      stateChar(stat.state),
+        stat.ppid, stat.pgid, stat.sid,
     });
 
     // tty_nr, tpgid, flags, minflt, cminflt, majflt, cmajflt
@@ -117,10 +108,6 @@ fn stateChar(state: urd.task.thread.State) u8 {
         .dead => 'X',
     };
 }
-
-const comm_max = urd.task.ProcessStat.comm_max;
-/// Maximum length of the executable path.
-const exe_path_max = 512;
 
 // =============================================================
 // Imports

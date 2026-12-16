@@ -41,6 +41,8 @@ _sid: thread.Sid,
 _credential: Credential = .{},
 /// Absolute path of the executable running as this group.
 _exe_path: ?[]const u8 = null,
+/// Command line of this group.
+_cmdline: ?[]const u8 = null,
 
 /// Raw timer count at which this group was created.
 _start_ticks: u64,
@@ -60,6 +62,9 @@ pub const MemberList = typing.InlineDoublyLinkedList(Thread, "tg_sibling");
 
 /// Tree of processes keyed by TGID.
 pub const PTable = common.RbTree(Self, "_pt_node", cmpByTgid, cmpKeyTgid);
+
+/// Maximum length of the recorded command line.
+pub const cmdline_max = 512;
 
 /// Create a new thread group whose sole member and leader is `leader`.
 ///
@@ -149,6 +154,67 @@ pub fn setExePath(self: *Self, allocator: Allocator, path: []const u8) Allocator
     self._exe_path = copy;
 }
 
+/// Copy the command line of this group into the buffer.
+///
+/// Returns the number of bytes written, or null if no command line is recorded.
+pub fn getCmdline(self: *Self, buf: []u8) ?usize {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    const cmdline = self._cmdline orelse return null;
+    const n = @min(cmdline.len, buf.len);
+    @memcpy(buf[0..n], cmdline[0..n]);
+    return n;
+}
+
+/// Set the command line of this group from the argument vector.
+pub fn setCmdline(self: *Self, allocator: Allocator, argv: []const []const u8) Allocator.Error!void {
+    var total: usize = 0;
+    for (argv) |arg| total += arg.len + 1; // + for NULL terminator
+
+    const copy = try allocator.alloc(u8, @min(total, cmdline_max));
+    errdefer allocator.free(copy);
+
+    // Construct NULL-concatenated command line string.
+    var off: usize = 0;
+    for (argv) |arg| {
+        const n = @min(arg.len, copy.len - off);
+        @memcpy(copy[off..][0..n], arg[0..n]);
+        off += n;
+
+        if (off == copy.len) {
+            break;
+        }
+        copy[off] = 0;
+        off += 1;
+    }
+
+    // Update the command line of this group.
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+    if (self._cmdline) |old| {
+        allocator.free(old);
+    }
+    self._cmdline = copy;
+}
+
+/// Copy the command line of another group into this group.
+pub fn copyCmdlineFrom(self: *Self, allocator: Allocator, src: *Self) Allocator.Error!void {
+    const copy = blk: {
+        const ie = src._lock.lockDisableIrq();
+        defer src._lock.unlockRestoreIrq(ie);
+        const cmdline = src._cmdline orelse return;
+        break :blk try allocator.dupe(u8, cmdline);
+    };
+
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+    if (self._cmdline) |old| {
+        allocator.free(old);
+    }
+    self._cmdline = copy;
+}
+
 /// Increment the reference count to share this thread group.
 pub fn ref(self: *Self) *Self {
     const ie = self._lock.lockDisableIrq();
@@ -169,6 +235,9 @@ pub fn deref(self: *Self, allocator: Allocator) void {
     // No other thread can reach this group anymore.
     if (self._exe_path) |path| {
         allocator.free(path);
+    }
+    if (self._cmdline) |cmdline| {
+        allocator.free(cmdline);
     }
     allocator.destroy(self);
 }

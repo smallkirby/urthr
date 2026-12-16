@@ -195,6 +195,8 @@ pub fn execve(
     const allocator = mem.bin;
     const name = try allocator.dupe(u8, filename);
     errdefer allocator.free(name);
+    const comm = try allocator.dupe(u8, commOf(filename));
+    errdefer allocator.free(comm);
 
     // Deep-copy arguments.
     const argv = try allocator.dupe([]const u8, args);
@@ -240,6 +242,14 @@ pub fn execve(
         current.sigstate.trampoline = null;
     }
 
+    // Update thread name.
+    {
+        const ie = ptable_lock.lockDisableIrq();
+        defer ptable_lock.unlockRestoreIrq(ie);
+        allocator.free(current.name);
+        current.name = comm;
+    }
+
     // Clean up memories.
     allocator.free(name);
     for (argv) |arg| {
@@ -274,6 +284,12 @@ pub fn execve(
     );
 
     unreachable;
+}
+
+/// Get the thread name for the executable path.
+fn commOf(path: []const u8) []const u8 {
+    const base = std.fs.path.basename(path);
+    return base[0..@min(base.len, ProcessStat.comm_max)];
 }
 
 /// Enter userland by loading the specified executable.
@@ -410,9 +426,13 @@ pub fn clone(flags: CloneFlags, stack: usize) Error!*Thread {
         );
         g.setCredential(cur.group.getCredential());
 
+        // Set exe path.
         var exe_path_buf: [path_max]u8 = undefined;
         if (cur.group.getExePath(&exe_path_buf)) |n|
             try g.setExePath(mem.bin, exe_path_buf[0..n]);
+
+        // Copy command line from the parent group.
+        try g.copyCmdlineFrom(mem.bin, cur.group);
 
         break :blk g;
     };
@@ -776,6 +796,18 @@ pub fn getExePathOf(tgid: thread.Tgid, buf: []u8) ?usize {
     return node.container().getExePath(buf);
 }
 
+/// Copy the command line of the process with the given TGID into the buffer.
+///
+/// Returns the number of bytes written.
+/// Returns null if there's no such process, or command line is not recorded.
+pub fn getCmdlineOf(tgid: thread.Tgid, buf: []u8) ?usize {
+    const ie = ptable_lock.lockDisableIrq();
+    defer ptable_lock.unlockRestoreIrq(ie);
+
+    const node = ptable.find(tgid) orelse return null;
+    return node.container().getCmdline(buf);
+}
+
 /// Invoke `action` for every live process with the given PGID.
 ///
 /// Returns whether the action is invoked for at least one group.
@@ -992,6 +1024,9 @@ fn setupUserImage(
         defer allocator.free(abs);
         try th.group.setExePath(allocator, abs);
     }
+
+    // Record the command line.
+    try th.group.setCmdline(allocator, exec_argv);
 
     // Apply set-user-ID and set-group-ID bits.
     if (ldr_info.setuid != null or ldr_info.setgid != null) {
