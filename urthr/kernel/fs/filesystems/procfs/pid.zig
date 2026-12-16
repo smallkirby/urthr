@@ -5,6 +5,7 @@ pub const node: Node = .unnamed(&.{
     @import("pid/cmdline.zig").node,
     @import("pid/exe.zig").node,
     @import("pid/fd.zig").node,
+    @import("pid/mounts.zig").node,
     @import("pid/stat.zig").node,
 });
 

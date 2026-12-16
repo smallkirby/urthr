@@ -387,6 +387,13 @@ pub fn umount(path: Path, allocator: Allocator) Error!void {
     return mounts.detach(mnt, allocator);
 }
 
+/// Call `f(ctx, mnt)` for each mount in the system.
+///
+/// The mount table is locked during the iteration.
+pub fn forEachMount(ctx: anytype, comptime f: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
+    return mounts.forEach(ctx, f);
+}
+
 /// Write back all dirty data of all mounted filesystems.
 pub fn syncAll() Error!void {
     try page_cache.flushAll();

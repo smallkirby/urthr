@@ -136,6 +136,21 @@ pub const Table = struct {
         path.put();
         return ret;
     }
+
+    /// Call `f(ctx, mnt)` for each mount in the system while holding the table lock.
+    ///
+    /// Stops at the first error returned by `f`.
+    pub fn forEach(self: *Table, ctx: anytype, comptime f: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
+        self.lock.lock(.shared, .uninterruptible);
+        defer self.lock.unlock(.shared);
+
+        for (self.all) |nm| {
+            if (nm) |m| {
+                const mnt: *const Mount = @constCast(m);
+                try f(ctx, mnt);
+            }
+        }
+    }
 };
 
 // =============================================================
