@@ -354,8 +354,10 @@ pub fn createSocket(backend: *const SocketFs.Backend, desc: usize) Error!*File {
 }
 
 /// Mount a filesystem to the specified path.
-pub fn mount(path: Path, fs: FileSystem, allocator: Allocator) Error!void {
-    return mounts.attach(path, fs, allocator);
+///
+/// `source` is duplicated if not null.
+pub fn mount(path: Path, fs: FileSystem, source: ?[]const u8, allocator: Allocator) Error!void {
+    return mounts.attach(path, fs, source, allocator);
 }
 
 /// Unmount the filesystem mounted at the specified path.

@@ -3,7 +3,7 @@
 // =============================================================
 
 /// syscall: mount
-pub fn sysMount(_: ?[*:0]const u8, target: [*:0]const u8, fstype: ?[*:0]const u8, flags: MountFlags, data: ?[*:0]const u8) ReturnType {
+pub fn sysMount(source: ?[*:0]const u8, target: [*:0]const u8, fstype: ?[*:0]const u8, flags: MountFlags, data: ?[*:0]const u8) ReturnType {
     const allocator = urd.mem.bin;
 
     // Copy target string from user memory.
@@ -32,6 +32,12 @@ pub fn sysMount(_: ?[*:0]const u8, target: [*:0]const u8, fstype: ?[*:0]const u8
     const options = dupath.tryCopyFrom(data, "") orelse {
         return .err(.fault);
     };
+
+    // Copy source string from user memory.
+    var supath: helper.UserPath = .{};
+    const src: ?[]const u8 = if (source) |s| supath.copyFrom(s) orelse {
+        return .err(.fault);
+    } else null;
 
     // Create a new filesystem instance based on the specified filesystem type.
     const fst = getFsType(fstype) catch |err| return switch (err) {
@@ -69,7 +75,7 @@ pub fn sysMount(_: ?[*:0]const u8, target: [*:0]const u8, fstype: ?[*:0]const u8
     const resolved = fs.resolve(path, allocator, true) catch |err| return maperror(err);
     defer resolved.put();
 
-    fs.mount(resolved, newfs, allocator) catch |err| return maperror(err);
+    fs.mount(resolved, newfs, src, allocator) catch |err| return maperror(err);
     if (flags.rdonly) {
         // The new mount is on top of the mount point.
         if (resolved.dentry.mount) |mnt| mnt.readonly = true;

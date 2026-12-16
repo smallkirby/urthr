@@ -18,6 +18,10 @@ parent: ?*Mount,
 mntpoint: *Dentry,
 /// Whether this mount is read-only.
 readonly: bool = false,
+/// Source of the mount. Owned by this mount.
+///
+/// null if not specified.
+source: ?[]const u8,
 
 /// List of mounts in the system.
 pub const Table = struct {
@@ -30,7 +34,9 @@ pub const Table = struct {
     all: [max_mounts]?*Mount = @splat(null),
 
     /// Mount a filesystem to the specified path.
-    pub fn attach(self: *Table, path: Path, filesystem: FileSystem, allocator: Allocator) Error!void {
+    ///
+    /// `source` is duplicated if not null.
+    pub fn attach(self: *Table, path: Path, filesystem: FileSystem, source: ?[]const u8, allocator: Allocator) Error!void {
         self.lock.lock(.exclusive, .uninterruptible);
         defer self.lock.unlock(.exclusive);
 
@@ -57,11 +63,14 @@ pub const Table = struct {
         // Attach the new mount to the mount point.
         const mnt = try allocator.create(Mount);
         errdefer allocator.destroy(mnt);
+        const source_copy = if (source) |s| try allocator.dupe(u8, s) else null;
+        errdefer if (source_copy) |s| allocator.free(s);
         mnt.* = .{
             .filesystem = filesystem,
             .root = root,
             .parent = path.mount,
             .mntpoint = path.dentry,
+            .source = source_copy,
         };
         path.dentry.ref(); // + for the mount point
         path.dentry.mount = mnt;
@@ -88,6 +97,7 @@ pub const Table = struct {
         mnt.mntpoint.mount = null;
         mnt.mntpoint.unref();
         mnt.root.unref();
+        if (mnt.source) |s| allocator.free(s);
         allocator.destroy(mnt);
     }
 
@@ -166,6 +176,7 @@ pub fn createAnon(ptr: *anyopaque, vtable: *const FileSystem.Vtable, allocator: 
         .root = root,
         .parent = null,
         .mntpoint = root,
+        .source = null,
     };
     return mnt;
 }

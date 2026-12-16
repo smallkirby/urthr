@@ -8,7 +8,7 @@ pub fn init(allocator: Allocator) fs.Error!void {
     // Mount procfs to /proc.
     const mntpnt = try fs.resolve("/proc", allocator, true);
     defer mntpnt.put();
-    try fs.mount(mntpnt, procfs.filesystem(), allocator);
+    try fs.mount(mntpnt, procfs.filesystem(), null, allocator);
 }
 
 // =============================================================

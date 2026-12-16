@@ -184,10 +184,10 @@ fn initialTask() !void {
 
         // Mount the found filesystem, or fall back to an in-memory root filesystem.
         if (diskfs) |fs| {
-            try urd.fs.mount(croot, fs, allocator);
+            try urd.fs.mount(croot, fs, null, allocator);
         } else {
             const rootfs = try urd.fs.RootFs.init(allocator);
-            try urd.fs.mount(croot, rootfs.filesystem(), allocator);
+            try urd.fs.mount(croot, rootfs.filesystem(), null, allocator);
         }
 
         // Create mount points.

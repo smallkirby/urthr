@@ -50,13 +50,13 @@ pub fn mount() fs.Error!void {
     // Mount devfs at /dev.
     const mntpnt = try fs.resolve("/dev", allocator, true);
     defer mntpnt.put();
-    try fs.mount(mntpnt, instance.filesystem(), allocator);
+    try fs.mount(mntpnt, instance.filesystem(), null, allocator);
 
     // Mount devpts at /dev/pts.
     const pts = try fs.resolve("/dev/pts", allocator, true);
     defer pts.put();
     const devpts = try fs.DevPts.init(allocator);
-    try fs.mount(pts, devpts.filesystem(), allocator);
+    try fs.mount(pts, devpts.filesystem(), null, allocator);
 }
 
 /// Register a device under /dev.
