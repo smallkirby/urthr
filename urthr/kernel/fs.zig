@@ -441,8 +441,9 @@ pub fn mkdirAt(dir: Path, path: []const u8, mode: FileMode, allocator: Allocator
         return Error.AlreadyExists;
     }
 
-    const inode = try cur.dentry.getInode().mkdir(
+    const inode = try cur.dentry.getInode().create(
         basename,
+        .directory,
         mode,
         allocator,
     );
@@ -546,6 +547,7 @@ pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.Access
     // Create new file in the directory.
     const inode = try cur.dentry.getInode().create(
         basename,
+        .regular,
         mode,
         allocator,
     );

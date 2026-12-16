@@ -160,8 +160,8 @@ pub fn unref(self: *Self) void {
     }
 }
 
-/// Create a directory under this inode with the given name.
-pub fn mkdir(self: *Self, name: []const u8, mode: fs.FileMode, allocator: Allocator) Error!*Inode {
+/// Create a file of the given type under this inode with the given name.
+pub fn create(self: *Self, name: []const u8, ftype: fs.FileType, mode: fs.FileMode, allocator: Allocator) Error!*Inode {
     if (self.ftype != .directory) {
         return Error.NotDirectory;
     }
@@ -175,33 +175,7 @@ pub fn mkdir(self: *Self, name: []const u8, mode: fs.FileMode, allocator: Alloca
         const inode = try f(
             self,
             name,
-            .directory,
-            mode,
-            allocator,
-        );
-        if (inode.times.none()) inode.times = .now();
-        return inode;
-    } else {
-        return Error.Unsupported;
-    }
-}
-
-/// Create a regular file under this inode with the given name.
-pub fn create(self: *Self, name: []const u8, mode: fs.FileMode, allocator: Allocator) Error!*Inode {
-    if (self.ftype != .directory) {
-        return Error.NotDirectory;
-    }
-
-    if (try self.lookup(name)) |existing| {
-        existing.unref();
-        return Error.AlreadyExists;
-    }
-
-    if (self.iops.create) |f| {
-        const inode = try f(
-            self,
-            name,
-            .regular,
+            ftype,
             mode,
             allocator,
         );
