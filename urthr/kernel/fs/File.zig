@@ -158,7 +158,12 @@ pub fn open(path: fs.Path, access: AccessMode, allocator: Allocator) Error!*File
 
     rtt.expect(path.mount != null);
 
+    // Named socket file cannot be opened for RW.
     const node = path.dentry.getInode();
+    if (node.ftype == .socket and (access.readable or access.writable)) {
+        return Error.NoDevice;
+    }
+
     const file = try allocator.create(File);
     errdefer allocator.destroy(file);
 

@@ -58,7 +58,7 @@ pub const Endpoint = union(enum) {
     /// L2 endpoint.
     packet: net.packet.Address,
     /// Unix domain endpoint.
-    unix,
+    unix: Unix,
 
     /// IPv4 address and port.
     pub const Inet = struct {
@@ -66,6 +66,35 @@ pub const Endpoint = union(enum) {
         addr: net.ip.IpAddr,
         /// Port of the endpoint.
         port: u16,
+    };
+
+    /// Path of a Unix domain socket.
+    ///
+    /// Unnamed if the path is empty.
+    pub const Unix = struct {
+        /// Maximum length of the path.
+        pub const path_max = 108;
+
+        /// Path without a trailing NUL.
+        buf: [path_max]u8 = undefined,
+        /// Length of the path.
+        len: usize = 0,
+
+        /// Construct from the given path.
+        pub fn init(name: []const u8) error{NameTooLong}!Unix {
+            if (name.len > path_max) {
+                return error.NameTooLong;
+            }
+
+            var self: Unix = .{ .len = name.len };
+            @memcpy(self.buf[0..name.len], name);
+            return self;
+        }
+
+        /// Get the path of the Unix domain socket.
+        pub fn path(self: *const Unix) []const u8 {
+            return self.buf[0..self.len];
+        }
     };
 };
 

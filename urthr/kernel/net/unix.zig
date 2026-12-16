@@ -112,7 +112,7 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
     const sock = Socket.from(desc);
     const conn = sock.conn;
     if (buf.len == 0) {
-        return .{ .len = 0, .from = .unix };
+        return .{ .len = 0, .from = .{ .unix = .{} } };
     }
 
     conn.lock.lock();
@@ -120,7 +120,7 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
 
     while (sock.rx.isEmpty()) {
         if (sock.rcv_shutdown) {
-            return .{ .len = 0, .from = .unix };
+            return .{ .len = 0, .from = .{ .unix = .{} } };
         }
         if (nonblock) {
             return fs.Error.WouldBlock;
@@ -132,7 +132,7 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
 
     const n = sock.rx.popSlice(buf);
     sock.notify();
-    return .{ .len = n, .from = .unix };
+    return .{ .len = n, .from = .{ .unix = .{} } };
 }
 
 /// Write bytes to a UNIX socket.
@@ -265,7 +265,7 @@ fn sockAccept(_: usize, _: bool) fs.Error!usize {
 
 /// TODO: named sockets are not supported.
 fn sockGetEndpoint(_: usize, _: fs.SocketFs.Host) fs.Error!fs.SocketFs.Endpoint {
-    return .unix;
+    return .{ .unix = .{} };
 }
 
 // =============================================================

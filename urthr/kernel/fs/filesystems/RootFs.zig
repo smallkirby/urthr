@@ -105,6 +105,7 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
     const self = ctx.rootfs;
 
     rtt.expectEqual(.directory, dir.ftype);
+    if (ftype == .socket) return fs.Error.Unsupported;
     if (ctx.entry_count >= max_entries) return fs.Error.NoSpace;
 
     const inode = try allocator.create(InodeImpl);

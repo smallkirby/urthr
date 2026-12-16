@@ -586,6 +586,9 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
     const ctx = InodeImpl.from(dir);
     const self = ctx.fat32;
 
+    if (ftype == .socket) {
+        return fs.Error.Unsupported;
+    }
     if (name.len > LongNameEntry.max_name_len) {
         return fs.Error.InvalidArgument;
     }

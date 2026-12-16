@@ -112,6 +112,8 @@ const Content = union(enum) {
     directory: Dir,
     /// Target path of the symbolic link.
     symlink: []const u8,
+    /// Socket node. Holds no data.
+    socket,
 };
 
 /// Content of a directory.
@@ -195,6 +197,7 @@ fn newInode(self: *Self, content: Content, mode: fs.FileMode) fs.Error!*InodeImp
         .regular => .regular,
         .directory => .directory,
         .symlink => .symlink,
+        .socket => .socket,
     };
 
     const inode = try self.allocator.create(InodeImpl);
@@ -257,6 +260,7 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
     const content: Content = switch (ftype) {
         .regular => .{ .regular = .empty },
         .directory => .{ .directory = .{} },
+        .socket => .socket,
         else => return fs.Error.Unsupported,
     };
     const inode = try self.newInode(content, mode);
@@ -400,6 +404,7 @@ fn ideinit(inode: *fs.Inode) void {
         .symlink => |target| {
             self.allocator.free(target);
         },
+        .socket => {},
     }
     self.allocator.destroy(ctx);
 }

@@ -1296,18 +1296,29 @@ const SockAddrLink = extern struct {
     }
 };
 
-/// Unnamed Unix domain socket address.
+/// Unix domain socket address.
 const SockAddrUnix = extern struct {
     /// Address family.
     family: AddressFamily = .unix,
+    /// Path of the socket.
+    path: [path_max]u8 = @splat(0),
+
+    /// Maximum length of the path.
+    const path_max = 108;
+
+    comptime {
+        std.debug.assert(path_max == SocketFs.Endpoint.Unix.path_max);
+    }
 };
 
 /// Socket address of any family.
 const SockAddrStorage = struct {
     /// Address data.
-    buf: [@max(@sizeOf(SockAddr), @sizeOf(SockAddrLink))]u8 = undefined,
+    buf: [storage_max]u8 = undefined,
     /// Valid length of data in the buffer.
     len: usize,
+
+    const storage_max = @max(@sizeOf(SockAddr), @sizeOf(SockAddrLink), @sizeOf(SockAddrUnix));
 
     /// Construct a socket address storage from any endpoint.
     fn from(ep: SocketFs.Endpoint) SockAddrStorage {
@@ -1317,8 +1328,17 @@ const SockAddrStorage = struct {
                 .port = net.util.toNetEndian(inet.port),
                 .addr = inet.addr.toBytes(),
             } }),
-            .packet => |addr| self.set(SockAddrLink.from(addr)),
-            .unix => self.set(SockAddrUnix{}),
+            .packet => |addr| {
+                self.set(SockAddrLink.from(addr));
+            },
+            .unix => |unix| {
+                var sa = SockAddrUnix{};
+                @memcpy(sa.path[0..unix.len], unix.path());
+                self.set(sa);
+
+                const path_off = @offsetOf(SockAddrUnix, "path");
+                self.len = path_off + if (unix.len == 0) 0 else @min(unix.len + 1, sa.path.len);
+            },
         }
         return self;
     }
@@ -1361,7 +1381,25 @@ fn getSockAddr(uaddr: *const anyopaque, addrlen: u32) SockAddrError!SocketFs.End
             const sll = try uaccess.getUser(SockAddrLink, uaddr);
             return .{ .packet = sll.to() };
         },
-        .unix => return error.InvalidArgument,
+        .unix => {
+            const path_off = @offsetOf(SockAddrUnix, "path");
+            if (addrlen > @sizeOf(SockAddrUnix)) {
+                return error.InvalidArgument;
+            }
+
+            var buf: [SockAddrUnix.path_max]u8 = undefined;
+            const len = addrlen - path_off;
+            try uaccess.copyFromUser(buf[0..len], @as([*]const u8, @ptrCast(uaddr)) + path_off);
+
+            // TODO: abstract namespace is not supported.
+            if (len != 0 and buf[0] == 0) {
+                return error.InvalidArgument;
+            }
+
+            const path = std.mem.sliceTo(buf[0..len], 0);
+            const unix = SocketFs.Endpoint.Unix.init(path) catch unreachable;
+            return .{ .unix = unix };
+        },
         _ => return error.InvalidArgument,
     }
 }
