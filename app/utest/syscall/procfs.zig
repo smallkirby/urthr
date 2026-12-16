@@ -5,7 +5,7 @@ test "/proc/meminfo can be read in chunks and re-read after rewinding" {
 
     for (0..2) |_| {
         // Read by 5-byte chunks.
-        var buf: [256]u8 = undefined;
+        var buf: [1024]u8 = undefined;
         var len: usize = 0;
         while (true) {
             const n = linux.read(@intCast(fd), buf[len..].ptr, @min(5, buf.len - len));
