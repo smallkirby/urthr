@@ -416,41 +416,8 @@ pub fn checkWritable(mnt: ?*Mount) Error!void {
 
 /// Create a directory under the given directory with the given name.
 pub fn mkdirAt(dir: Path, path: []const u8, mode: FileMode, allocator: Allocator) Error!void {
-    glock.lock();
-    defer glock.unlock();
-
-    const parent, const basename = try resolveParent(
-        dir,
-        path,
-        allocator,
-    );
-    const cur = followDown(parent);
-    defer cur.put();
-
-    if (cur.dentry.getInode().ftype != .directory) {
-        return Error.NotDirectory;
-    }
-
-    try cur.dentry.checkAccess(credential(), .wx);
-    try checkWritable(cur.mount);
-
-    if (basename.len == 0) {
-        return Error.AlreadyExists;
-    }
-    if (std.mem.eql(u8, ".", basename) or std.mem.eql(u8, "..", basename)) {
-        return Error.AlreadyExists;
-    }
-
-    const inode = try cur.dentry.getInode().create(
-        basename,
-        .directory,
-        mode,
-        allocator,
-    );
-    inode.setOwner(credential());
-
-    const dentry = try insertDentry(cur, basename, inode, allocator);
-    dentry.unref();
+    const created = try createNodeAt(dir, path, .directory, mode, allocator);
+    created.put();
 }
 
 /// Create a directory at the specified path.
@@ -458,12 +425,7 @@ pub fn mkdir(s: []const u8, mode: FileMode, allocator: Allocator) Error!void {
     const cwd = getCwd();
     defer cwd.put();
 
-    return mkdirAt(
-        cwd,
-        s,
-        mode,
-        allocator,
-    );
+    return mkdirAt(cwd, s, mode, allocator);
 }
 
 /// Create a symbolic link under the given directory with the given name pointing to `target`.
@@ -519,6 +481,24 @@ pub fn symlink(target: []const u8, linkpath: []const u8, allocator: Allocator) E
 
 /// Create a new regular file under the specified directory and open it.
 pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.AccessMode, allocator: Allocator) Error!*File {
+    const created = try createNodeAt(dir, path, .regular, mode, allocator);
+    defer created.put();
+
+    return File.open(created, access, allocator);
+}
+
+/// Create a new regular file at the specified path and open it.
+pub fn create(s: []const u8, mode: FileMode, access: File.AccessMode, allocator: Allocator) Error!*File {
+    const cwd = getCwd();
+    defer cwd.put();
+
+    return createAt(cwd, s, mode, access, allocator);
+}
+
+/// Create a node of the given type under the given directory with the given name.
+///
+/// Caller owns the returned path.
+fn createNodeAt(dir: Path, path: []const u8, ftype: FileType, mode: FileMode, allocator: Allocator) Error!Path {
     glock.lock();
     defer glock.unlock();
 
@@ -537,47 +517,24 @@ pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.Access
     try cur.dentry.checkAccess(credential(), .wx);
     try checkWritable(cur.mount);
 
-    if (basename.len == 0) {
-        return Error.InvalidArgument;
-    }
+    if (basename.len == 0) return switch (ftype) {
+        .regular => Error.NotFile,
+        else => Error.AlreadyExists,
+    };
     if (std.mem.eql(u8, ".", basename) or std.mem.eql(u8, "..", basename)) {
         return Error.AlreadyExists;
     }
 
-    // Create new file in the directory.
     const inode = try cur.dentry.getInode().create(
         basename,
-        .regular,
+        ftype,
         mode,
         allocator,
     );
     inode.setOwner(credential());
 
     const dentry = try insertDentry(cur, basename, inode, allocator);
-    defer dentry.unref();
-
-    return File.open(
-        .{
-            .dentry = dentry,
-            .mount = cur.mount,
-        },
-        access,
-        allocator,
-    );
-}
-
-/// Create a new regular file at the specified path and open it.
-pub fn create(s: []const u8, mode: FileMode, access: File.AccessMode, allocator: Allocator) Error!*File {
-    const cwd = getCwd();
-    defer cwd.put();
-
-    return createAt(
-        cwd,
-        s,
-        mode,
-        access,
-        allocator,
-    );
+    return .{ .dentry = dentry, .mount = cur.mount };
 }
 
 /// Resolve a path to a Path without opening a File.
