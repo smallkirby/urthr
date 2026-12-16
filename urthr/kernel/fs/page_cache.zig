@@ -122,6 +122,25 @@ const Stats = struct {
 };
 var stats: Stats = .{};
 
+/// Snapshot of the page cache usage.
+pub const Usage = struct {
+    /// Number of cached pages.
+    cached: usize,
+    /// Number of dirty pages.
+    dirty: usize,
+};
+
+/// Get the usage of the page cache.
+pub fn getUsage() Usage {
+    mutex.lock();
+    defer mutex.unlock();
+
+    return .{
+        .cached = lru.len,
+        .dirty = dirty_count,
+    };
+}
+
 /// Read data of a regular file through the cache.
 ///
 /// Returns the number of bytes read.

@@ -928,6 +928,22 @@ pub fn getStatOf(tgid: thread.Tgid) ?ProcessStat {
     };
 }
 
+/// Get the sum of resident pages of all live processes.
+pub fn getRss() Vmm.Rss {
+    const ie = ptable_lock.lockDisableIrq();
+    defer ptable_lock.unlockRestoreIrq(ie);
+
+    var total: Vmm.Rss = .{};
+    var it = ptable.iterator();
+    while (it.next()) |node| {
+        const rss = node.container().getLeader().vmm.rss.load();
+        total.anon += rss.anon;
+        total.file += rss.file;
+        total.shmem += rss.shmem;
+    }
+    return total;
+}
+
 // =============================================================
 // Internals
 
