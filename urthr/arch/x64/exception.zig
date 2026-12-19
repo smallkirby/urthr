@@ -112,6 +112,7 @@ pub fn callEreturnHook(ctx: *Context) void {
 ///
 /// Called from the ISR common stub.
 pub fn dispatch(ctx: *Context) void {
+    const rflags: regs.Rflags = @bitCast(ctx.rflags);
     const prev = setIrqContext(ctx);
     defer _ = setIrqContext(prev);
 
@@ -126,13 +127,19 @@ pub fn dispatch(ctx: *Context) void {
             uaccess.fixupFor(ctx.rip) == null;
         if (smap_violation) break :blk;
 
-        // Handle recoverable page faults.
+        // Handle recoverable page faults, with interrupts mask restored.
         if (pagefault_handler) |pf| {
-            if (pf(
-                far,
-                if (ec.write) .write else .read,
-                ec.user,
-            )) {
+            const handled = inner: {
+                if (rflags.ie) am.sti();
+                defer am.cli();
+                break :inner pf(
+                    far,
+                    if (ec.write) .write else .read,
+                    ec.user,
+                );
+            };
+
+            if (handled) {
                 callEreturnHook(ctx);
                 return;
             }

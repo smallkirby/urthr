@@ -275,14 +275,22 @@ export fn handleTrap(ctx: *Context) callconv(.c) void {
 
 /// Handle a page fault.
 fn handlePageFault(ctx: *Context, code: regs.Scause.Ecode, from_user: bool) void {
+    const status: regs.Sstatus = @bitCast(ctx.sstatus);
     const access: common.mem.AccessType = switch (code) {
         .spf => .write,
         else => .read,
     };
 
-    // Call page fault handler if available.
+    // Call page fault handler if available, with interrupts mask restored.
     if (pagefault_handler) |pf| {
-        if (pf(ctx.stval, access, from_user)) {
+        const unmask = !from_user and status.spie;
+        const handled = inner: {
+            if (unmask) am.csrs(.sstatus, .{ .sie = true });
+            defer if (unmask) am.csrc(.sstatus, .{ .sie = true });
+            break :inner pf(ctx.stval, access, from_user);
+        };
+
+        if (handled) {
             if (from_user) callEreturnHook(ctx);
             return;
         }

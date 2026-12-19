@@ -362,13 +362,17 @@ fn handleDataAbortKernel(ctx: *Context) void {
     // Handle recoverable page faults.
     if (!pan_violation) {
         if (pagefault_handler) |pf| {
-            if (pf(
-                far,
-                if (iss.wnr == .write) .write else .read,
-                false,
-            )) {
-                return;
-            }
+            const handled = inner: {
+                if (!spsr.i) maskIrq(false);
+                defer maskIrq(true);
+                break :inner pf(
+                    far,
+                    if (iss.wnr == .write) .write else .read,
+                    false,
+                );
+            };
+
+            if (handled) return;
         }
 
         if (uaccess.fixupFor(ctx.pc)) |fixup| {
