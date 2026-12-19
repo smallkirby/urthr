@@ -26,6 +26,8 @@ const Socket = struct {
     peer: ?*Socket = null,
     /// Data sent by the peer and not received yet.
     rx: RingBuffer(u8, null),
+    /// Files sent by the peer and not received yet.
+    attachments: std.ArrayList(Attachment) = .empty,
     /// Receiving side has been shut down.
     rcv_shutdown: bool = false,
     /// Sending side has been shut down.
@@ -63,6 +65,10 @@ const Socket = struct {
     /// Free resources and destroy this socket.
     fn destroy(self: *Socket) void {
         const allocator = urd.mem.bin;
+        for (self.attachments.items) |item| {
+            item.files.deinit(allocator);
+        }
+        self.attachments.deinit(allocator);
         allocator.free(self.rx.data);
         allocator.destroy(self);
     }
@@ -81,6 +87,16 @@ const Socket = struct {
     fn connection(self: *Socket) fs.Error!*Conn {
         return self.conn orelse fs.Error.NotConnected;
     }
+};
+
+/// Files attached to a range of the received byte stream.
+const Attachment = struct {
+    /// Position of the first byte the files are attached to.
+    start: usize,
+    /// Position next to the last byte the files are attached to.
+    end: usize,
+    /// Attached files.
+    files: FileRefs,
 };
 
 /// Connect two unconnected sockets to each other.
@@ -218,7 +234,9 @@ fn findListener(inode: *fs.Inode) ?*Listener {
 /// Socket backend for Unix domain stream sockets.
 pub const socket_backend = fs.SocketFs.Backend{
     .read = sockRead,
+    .recvFiles = sockRecvFiles,
     .write = sockWrite,
+    .sendFiles = sockSendFiles,
     .poll = sockPoll,
     .close = sockClose,
     .shutdown = sockShutdown,
@@ -235,7 +253,21 @@ pub const socket_backend = fs.SocketFs.Backend{
 var lock: Mutex = .{};
 
 /// Read bytes from a UNIX socket.
+///
+/// When files are also received, they're just discarded.
 fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvResult {
+    var result = try sockRecvFiles(desc, buf, nonblock);
+    if (result.files) |files| {
+        files.deinit(urd.mem.bin);
+        result.files = null;
+    }
+    return result;
+}
+
+/// Read bytes and the passed files from a UNIX socket.
+///
+/// A single read stops at the end of data which has attached files.
+fn sockRecvFiles(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvResult {
     const sock = Socket.from(desc);
     const conn = try sock.connection();
     if (buf.len == 0) {
@@ -257,13 +289,37 @@ fn sockRead(desc: usize, buf: []u8, nonblock: bool) fs.Error!fs.SocketFs.RecvRes
         };
     }
 
-    const n = sock.rx.popSlice(buf);
+    // Read at most the first chunk with attached files.
+    const limit = if (sock.attachments.items.len != 0)
+        @min(buf.len, sock.attachments.items[0].end - sock.rx.headPos())
+    else
+        buf.len;
+    const n = sock.rx.popSlice(buf[0..limit]);
+
+    // When at least one byte of chunk with attached files is read, takes the files.
+    const files = if (sock.attachments.items.len != 0 and sock.attachments.items[0].start < sock.rx.headPos())
+        sock.attachments.orderedRemove(0).files
+    else
+        null;
+
     sock.notify();
-    return .{ .len = n, .from = .{ .unix = .{} } };
+    return .{
+        .len = n,
+        .from = .{ .unix = .{} },
+        .files = files,
+    };
 }
 
 /// Write bytes to a UNIX socket.
 fn sockWrite(desc: usize, buf: []const u8, _: ?fs.SocketFs.Endpoint, nonblock: bool) fs.Error!usize {
+    var files: ?FileRefs = null;
+    return sockSendFiles(desc, buf, &files, nonblock);
+}
+
+/// Write bytes to a UNIX socket, attaching the files to the first chunk written.
+///
+/// The files are not passed if no byte is written.
+fn sockSendFiles(desc: usize, buf: []const u8, files: *?FileRefs, nonblock: bool) fs.Error!usize {
     const sock = Socket.from(desc);
     const conn = try sock.connection();
 
@@ -273,14 +329,32 @@ fn sockWrite(desc: usize, buf: []const u8, _: ?fs.SocketFs.Endpoint, nonblock: b
     var total: usize = 0;
     while (true) {
         const peer = if (sock.snd_shutdown) null else sock.peer;
-        const rx = if (peer) |p| &p.rx else {
+        const receiver = peer orelse {
             return if (total != 0) total else fs.Error.BrokenPipe;
         };
 
-        const written = rx.pushSlice(buf[total..]);
+        // Allocate in advance since the files cannot be separated from the data.
+        if (files.* != null) {
+            receiver.attachments.ensureUnusedCapacity(urd.mem.bin, 1) catch {
+                return fs.Error.OutOfMemory;
+            };
+        }
+
+        // Send data stream first.
+        const start = receiver.rx.tailPos();
+        const written = receiver.rx.pushSlice(buf[total..]);
         total += written;
 
         if (written != 0) {
+            // Attach files to the first chunk written.
+            if (files.*) |frefs| {
+                receiver.attachments.appendAssumeCapacity(.{
+                    .start = start,
+                    .end = start + written,
+                    .files = frefs,
+                });
+                files.* = null; // protocol owns the file reference
+            }
             sock.notify();
         }
         if (total == buf.len) {
@@ -642,6 +716,7 @@ const urd = @import("urthr");
 const fs = urd.fs;
 const net = urd.net;
 const PeerCred = fs.SocketFs.PeerCred;
+const FileRefs = fs.SocketFs.FileRefs;
 const Mutex = urd.sync.Mutex;
 const CondVar = urd.sync.CondVar;
 const Event = urd.sync.Event;

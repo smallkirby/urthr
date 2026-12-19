@@ -14,12 +14,27 @@ pub const Backend = struct {
     ///
     /// Point-to-point protocols report the connected peer's endpoint.
     read: *const fn (desc: usize, buf: []u8, nonblock: bool) fs.Error!RecvResult,
+    /// Read data and transferred files from the socket identified by `desc`.
+    ///
+    /// Reports endpoint it came from.
+    ///
+    /// null if the protocol cannot pass files.
+    recvFiles: ?*const fn (desc: usize, buf: []u8, nonblock: bool) fs.Error!RecvResult = null,
     /// Write data to the socket identified by `desc`.
     ///
     /// If `dest` is given, sends to that endpoint instead of the connected remote endpoint.
     ///
     /// Point-to-point protocols ignore `dest` and always send to the connected peer.
     write: *const fn (desc: usize, buf: []const u8, dest: ?Endpoint, nonblock: bool) fs.Error!usize,
+    /// Write data along with the files to the socket identified by `desc`.
+    ///
+    /// If `dest` is given, sends to that endpoint instead of the connected remote endpoint.
+    ///
+    /// `files` are set to null when the protocol takes over the ownership.
+    /// Otherwise, the caller stills owns the files and are responsible for releasing them.
+    ///
+    /// null if the protocol cannot pass files.
+    sendFiles: ?*const fn (desc: usize, buf: []const u8, files: *?FileRefs, nonblock: bool) fs.Error!usize = null,
     /// Return the current I/O readiness of the socket identified by `desc`.
     poll: *const fn (desc: usize) fs.PollResult,
     /// Close the connection of the socket identified by `desc`.
@@ -116,6 +131,8 @@ pub const RecvResult = struct {
     len: usize,
     /// Endpoint the data was received from.
     from: Endpoint,
+    /// Files passed along with the data. The caller owns them.
+    files: ?FileRefs = null,
 };
 
 /// Credential of the peer process of a socket.
@@ -129,6 +146,22 @@ pub const PeerCred = struct {
 
     /// Unknown credential.
     pub const unknown: PeerCred = .{};
+};
+
+/// Open files passed through a socket.
+///
+/// This struct holds a reference to each file.
+pub const FileRefs = struct {
+    /// Passed files.
+    list: []*fs.File,
+
+    /// Drop the references and free the list.
+    pub fn deinit(self: FileRefs, allocator: Allocator) void {
+        for (self.list) |file| {
+            file.unref();
+        }
+        allocator.free(self.list);
+    }
 };
 
 /// Mount of this filesystem.
@@ -265,6 +298,24 @@ pub fn sendTo(file: *fs.File, buf: []const u8, dest: ?Endpoint) fs.Error!usize {
     );
 }
 
+/// Send data along with files to pass.
+///
+/// The files are ignored by protocols which cannot pass them.
+///
+/// `files` are set to null when the protocol takes over the ownership.
+/// Otherwise, the caller stills owns the files and are responsible for releasing them.
+pub fn sendMsg(file: *fs.File, buf: []const u8, dest: ?Endpoint, files: *?FileRefs, dontwait: bool) fs.Error!usize {
+    const ctx = try ctxFromFile(file);
+    const nonblock = dontwait or file.status_flags.nonblock;
+
+    if (files.* != null) {
+        if (ctx.backend.sendFiles) |send| {
+            return send(ctx.desc, buf, files, nonblock);
+        }
+    }
+    return ctx.backend.write(ctx.desc, buf, dest, nonblock);
+}
+
 /// Receive data via the given socket file, along with the sender's endpoint.
 pub fn recvFrom(file: *fs.File, buf: []u8) fs.Error!RecvResult {
     const ctx = try ctxFromFile(file);
@@ -273,6 +324,14 @@ pub fn recvFrom(file: *fs.File, buf: []u8) fs.Error!RecvResult {
         buf,
         file.status_flags.nonblock,
     );
+}
+
+/// Receive data along with the passed files.
+pub fn recvMsg(file: *fs.File, buf: []u8, dontwait: bool) fs.Error!RecvResult {
+    const ctx = try ctxFromFile(file);
+    const nonblock = dontwait or file.status_flags.nonblock;
+    const recv = ctx.backend.recvFiles orelse ctx.backend.read;
+    return recv(ctx.desc, buf, nonblock);
 }
 
 /// Options on how to shut down a socket connection.

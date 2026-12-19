@@ -383,11 +383,16 @@ pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*const 
     else
         null;
 
-    const written = SocketFs.sendTo(
-        file,
-        data,
-        dest,
-    ) catch |e| return switch (e) {
+    const written = SocketFs.sendTo(file, data, dest) catch |err| {
+        return mapSendError(err);
+    };
+
+    return .success(@bitCast(written));
+}
+
+/// Convert the error of sending data.
+fn mapSendError(err: fs.Error) ReturnType {
+    return switch (err) {
         fs.Error.WouldBlock => .err(.again),
         fs.Error.Interrupted => .err(.restartsys),
         fs.Error.BadAccess => .err(.badf),
@@ -399,9 +404,9 @@ pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*const 
         fs.Error.MessageTooLong => .err(.msgsize),
         fs.Error.OutOfMemory => .err(.nomem),
         fs.Error.NotConnected => .err(.notconn),
+        fs.Error.NotSocket => .err(.notsock),
         else => .err(.again),
     };
-    return .success(@bitCast(written));
 }
 
 // =============================================================
@@ -436,7 +441,7 @@ pub fn sysRecvFrom(sockfd: usize, buf: [*]u8, len: usize, _: i32, addr: ?*anyopa
 }
 
 // =============================================================
-// recvmsg
+// sendmsg / recvmsg
 
 /// Vectorized I/O buffer.
 const Iovec = extern struct {
@@ -458,17 +463,132 @@ const MsgHdr = extern struct {
     iovlen: usize,
     control: ?*anyopaque,
     clen: usize,
-    flags: i32,
+    flags: MsgFlags,
 };
 
-/// syscall: recvmsg
-pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, _: i32) ReturnType {
+/// Header of a control message, followed by its data.
+const CmsgHdr = extern struct {
+    /// Data byte count, including header.
+    len: usize,
+    /// Originating protocol.
+    level: SockOptLevel,
+    /// Protocol-specific type.
+    type: ScmType,
+};
+
+/// Type of a socket-level control message.
+const ScmType = enum(i32) {
+    /// Array of file descriptors.
+    rights = 1,
+
+    _,
+};
+
+/// Flags of a message.
+const MsgFlags = packed struct(u32) {
+    /// Reserved.
+    _0: u3 = 0,
+    /// Some control data was discarded due to lack of space in the buffer.
+    ctrunc: bool = false,
+    /// Reserved.
+    _4: u2 = 0,
+    /// Do not block.
+    dontwait: bool = false,
+    /// Reserved.
+    _7: u23 = 0,
+    /// Set close-on-exec flag for the file descriptor received via a UNIX domain socket.
+    cmsg_cloexec: bool = false,
+    /// Reserved.
+    _31: u1 = 0,
+};
+
+/// Maximum number of vector buffers in a message.
+const max_iovlen = 1024;
+/// Maximum size of the control data to send.
+const max_control_len = 4096;
+/// Maximum number of files passed by one message.
+const max_passed_files = 253;
+
+/// syscall: sendmsg
+pub fn sysSendMsg(sockfd: usize, msg: *align(1) const MsgHdr, flags: MsgFlags) ReturnType {
     const file = getFile(sockfd) catch return .err(.badf);
     defer file.unref();
+    if (file.getType() != .socket) {
+        return .err(.notsock);
+    }
+
+    const kmsg = uaccess.getUser(
+        MsgHdr,
+        msg,
+    ) catch return .err(.fault);
+    if (kmsg.iovlen > max_iovlen) {
+        return .err(.msgsize);
+    }
+
+    const iovs = urd.mem.bin.alloc(Iovec, kmsg.iovlen) catch {
+        return .err(.nomem);
+    };
+    defer urd.mem.bin.free(iovs);
+    uaccess.copySliceFromUser(
+        Iovec,
+        iovs,
+        kmsg.iov,
+    ) catch return .err(.fault);
+
+    var total: usize = 0;
+    for (iovs) |v| total +|= v.len;
+
+    // Gather user buffers into a contiguous kernel buffer.
+    const data = urd.mem.bin.alloc(u8, total) catch return .err(.nomem);
+    defer urd.mem.bin.free(data);
+    var off: usize = 0;
+    for (iovs) |v| {
+        uaccess.copyFromUser(data[off..][0..v.len], v.base) catch return .err(.fault);
+        off += v.len;
+    }
+
+    const dest: ?SocketFs.Endpoint = if (kmsg.name != null and kmsg.namelen != 0)
+        getSockAddr(kmsg.name.?, kmsg.namelen) catch |err| {
+            return mapSockAddrError(err);
+        }
+    else
+        null;
+
+    var files = getFileRefs(kmsg) catch |err| return switch (err) {
+        error.Fault => .err(.fault),
+        error.InvalidArgument => .err(.inval),
+        error.BadFileDescriptor => .err(.badf),
+        error.NoBufferSpace => .err(.nobufs),
+        error.OutOfMemory => .err(.nomem),
+    };
+    defer if (files) |r| r.deinit(urd.mem.bin);
+
+    const written = SocketFs.sendMsg(
+        file,
+        data,
+        dest,
+        &files,
+        flags.dontwait,
+    ) catch |err| return mapSendError(err);
+
+    return .success(@bitCast(written));
+}
+
+/// syscall: recvmsg
+pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, flags: MsgFlags) ReturnType {
+    const file = getFile(sockfd) catch return .err(.badf);
+    defer file.unref();
+    if (file.getType() != .socket) {
+        return .err(.notsock);
+    }
+
     var kmsg = urd.uaccess.getUser(
         MsgHdr,
         msg,
     ) catch return .err(.fault);
+    if (kmsg.iovlen > max_iovlen) {
+        return .err(.msgsize);
+    }
 
     const iovs = urd.mem.bin.alloc(Iovec, kmsg.iovlen) catch {
         return .err(.nomem);
@@ -481,18 +601,19 @@ pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, _: i32) ReturnType {
     ) catch return .err(.fault);
 
     var total: usize = 0;
-    for (iovs) |v| total += v.len;
+    for (iovs) |v| total +|= v.len;
 
     const buf = urd.mem.bin.alloc(u8, total) catch return .err(.nomem);
     defer urd.mem.bin.free(buf);
 
-    const result = SocketFs.recvFrom(file, buf) catch |e| return switch (e) {
+    const result = SocketFs.recvMsg(file, buf, flags.dontwait) catch |e| return switch (e) {
         fs.Error.WouldBlock => .err(.again),
         fs.Error.Interrupted => .err(.restartsys),
         fs.Error.BadAccess => .err(.badf),
         fs.Error.NotConnected => .err(.notconn),
         else => .err(.again),
     };
+    defer if (result.files) |r| r.deinit(urd.mem.bin);
 
     // Scatter the received datagram across the caller's buffers.
     var off: usize = 0;
@@ -515,8 +636,20 @@ pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, _: i32) ReturnType {
         };
         kmsg.namelen = @intCast(bytes.len);
     }
-    kmsg.clen = 0; // no control message supported
-    kmsg.flags = 0;
+
+    kmsg.flags = .{};
+
+    // Fill in the control data with the received file descriptors.
+    if (result.files) |files| {
+        installFileRefs(
+            &kmsg,
+            files,
+            flags.cmsg_cloexec,
+        ) catch return .err(.fault);
+    } else {
+        kmsg.clen = 0;
+    }
+
     urd.uaccess.putUser(
         MsgHdr,
         msg,
@@ -524,6 +657,118 @@ pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, _: i32) ReturnType {
     ) catch return .err(.fault);
 
     return .success(@bitCast(result.len));
+}
+
+/// Errors while reading the control data to send.
+const ControlError = uaccess.Error || std.mem.Allocator.Error || error{
+    /// Invalid argument.
+    InvalidArgument,
+    /// File descriptor is invalid.
+    BadFileDescriptor,
+    /// No available buffers to receive user control data.
+    NoBufferSpace,
+};
+
+/// Get the files to pass from the control data of the message.
+///
+/// Returns null if there is no file to pass.
+fn getFileRefs(msg: MsgHdr) ControlError!?SocketFs.FileRefs {
+    const allocator = urd.mem.bin;
+    const uaddr = msg.control orelse return null;
+    if (msg.clen > max_control_len) {
+        return error.NoBufferSpace;
+    }
+
+    const control = try allocator.alloc(u8, msg.clen);
+    defer allocator.free(control);
+    try uaccess.copyFromUser(control, uaddr);
+
+    var files: std.ArrayList(*fs.File) = .empty;
+    defer {
+        for (files.items) |f| f.unref();
+        files.deinit(allocator);
+    }
+
+    var rest: []const u8 = control;
+    while (rest.len >= @sizeOf(CmsgHdr)) {
+        const hdr = std.mem.bytesToValue(CmsgHdr, rest);
+        if (hdr.len < @sizeOf(CmsgHdr) or hdr.len > rest.len) {
+            return error.InvalidArgument;
+        }
+
+        if (hdr.level == .socket) {
+            if (hdr.type != .rights) {
+                return error.InvalidArgument;
+            }
+
+            const data = rest[@sizeOf(CmsgHdr)..hdr.len];
+            const num = data.len / @sizeOf(i32);
+            if (files.items.len + num > max_passed_files) {
+                return error.InvalidArgument;
+            }
+            try files.ensureUnusedCapacity(allocator, num);
+
+            for (0..num) |i| {
+                const fd = std.mem.bytesToValue(i32, data[i * @sizeOf(i32) ..]);
+                const passed = getFile(std.math.cast(usize, fd) orelse {
+                    return error.BadFileDescriptor;
+                }) catch {
+                    return error.BadFileDescriptor;
+                };
+                files.appendAssumeCapacity(passed);
+            }
+        }
+
+        const next_aligned = std.mem.alignForward(usize, hdr.len, @alignOf(CmsgHdr));
+        rest = rest[@min(next_aligned, rest.len)..];
+    }
+    if (files.items.len == 0) {
+        return null;
+    }
+
+    return .{ .list = try files.toOwnedSlice(allocator) };
+}
+
+/// Install the received files and write result in the control buffer of the message.
+fn installFileRefs(msg: *MsgHdr, files: SocketFs.FileRefs, cloexec: bool) uaccess.Error!void {
+    const capacity = if (msg.control != null and msg.clen > @sizeOf(CmsgHdr))
+        (msg.clen - @sizeOf(CmsgHdr)) / @sizeOf(i32)
+    else
+        0;
+
+    const fdtbl = sched.getCurrent().fs.fdtbl;
+    var fds: [max_passed_files]i32 = undefined;
+    var num: usize = 0;
+    errdefer for (fds[0..num]) |fd| fdtbl.close(@intCast(fd)) catch {};
+
+    // Install the received files in the current process's fdtable.
+    for (files.list[0..@min(capacity, files.list.len)]) |f| {
+        const fd = fdtbl.allocAt(0, f, .{
+            .cloexec = cloexec,
+        }) catch break;
+        fds[num] = @intCast(fd);
+        num += 1;
+    }
+    if (num < files.list.len) {
+        msg.flags.ctrunc = true;
+    }
+    if (num == 0) {
+        msg.clen = 0;
+        return;
+    }
+
+    // Update control message.
+    const hdr: CmsgHdr = .{
+        .len = @sizeOf(CmsgHdr) + num * @sizeOf(i32),
+        .level = .socket,
+        .type = .rights,
+    };
+    const control: [*]u8 = @ptrCast(msg.control.?);
+    try uaccess.copyToUser(control, std.mem.asBytes(&hdr));
+    try uaccess.copyToUser(control + @sizeOf(CmsgHdr), std.mem.sliceAsBytes(fds[0..num]));
+
+    const aligned_clen = std.mem.alignForward(usize, hdr.len, @alignOf(CmsgHdr));
+    msg.clen = @min(aligned_clen, msg.clen);
 }
 
 // =============================================================
@@ -1508,6 +1753,8 @@ fn mapSockAddrError(err: SockAddrError) ReturnType {
 // =============================================================
 
 /// Get a file from the given file descriptor.
+///
+/// Caller owns the reference to the returned file.
 fn getFile(fd: usize) error{BadFileDescriptor}!*fs.File {
     const cur = sched.getCurrent();
     const file = cur.fs.fdtbl.get(fd) catch return error.BadFileDescriptor;

@@ -7,6 +7,7 @@ comptime {
     _ = @import("net/listen.zig");
     _ = @import("net/packet.zig");
     _ = @import("net/recvfrom.zig");
+    _ = @import("net/sendmsg.zig");
     _ = @import("net/sendrecv.zig");
     _ = @import("net/socket.zig");
     _ = @import("net/shutdown.zig");

@@ -152,6 +152,8 @@ pub const ErrorEnum = enum(i64) {
     netdown = -100,
     /// Network unreachable.
     netunreach = -101,
+    /// No buffer space available.
+    nobufs = -105,
     /// Socket is already connected.
     isconn = -106,
     /// Socket is not connected.

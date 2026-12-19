@@ -37,6 +37,16 @@ pub fn RingBuffer(comptime T: type, comptime static: ?usize) type {
             return if (static) |n| n else self.data.len;
         }
 
+        /// Returns the total number of elements ever removed from the buffer.
+        pub fn headPos(self: *const Self) usize {
+            return self._head;
+        }
+
+        /// Returns the total number of elements ever added to the buffer.
+        pub fn tailPos(self: *const Self) usize {
+            return self._tail;
+        }
+
         /// Returns the number of elements in the buffer.
         pub fn len(self: *const Self) usize {
             return self._tail - self._head;
