@@ -130,6 +130,7 @@ const vtable = Console.Vtable{
     .write = write,
     .flush = flush,
     .tick = tick,
+    .getSize = getSize,
 };
 
 /// Put a single character.
@@ -171,6 +172,12 @@ fn putcRaw(self: *Self, c: u8) void {
 fn tick(ctx: *anyopaque) void {
     const self: *Self = @ptrCast(@alignCast(ctx));
     self.setCursorVisible(!self.cursor_shown);
+}
+
+/// Get the screen size in glyph units.
+fn getSize(ctx: *anyopaque) Console.Size {
+    const self: *Self = @ptrCast(@alignCast(ctx));
+    return .{ .rows = @intCast(self.rows), .cols = @intCast(self.cols) };
 }
 
 /// Handle a byte outside of any escape sequence.

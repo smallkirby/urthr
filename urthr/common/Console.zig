@@ -16,6 +16,18 @@ pub const Vtable = struct {
     flush: *const fn (ctx: *anyopaque) void,
     /// Periodic housekeeping callback.
     tick: ?*const fn (ctx: *anyopaque) void = null,
+    /// Get the screen size.
+    ///
+    /// null if the console cannot know the size.
+    getSize: ?*const fn (ctx: *anyopaque) Size = null,
+};
+
+/// Screen size in characters.
+pub const Size = struct {
+    /// Number of text rows.
+    rows: u16,
+    /// Number of text columns.
+    cols: u16,
 };
 
 /// Print a string to the console.
@@ -42,4 +54,9 @@ pub fn println(self: *Self, s: []const u8) usize {
 /// Run backend's periodic housekeeping.
 pub fn tick(self: *Self) void {
     if (self.vtable.tick) |f| f(self.ctx);
+}
+
+/// Get the screen size if the backend knows it.
+pub fn getSize(self: *Self) ?Size {
+    return if (self.vtable.getSize) |f| f(self.ctx) else null;
 }

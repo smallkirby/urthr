@@ -19,6 +19,10 @@ pub fn addBackend(c: Console) Error!void {
     for (&backends) |*slot| {
         if (slot.* == null) {
             slot.* = c;
+            if (slot.*.?.getSize()) |size| {
+                urd.dev.console.console_tty.winsize.row = size.rows;
+                urd.dev.console.console_tty.winsize.col = size.cols;
+            }
             return;
         }
     } else return Error.TooManyBackends;
