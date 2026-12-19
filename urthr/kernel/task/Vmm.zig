@@ -37,10 +37,12 @@ users: std.atomic.Value(usize) = .init(1),
 /// When this reaches zero, this struct and its all page tables are freed.
 refs: std.atomic.Value(usize) = .init(1),
 /// Forces exclusive access to VMM.
-lock: SpinLock = .{},
+lock: Mutex = .{},
 
 /// Number of resident pages mapped in the user page table.
 rss: RssCounter = .{},
+/// Total size of virtual memory areas in bytes.
+vsize: std.atomic.Value(usize) = .init(0),
 
 /// Base virtual address for anonymous mmap allocations.
 const mmap_base: usize = 0x0000_0040_0000_0000;
@@ -130,8 +132,8 @@ pub fn clone(self: *Self, allocator: Allocator) Error!*Self {
     var need_flush = false;
     defer if (need_flush) self.flushTlb(.global, null);
 
-    const ie = self.lock.lockDisableIrq();
-    defer self.lock.unlockRestoreIrq(ie);
+    self.lock.lock();
+    defer self.lock.unlock();
     var it = self.tree.iterator();
     while (it.next()) |node| {
         const vma = node.container();
@@ -281,8 +283,8 @@ pub fn reserve(
     backing: Backing,
     shared: bool,
 ) Error![]u8 {
-    const ie = self.lock.lockDisableIrq();
-    defer self.lock.unlockRestoreIrq(ie);
+    self.lock.lock();
+    defer self.lock.unlock();
 
     return self.reserveLocked(vaddr, size, perm, backing, shared);
 }
@@ -349,8 +351,8 @@ pub fn faultIn(self: *Self, va: usize, access: common.mem.AccessType) Error!void
         .len = urd.mem.page_size,
     });
 
-    const ie = self.lock.lockDisableIrq();
-    defer self.lock.unlockRestoreIrq(ie);
+    self.lock.lock();
+    defer self.lock.unlock();
 
     const vma = if (self.tree.find(va)) |n| n.container() else {
         return Error.NoSuchMapping;
@@ -479,8 +481,8 @@ pub fn unmap(self: *Self, vaddr: usize, size: usize) Error!void {
         .len = size,
     });
 
-    const ie = self.lock.lockDisableIrq();
-    defer self.lock.unlockRestoreIrq(ie);
+    self.lock.lock();
+    defer self.lock.unlock();
 
     // Free physical pages backing the range.
     for (0..size / urd.mem.page_size) |i| {
@@ -540,8 +542,8 @@ pub fn remap(self: *Self, vaddr: usize, size: usize, perm: Permission) Error!voi
         .len = size,
     });
 
-    const ie = self.lock.lockDisableIrq();
-    defer self.lock.unlockRestoreIrq(ie);
+    self.lock.lock();
+    defer self.lock.unlock();
 
     // Verify the whole range is backed by VMAs and update their permission.
     var scan: usize = vaddr;
@@ -666,8 +668,8 @@ pub fn resize(self: *Self, vaddr: usize, old_size: usize, new_size: usize, opts:
 
     // Validate arguments.
     {
-        const ie = self.lock.lockDisableIrq();
-        defer self.lock.unlockRestoreIrq(ie);
+        self.lock.lock();
+        defer self.lock.unlock();
 
         // VA must be mapped..
         const vma = if (self.tree.find(vaddr)) |node|
@@ -706,8 +708,8 @@ pub fn resize(self: *Self, vaddr: usize, old_size: usize, new_size: usize, opts:
         .len = size,
     });
 
-    const ie = self.lock.lockDisableIrq();
-    defer self.lock.unlockRestoreIrq(ie);
+    self.lock.lock();
+    defer self.lock.unlock();
 
     const vma = if (self.tree.find(vaddr)) |node|
         node.container()
@@ -724,6 +726,7 @@ pub fn resize(self: *Self, vaddr: usize, old_size: usize, new_size: usize, opts:
 
         if (!occupied) {
             vma.size += new_size - size;
+            _ = self.vsize.fetchAdd(new_size - size, .monotonic);
             return vaddr;
         }
     }
@@ -900,18 +903,9 @@ const RssCounter = struct {
 };
 
 /// Get the memory usage of this address space.
-pub fn getUsage(self: *Self) MemUsage {
-    const ie = self.lock.lockDisableIrq();
-    defer self.lock.unlockRestoreIrq(ie);
-
-    var vsize: usize = 0;
-    var it = self.tree.iterator();
-    while (it.next()) |node| {
-        vsize += node.container().size;
-    }
-
+pub fn getUsage(self: *const Self) MemUsage {
     return .{
-        .vsize = vsize,
+        .vsize = self.vsize.load(.monotonic),
         .rss = self.rss.load(),
     };
 }
@@ -951,6 +945,7 @@ fn flushTlb(self: *const Self, scope: Scope, range: ?FlushRange) void {
 /// Insert a VMA into the tree.
 fn insertToVmTree(self: *Self, vma: *VmArea) void {
     self.tree.insert(vma);
+    _ = self.vsize.fetchAdd(vma.size, .monotonic);
 
     // TODO: merge adjacent areas with the same permissions.
 }
@@ -974,6 +969,7 @@ fn deleteFromVmTree(self: *Self, start: usize, size: usize) Error!void {
             // No more overlapping VMA, we're done.
             break;
         }
+        const removed = @min(vma_end, end) - @max(vma.start, scan);
 
         if (vma.start < scan) {
             // Trim right of VMA.
@@ -1010,6 +1006,7 @@ fn deleteFromVmTree(self: *Self, start: usize, size: usize) Error!void {
             vma.unrefBacking();
             urd.mem.bin.destroy(vma);
         }
+        _ = self.vsize.fetchSub(removed, .monotonic);
     }
 }
 
@@ -1104,5 +1101,5 @@ const carch = @import("arch");
 const arch = carch.impl;
 const urd = @import("urthr");
 const Permission = common.mem.Permission;
-const SpinLock = urd.sync.SpinLock;
+const Mutex = urd.sync.Mutex;
 const Scope = carch.TlbScope;
