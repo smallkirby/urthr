@@ -60,6 +60,8 @@ pub const Error = error{
     NotSocket,
     /// The socket is not connected.
     NotConnected,
+    /// The socket is already connected.
+    AlreadyConnected,
     /// The source and destination are on different filesystems.
     CrossDevice,
     /// Too many symbolic links were encountered while resolving a path.
@@ -351,6 +353,17 @@ pub fn createTimer(clock: urd.time.Clock) Error!*File {
 /// The backend can identify the socket instance by the given opaque descriptor.
 pub fn createSocket(backend: *const SocketFs.Backend, desc: usize) Error!*File {
     return socketfs.createSocket(backend, desc);
+}
+
+/// Create a socket node at the specified path and return its path.
+///
+/// The node is just a name in the filesystem and can't be opened.
+/// This function only creates a node and it's not backed by any actual socket implementation.
+pub fn createSocketNode(s: []const u8, mode: FileMode, allocator: Allocator) Error!Path {
+    const cwd = getCwd();
+    defer cwd.put();
+
+    return createNodeAt(cwd, s, .socket, mode, allocator);
 }
 
 /// Mount a filesystem to the specified path.

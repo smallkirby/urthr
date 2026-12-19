@@ -36,7 +36,7 @@ pub const Backend = struct {
     /// Called only once when the file is destroyed.
     release: *const fn (desc: usize) void,
     /// Connect the socket identified by `desc` to the given remote endpoint.
-    connect: *const fn (desc: usize, ep: Endpoint) fs.Error!void,
+    connect: *const fn (desc: usize, ep: Endpoint, nonblock: bool) fs.Error!void,
     /// Bind the socket identified by `desc` to the given local endpoint.
     bind: *const fn (desc: usize, ep: Endpoint) fs.Error!void,
     /// Mark the socket identified by `desc` as listening for incoming connections.
@@ -188,7 +188,8 @@ pub fn createSocket(self: *Self, backend: *const Backend, desc: usize) fs.Error!
 /// Connect the given socket file to the given remote endpoint.
 pub fn connect(file: *fs.File, ep: Endpoint) fs.Error!void {
     const ctx = try ctxFromFile(file);
-    return ctx.backend.connect(ctx.desc, ep);
+    const nonblock = file.status_flags.nonblock;
+    return ctx.backend.connect(ctx.desc, ep, nonblock);
 }
 
 /// Bind the given socket file to the given local endpoint.

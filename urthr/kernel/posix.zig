@@ -152,6 +152,8 @@ pub const ErrorEnum = enum(i64) {
     netdown = -100,
     /// Network unreachable.
     netunreach = -101,
+    /// Socket is already connected.
+    isconn = -106,
     /// Socket is not connected.
     notconn = -107,
     /// Operation timed out.

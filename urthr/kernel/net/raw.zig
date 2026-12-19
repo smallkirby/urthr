@@ -52,7 +52,7 @@ fn sockShutdown(_: usize, _: fs.SocketFs.ShutdownOption) fs.Error!void {
 fn sockRelease(_: usize) void {}
 
 /// TODO: connecting a raw socket is not supported.
-fn sockConnect(_: usize, _: fs.SocketFs.Endpoint) fs.Error!void {
+fn sockConnect(_: usize, _: fs.SocketFs.Endpoint, _: bool) fs.Error!void {
     return fs.Error.Unsupported;
 }
 

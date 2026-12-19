@@ -9,6 +9,7 @@ pub fn sysSocket(domain: AddressFamily, typ: SockType, protocol: i32) ReturnType
     return switch (domain) {
         .inet => socketInet(typ, protocol),
         .packet => socketPacket(typ, protocol),
+        .unix => socketUnix(typ, protocol),
         else => .err(.eafnosupport),
     };
 }
@@ -79,6 +80,22 @@ fn socketPacket(typ: SockType, protocol: i32) ReturnType {
     };
 
     const backend = &net.packet.socket_backend;
+    return createSocket(backend, desc, typ);
+}
+
+/// Create a UNIX domain socket and return its file descriptor.
+fn socketUnix(typ: SockType, protocol: i32) ReturnType {
+    if (typ.kind != .stream) {
+        return .err(.socktnosupport);
+    }
+    if (protocol != 0) {
+        return .err(.protonosupport);
+    }
+
+    const desc = net.unix.open() catch {
+        return .err(.nomem);
+    };
+    const backend = &net.unix.socket_backend;
     return createSocket(backend, desc, typ);
 }
 
@@ -184,6 +201,12 @@ pub fn sysConnect(fd: usize, addr: *const anyopaque, addrlen: u32) ReturnType {
         fs.Error.InvalidArgument => .err(.inval),
         fs.Error.ConnectionRefused => .err(.econnrefused),
         fs.Error.Interrupted => .err(.restartsys),
+        fs.Error.AlreadyConnected,
+        fs.Error.NotFound,
+        fs.Error.NotDirectory,
+        fs.Error.NoPermission,
+        fs.Error.Loop,
+        => helper.maperror(err),
         else => .err(.again),
     };
 
@@ -207,8 +230,10 @@ pub fn sysBind(fd: usize, addr: *const anyopaque, addrlen: u32) ReturnType {
     SocketFs.bind(file, ep) catch |err| return switch (err) {
         fs.Error.NotSocket => .err(.inval),
         fs.Error.InvalidArgument => .err(.inval),
-        fs.Error.NotFound => .err(.nodev),
-        else => .err(.addrinuse),
+        fs.Error.AlreadyExists => .err(.addrinuse),
+        fs.Error.NoDevice => .err(.nodev),
+        fs.Error.Unsupported => .err(.opnotsupp),
+        else => helper.maperror(err),
     };
 
     return .success(0);
@@ -232,6 +257,7 @@ pub fn sysListen(fd: usize, backlog: i32) ReturnType {
     ) catch |err| return switch (err) {
         fs.Error.Unsupported => .err(.opnotsupp),
         fs.Error.InvalidArgument => .err(.inval),
+        fs.Error.OutOfMemory => .err(.nomem),
         else => .err(.addrinuse),
     };
 
@@ -372,6 +398,7 @@ pub fn sysSendTo(fd: usize, buf: [*]const u8, len: usize, _: i32, addr: ?*const 
         fs.Error.NetworkDown => .err(.netdown),
         fs.Error.MessageTooLong => .err(.msgsize),
         fs.Error.OutOfMemory => .err(.nomem),
+        fs.Error.NotConnected => .err(.notconn),
         else => .err(.again),
     };
     return .success(@bitCast(written));
@@ -393,6 +420,7 @@ pub fn sysRecvFrom(sockfd: usize, buf: [*]u8, len: usize, _: i32, addr: ?*anyopa
         fs.Error.WouldBlock => .err(.again),
         fs.Error.Interrupted => .err(.restartsys),
         fs.Error.BadAccess => .err(.badf),
+        fs.Error.NotConnected => .err(.notconn),
         else => .err(.again),
     };
     urd.uaccess.copyToUser(
@@ -462,6 +490,7 @@ pub fn sysRecvMsg(sockfd: usize, msg: *align(1) MsgHdr, _: i32) ReturnType {
         fs.Error.WouldBlock => .err(.again),
         fs.Error.Interrupted => .err(.restartsys),
         fs.Error.BadAccess => .err(.badf),
+        fs.Error.NotConnected => .err(.notconn),
         else => .err(.again),
     };
 
@@ -1451,3 +1480,4 @@ const SocketFs = fs.SocketFs;
 const sched = urd.sched;
 const ReturnType = urd.syscall.ReturnType;
 const IpAddr = urd.net.ip.IpAddr;
+const helper = @import("fs/helper.zig");

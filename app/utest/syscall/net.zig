@@ -1,17 +1,18 @@
 comptime {
-    _ = @import("net/socket.zig");
     _ = @import("net/bind.zig");
     _ = @import("net/connect.zig");
-    _ = @import("net/listen.zig");
-    _ = @import("net/packet.zig");
+    _ = @import("net/dns.zig");
     _ = @import("net/interrupt.zig");
     _ = @import("net/ioctl.zig");
+    _ = @import("net/listen.zig");
+    _ = @import("net/packet.zig");
     _ = @import("net/recvfrom.zig");
     _ = @import("net/sendrecv.zig");
+    _ = @import("net/socket.zig");
     _ = @import("net/shutdown.zig");
     _ = @import("net/socketpair.zig");
     _ = @import("net/sockopt.zig");
-    _ = @import("net/dns.zig");
+    _ = @import("net/unix.zig");
 }
 
 /// Default gateway address for QEMU SLIRP networking.

@@ -57,6 +57,7 @@ pub fn maperror(err: anyerror) ReturnType {
         Error.Unsupported => .perm,
         Error.Loop => .loop,
         Error.NoDevice => .nxio,
+        Error.AlreadyConnected => .isconn,
         Error.NotConnected => .notconn,
         Error.ReadOnly => .rofs,
         Error.NoPermission => .nacces,

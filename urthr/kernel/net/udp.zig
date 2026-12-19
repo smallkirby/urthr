@@ -135,7 +135,7 @@ pub fn bind(desc: usize, local: Endpoint) net.Error!void {
 
     // Check if the local endpoint is already used by another socket.
     if (sock_table.select(ep)) |_| {
-        return net.Error.Unavailable;
+        return net.Error.Duplicated;
     }
 
     sock.ep = ep;
@@ -322,7 +322,7 @@ fn sockShutdown(_: usize, _: fs.SocketFs.ShutdownOption) fs.Error!void {
 fn sockRelease(_: usize) void {}
 
 /// Connect a UDP socket to the given remote endpoint.
-fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
+fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint, _: bool) fs.Error!void {
     const inet = switch (ep) {
         .inet => |inet| inet,
         else => return fs.Error.InvalidArgument,
@@ -342,7 +342,10 @@ fn sockBind(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
     bind(desc, .{
         .ip = inet.addr,
         .port = inet.port,
-    }) catch return fs.Error.Unsupported;
+    }) catch |err| return switch (err) {
+        net.Error.Duplicated => fs.Error.AlreadyExists,
+        else => fs.Error.InvalidArgument,
+    };
 }
 
 /// UDP sockets cannot listen.

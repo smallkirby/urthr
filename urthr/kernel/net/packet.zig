@@ -280,7 +280,7 @@ fn sockShutdown(_: usize, _: fs.SocketFs.ShutdownOption) fs.Error!void {
 fn sockRelease(_: usize) void {}
 
 /// Packet sockets do not support connect.
-fn sockConnect(_: usize, _: fs.SocketFs.Endpoint) fs.Error!void {
+fn sockConnect(_: usize, _: fs.SocketFs.Endpoint, _: bool) fs.Error!void {
     return fs.Error.Unsupported;
 }
 
@@ -291,7 +291,7 @@ fn sockBind(desc: usize, ep: fs.SocketFs.Endpoint) fs.Error!void {
         else => return fs.Error.InvalidArgument,
     };
     bind(desc, addr) catch |err| return switch (err) {
-        net.Error.NotFound => fs.Error.NotFound,
+        net.Error.NotFound => fs.Error.NoDevice,
         else => fs.Error.InvalidArgument,
     };
 }
