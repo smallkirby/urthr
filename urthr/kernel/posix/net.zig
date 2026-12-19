@@ -592,6 +592,8 @@ const SocketOptName = enum(i32) {
     rcvbuf = 8,
     /// Enables keep-alive for a socket connection.
     keepalive = 9,
+    /// Get the credential of the peer process connected to this socket.
+    peercred = 17,
     /// Bind this socket to a particular device.
     bindtodevice = 25,
 
@@ -669,7 +671,7 @@ fn bindToDevice(optval: ?*const anyopaque, optlen: u32) ReturnType {
 }
 
 /// syscall: getsockopt
-pub fn sysGetSockOpt(fd: usize, level: SockOptLevel, optname: i32, optval: ?*align(1) i32, optlen: ?*u32) ReturnType {
+pub fn sysGetSockOpt(fd: usize, level: SockOptLevel, optname: i32, optval: ?*align(1) anyopaque, optlen: ?*u32) ReturnType {
     const file = getFile(fd) catch return .err(.badf);
     defer file.unref();
     if (file.getType() != .socket) return .err(.inval);
@@ -699,7 +701,42 @@ pub fn sysGetSockOpt(fd: usize, level: SockOptLevel, optname: i32, optval: ?*ali
 
                 return .success(0);
             },
-            else => return .err(.noprotoopt),
+            .peercred => {
+                const cred = SocketFs.getPeerCred(file) catch {
+                    return .err(.noprotoopt);
+                };
+                const ucred = Ucred{
+                    .pid = @intCast(cred.pid),
+                    .uid = cred.uid,
+                    .gid = cred.gid,
+                };
+
+                const lenp = optlen orelse return .err(.fault);
+                const len = uaccess.getUser(
+                    i32,
+                    lenp,
+                ) catch return .err(.fault);
+                if (len < 0) return .err(.inval);
+
+                const n = @min(@as(usize, @intCast(len)), @sizeOf(Ucred));
+                if (n != 0) {
+                    const valp = optval orelse return .err(.fault);
+                    uaccess.copyToUser(
+                        valp,
+                        std.mem.asBytes(&ucred)[0..n],
+                    ) catch return .err(.fault);
+                }
+                uaccess.putUser(
+                    u32,
+                    lenp,
+                    @intCast(n),
+                ) catch return .err(.fault);
+
+                return .success(0);
+            },
+            else => {
+                return .err(.noprotoopt);
+            },
         },
         else => return .err(.noprotoopt),
     }
@@ -1186,6 +1223,16 @@ const IfConf = extern struct {
 
 /// Maximum size of the interface name, including NULL terminator.
 const ifname_size = 16;
+
+/// Peer credential returned by SO_PEERCRED.
+const Ucred = extern struct {
+    /// Process ID.
+    pid: i32,
+    /// User ID.
+    uid: u32,
+    /// Group ID.
+    gid: u32,
+};
 
 /// Address family.
 const AddressFamily = enum(u16) {

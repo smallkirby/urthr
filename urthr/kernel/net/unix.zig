@@ -30,6 +30,11 @@ const Socket = struct {
     rcv_shutdown: bool = false,
     /// Sending side has been shut down.
     snd_shutdown: bool = false,
+    /// Credential of the peer
+    ///
+    /// This is recorded when the connection was established.
+    /// For a listening socket, its own credential.
+    peer_cred: PeerCred = .{},
 
     /// Name this socket is bound to.
     name: fs.SocketFs.Endpoint.Unix = .{},
@@ -103,6 +108,9 @@ pub fn openPair() net.Error![2]usize {
     errdefer b.destroy();
 
     try connectPair(a, b);
+    const cred = currentCred();
+    a.peer_cred = cred;
+    b.peer_cred = cred;
 
     return .{ @intFromPtr(a), @intFromPtr(b) };
 }
@@ -135,6 +143,8 @@ const Listener = struct {
     inode: *fs.Inode,
     /// Name of the listening socket.
     name: fs.SocketFs.Endpoint.Unix,
+    /// Credential of the listening process.
+    cred: PeerCred,
 
     /// Head of linked list.
     list_head: List.Head = .{},
@@ -218,6 +228,7 @@ pub const socket_backend = fs.SocketFs.Backend{
     .listen = sockListen,
     .accept = sockAccept,
     .getEndpoint = sockGetEndpoint,
+    .getPeerCred = sockGetPeerCred,
 };
 
 /// Lock protecting the names of sockets and listeners.
@@ -465,7 +476,10 @@ fn sockConnect(desc: usize, ep: fs.SocketFs.Endpoint, nonblock: bool) fs.Error!v
 
     try listener.queue.ensureUnusedCapacity(urd.mem.bin, 1);
     connectPair(sock, server) catch return fs.Error.OutOfMemory;
+    sock.peer_cred = listener.cred;
+    server.peer_cred = currentCred();
     listener.queue.appendAssumeCapacity(server);
+
     listener.cv.broadcast();
     listener.ev.wakeAll();
 }
@@ -516,11 +530,15 @@ fn sockListen(desc: usize, qlen: u32) fs.Error!void {
         return fs.Error.InvalidArgument;
     }
 
-    // Only the length of the queue is updated if already listening.
+    const cred = currentCred();
+    sock.peer_cred = cred;
+
+    // If already listening, update the queue length and credential.
     if (sock.listener) |ls| {
         ls.lock.lock();
         defer ls.lock.unlock();
         ls.qlen = len;
+        ls.cred = cred;
         return;
     }
 
@@ -531,6 +549,7 @@ fn sockListen(desc: usize, qlen: u32) fs.Error!void {
         .qlen = len,
         .inode = node.dentry.getInode(),
         .name = sock.name,
+        .cred = cred,
     };
     listeners.append(ls);
     sock.listener = ls;
@@ -590,6 +609,26 @@ fn sockGetEndpoint(desc: usize, host: fs.SocketFs.Host) fs.Error!fs.SocketFs.End
     }
 }
 
+/// Get the credential of the peer of a UNIX socket.
+fn sockGetPeerCred(desc: usize) PeerCred {
+    return Socket.from(desc).peer_cred;
+}
+
+// =============================================================
+// Helpers
+// =============================================================
+
+/// Get the credential of the current process.
+fn currentCred() PeerCred {
+    const group = urd.sched.getCurrent().group;
+    const cred = group.getCredential();
+    return .{
+        .pid = group.getTgid(),
+        .uid = cred.euid,
+        .gid = cred.egid,
+    };
+}
+
 // =============================================================
 // Imports
 // =============================================================
@@ -602,6 +641,7 @@ const RingBuffer = common.ring.RingBuffer;
 const urd = @import("urthr");
 const fs = urd.fs;
 const net = urd.net;
+const PeerCred = fs.SocketFs.PeerCred;
 const Mutex = urd.sync.Mutex;
 const CondVar = urd.sync.CondVar;
 const Event = urd.sync.Event;

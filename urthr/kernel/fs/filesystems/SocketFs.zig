@@ -49,6 +49,10 @@ pub const Backend = struct {
     accept: *const fn (desc: usize, nonblock: bool) fs.Error!usize,
     /// Get endpoint information of the socket.
     getEndpoint: *const fn (desc: usize, host: Host) fs.Error!Endpoint,
+    /// Get the credential of the connected peer.
+    ///
+    /// null if the protocol does not support it.
+    getPeerCred: ?*const fn (desc: usize) PeerCred = null,
 };
 
 /// Address of a socket endpoint.
@@ -112,6 +116,19 @@ pub const RecvResult = struct {
     len: usize,
     /// Endpoint the data was received from.
     from: Endpoint,
+};
+
+/// Credential of the peer process of a socket.
+pub const PeerCred = struct {
+    /// Process ID.
+    pid: urd.task.thread.Tgid = 0,
+    /// Effective user ID.
+    uid: u32 = std.math.maxInt(u32),
+    /// Effective group ID.
+    gid: u32 = std.math.maxInt(u32),
+
+    /// Unknown credential.
+    pub const unknown: PeerCred = .{};
 };
 
 /// Mount of this filesystem.
@@ -223,6 +240,16 @@ pub fn accept(file: *fs.File) fs.Error!*fs.File {
 pub fn getEndpoint(file: *fs.File, host: Host) fs.Error!Endpoint {
     const ctx = try ctxFromFile(file);
     return ctx.backend.getEndpoint(ctx.desc, host);
+}
+
+/// Get the credential of the peer of the given socket file.
+pub fn getPeerCred(file: *fs.File) fs.Error!PeerCred {
+    const ctx = try ctxFromFile(file);
+    if (ctx.backend.getPeerCred) |getter| {
+        return getter(ctx.desc);
+    } else {
+        return fs.Error.Unsupported;
+    }
 }
 
 /// Send data via the given socket file, optionally to an explicit destination.

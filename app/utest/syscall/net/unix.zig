@@ -457,9 +457,86 @@ test "blocking connect to a full backlog is woken up by an accept" {
     try utest.expectWaitChild(@intCast(pid), 0);
 }
 
+test "SO_PEERCRED of a socketpair reports the creating process" {
+    var fds: [2]i32 = undefined;
+    try utest.expectSuccess(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM, 0, &fds));
+    defer for (fds) |fd| {
+        _ = linux.close(fd);
+    };
+
+    const expected = getMyCred();
+    for (fds) |fd| try testing.expectEqual(
+        expected,
+        try getPeerCred(fd),
+    );
+}
+
+test "SO_PEERCRED reports the listener to the client and the client to the server" {
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
+
+    const srv = try newListener(mnt ++ "/s1", 4, false);
+    defer _ = linux.close(srv);
+
+    // Allow unprivileged child to connect.
+    try utest.expectSuccess(linux.chmod(mnt ++ "/s1", 0o777));
+    const listener_cred = getMyCred();
+
+    // Connect from unprivileged child.
+    const pid = linux.fork();
+    try utest.expectSuccess(pid);
+    if (pid == 0) {
+        _ = linux.setgid(1001);
+        _ = linux.setuid(1000);
+
+        const cli = newSocket(false) catch {
+            linux.exit(1);
+        };
+        if (linux.errno(connectRaw(cli, mnt ++ "/s1")) != .SUCCESS) {
+            linux.exit(2);
+        }
+        const cred = getPeerCred(cli) catch {
+            linux.exit(3);
+        };
+        if (!std.meta.eql(cred, listener_cred)) {
+            linux.exit(4);
+        }
+        linux.exit(0);
+    }
+
+    // Credential is still available after the client exits.
+    try utest.expectWaitChild(@intCast(pid), 0);
+
+    const conn = try accept(srv);
+    defer _ = linux.close(conn);
+    try testing.expectEqual(Ucred{
+        .pid = @intCast(pid),
+        .uid = 1000,
+        .gid = 1001,
+    }, try getPeerCred(conn));
+}
+
+test "SO_PEERCRED of an unconnected socket reports no peer" {
+    const fd = try newSocket(false);
+    defer _ = linux.close(fd);
+
+    const none = std.math.maxInt(u32);
+    try testing.expectEqual(Ucred{
+        .pid = 0,
+        .uid = none,
+        .gid = none,
+    }, try getPeerCred(fd));
+}
+
 // =============================================================
 // Helpers
 // =============================================================
+
+const Ucred = extern struct {
+    pid: i32,
+    uid: u32,
+    gid: u32,
+};
 
 /// Create an unconnected UNIX stream socket.
 fn newSocket(nonblocking: bool) !i32 {
@@ -529,6 +606,30 @@ fn expectName(getter: anytype, fd: i32, path: ?[]const u8) !void {
     } else {
         try testing.expectEqual(@sizeOf(linux.sa_family_t), len);
     }
+}
+
+/// Get the current process's credentials.
+fn getMyCred() Ucred {
+    return .{
+        .pid = linux.getpid(),
+        .uid = linux.geteuid(),
+        .gid = linux.getegid(),
+    };
+}
+
+/// Get a peer's credentials.
+fn getPeerCred(fd: i32) !Ucred {
+    var cred: Ucred = undefined;
+    var len: linux.socklen_t = @sizeOf(Ucred);
+    try utest.expectSuccess(linux.getsockopt(
+        fd,
+        linux.SOL.SOCKET,
+        linux.SO.PEERCRED,
+        std.mem.asBytes(&cred),
+        &len,
+    ));
+    try testing.expectEqual(@sizeOf(Ucred), len);
+    return cred;
 }
 
 /// Thin wrapper for umask syscall.
