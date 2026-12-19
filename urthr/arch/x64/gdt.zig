@@ -150,7 +150,7 @@ const early = struct {
 };
 
 /// Number of dedicated interrupt stacks provided per CPU.
-const num_ists = 2;
+const num_ists = 1;
 
 /// Size in bytes of interrupt stack.
 const istack_size = 2 * (4 * units.kib);

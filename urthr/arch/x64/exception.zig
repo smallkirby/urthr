@@ -68,9 +68,6 @@ pub fn initLocal() void {
         // Use the dedicated interrupt stack for the double fault handler
         // so that a stack overflow does not turn into a triple fault.
         idt.setIst(@backingInt(Exception.df), 1);
-
-        // Use a separate dedicated interrupt stack for the page fault handler.
-        idt.setIst(@backingInt(Exception.pf), 2);
     }
 
     idt.load();
