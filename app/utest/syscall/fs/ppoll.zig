@@ -46,7 +46,7 @@ test "ignores negative fds" {
 }
 
 test "with too many fds fails with EINVAL" {
-    var fds: [9]linux.pollfd = undefined;
+    var fds: [65]linux.pollfd = undefined;
     for (&fds) |*pfd| pfd.* = .{
         .fd = -1,
         .events = 0,

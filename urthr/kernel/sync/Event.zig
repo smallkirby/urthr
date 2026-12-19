@@ -41,7 +41,7 @@ pub fn wait(self: *Self, deadline_ns: ?u64, comptime mode: sched.BlockMode) Resu
 }
 
 /// Maximum number of events `waitAny()` can wait on at once.
-pub const max_multiwait = 8;
+pub const max_multiwait = 65;
 
 /// Block until any of the given events is signaled or the deadline expires.
 ///
