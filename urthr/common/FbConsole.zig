@@ -34,6 +34,8 @@ const CsiParser = struct {
     cur: u16 = 0,
     /// Whether the sequence has a `?` DEC private mode prefix.
     private: bool = false,
+    /// Character set slot currently targeted by `ESC (` or `ESC )`.
+    slot: u1 = 0,
 
     /// Append the currently accumulated parameter.
     fn commitParam(self: *CsiParser) void {
@@ -65,10 +67,10 @@ fg: u32,
 bg: u32,
 /// Whether bold output is active.
 bold: bool,
-/// Currently selected character set.
-///
-/// TODO: support G0 default and G1 alternate fonts.
-charset: Charset,
+/// Character sets G0 and G1.
+charsets: [2]Charset,
+/// Index of the character set in use.
+charset: usize,
 /// Whether the cursor is currently rendered on screen.
 cursor_shown: bool,
 
@@ -89,7 +91,8 @@ pub fn init(fb: Framebuffer) Self {
         .fg = pack(fb.format, 0xFF, 0xFF, 0xFF),
         .bg = pack(fb.format, 0x00, 0x00, 0x00),
         .bold = false,
-        .charset = .ascii,
+        .charsets = @splat(.ascii),
+        .charset = 0,
         .cursor_shown = false,
 
         .csi = .{},
@@ -152,7 +155,7 @@ fn putcRaw(self: *Self, c: u8) void {
         .esc => self.putcEsc(c),
         .csi => self.putcCsi(c),
         .charset => {
-            self.charset = .from(c);
+            self.charsets[self.csi.slot] = .from(c);
             self.csi.state = .normal;
         },
         .osc => switch (c) {
@@ -185,8 +188,10 @@ fn putcNormal(self: *Self, c: u8) void {
             if (self.col > 0) self.col -= 1;
         },
         '\t' => self.tab(),
+        0x0E => self.charset = 1,
+        0x0F => self.charset = 0,
         else => {
-            self.drawGlyph(self.col, self.row, self.charset.map(c));
+            self.drawGlyph(self.col, self.row, self.charsets[self.charset].map(c));
             self.advance();
         },
     }
@@ -203,7 +208,10 @@ fn putcEsc(self: *Self, c: u8) void {
             self.csi.private = false;
         },
         // Charset
-        '(', ')' => self.csi.state = .charset,
+        '(', ')' => {
+            self.csi.state = .charset;
+            self.csi.slot = @intFromBool(c == ')');
+        },
         // OSC
         ']' => self.csi.state = .osc,
         // Reverse index
