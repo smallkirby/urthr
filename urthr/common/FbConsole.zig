@@ -192,14 +192,18 @@ fn putcNormal(self: *Self, c: u8) void {
             self.col = 0;
         },
         0x08 => {
-            if (self.col > 0) self.col -= 1;
+            self.col = self.cursorCol() -| 1;
         },
         '\t' => self.tab(),
         0x0E => self.charset = 1,
         0x0F => self.charset = 0,
         else => {
+            if (self.col == self.cols) {
+                self.col = 0;
+                self.advanceRow();
+            }
             self.drawGlyph(self.col, self.row, self.charsets[self.charset].map(c));
-            self.advance();
+            self.col += 1; // wrapping is deferred until the next character.
         },
     }
 }
@@ -391,9 +395,9 @@ fn resetColors(self: *Self) void {
 fn eraseInLine(self: *Self, mode: u16) void {
     switch (mode) {
         // Cursor to end of line.
-        0 => self.clearRowRange(self.row, self.col, self.cols),
+        0 => self.clearRowRange(self.row, self.cursorCol(), self.cols),
         // Start to cursor.
-        1 => self.clearRowRange(self.row, 0, self.col + 1),
+        1 => self.clearRowRange(self.row, 0, self.cursorCol() + 1),
         // Entire line.
         2 => self.clearRowRange(self.row, 0, self.cols),
         else => {},
@@ -405,7 +409,7 @@ fn eraseInDisplay(self: *Self, mode: u16) void {
     switch (mode) {
         // Cursor to end of screen.
         0 => {
-            self.clearRowRange(self.row, self.col, self.cols);
+            self.clearRowRange(self.row, self.cursorCol(), self.cols);
             var r = self.row + 1;
             while (r < self.rows) : (r += 1) self.clearRow(r);
         },
@@ -413,7 +417,7 @@ fn eraseInDisplay(self: *Self, mode: u16) void {
         1 => {
             var r: u32 = 0;
             while (r < self.row) : (r += 1) self.clearRow(r);
-            self.clearRowRange(self.row, 0, self.col + 1);
+            self.clearRowRange(self.row, 0, self.cursorCol() + 1);
         },
         // Entire screen.
         2, 3 => self.clear(),
@@ -493,7 +497,7 @@ fn setCursorVisible(self: *Self, visible: bool) void {
 /// XOR-invert the pixel cell at the current cursor position.
 fn xorCursorCell(self: *Self) void {
     const stride = self.fb.pitch / self.fb.format.bytesPerPixel();
-    const x0 = self.col * font.glyph_width;
+    const x0 = self.cursorCol() * font.glyph_width;
     const y0 = self.origin + self.row * font.glyph_height;
 
     for (0..font.glyph_height) |dy| {
@@ -504,13 +508,11 @@ fn xorCursorCell(self: *Self) void {
     }
 }
 
-/// Advance the cursor position by one character, scrolling if necessary.
-fn advance(self: *Self) void {
-    self.col += 1;
-    if (self.col >= self.cols) {
-        self.col = 0;
-        self.advanceRow();
-    }
+/// Column where the cursor is on the screen.
+///
+/// Wraps to the last column when cursor position exceeds the screen width.
+fn cursorCol(self: *const Self) u32 {
+    return @min(self.col, self.cols - 1);
 }
 
 /// Move the cursor to the next text row, scrolling if necessary.
