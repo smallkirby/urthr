@@ -59,6 +59,10 @@ const SavedCursor = struct {
     bg: u32,
     /// Whether bold output is active.
     bold: bool,
+    /// Whether foreground and background colors are swapped.
+    reverse: bool,
+    /// Whether underline is active.
+    underline: bool,
     /// Character sets G0 and G1.
     charsets: [2]Charset,
     /// Index of the character set in use.
@@ -100,6 +104,10 @@ fg: u32,
 bg: u32,
 /// Whether bold output is active.
 bold: bool,
+/// Whether foreground and background colors are swapped.
+reverse: bool,
+/// Whether underline is active.
+underline: bool,
 /// Character sets G0 and G1.
 charsets: [2]Charset,
 /// Index of the character set in use.
@@ -130,6 +138,8 @@ pub fn init(fb: Framebuffer) Self {
         .fg = pack(fb.format, 0xFF, 0xFF, 0xFF),
         .bg = pack(fb.format, 0x00, 0x00, 0x00),
         .bold = false,
+        .reverse = false,
+        .underline = false,
         .charsets = @splat(.ascii),
         .charset = 0,
         .cursor_shown = false,
@@ -382,6 +392,8 @@ fn saveCursor(self: *Self) void {
         .fg = self.fg,
         .bg = self.bg,
         .bold = self.bold,
+        .reverse = self.reverse,
+        .underline = self.underline,
         .charsets = self.charsets,
         .charset = self.charset,
     };
@@ -394,6 +406,8 @@ fn restoreCursor(self: *Self) void {
     self.fg = self.saved.fg;
     self.bg = self.saved.bg;
     self.bold = self.saved.bold;
+    self.reverse = self.saved.reverse;
+    self.underline = self.saved.underline;
     self.charsets = self.saved.charsets;
     self.charset = self.saved.charset;
 }
@@ -458,7 +472,11 @@ fn applySgr(self: *Self) void {
         switch (p) {
             0 => self.resetColors(),
             1 => self.bold = true,
+            4 => self.underline = true,
+            7 => self.reverse = true,
             22 => self.bold = false,
+            24 => self.underline = false,
+            27 => self.reverse = false,
             30...37 => self.fg = self.ansiColor(@intCast(p - 30), self.bold),
             39 => self.fg = pack(self.fb.format, 0xFF, 0xFF, 0xFF),
             40...47 => self.bg = self.ansiColor(@intCast(p - 40), false),
@@ -479,6 +497,8 @@ fn ansiColor(self: *Self, idx: u3, bright: bool) u32 {
 /// Reset colors and attributes to initial state.
 fn resetColors(self: *Self) void {
     self.bold = false;
+    self.reverse = false;
+    self.underline = false;
     self.fg = pack(self.fb.format, 0xFF, 0xFF, 0xFF);
     self.bg = pack(self.fb.format, 0x00, 0x00, 0x00);
 }
@@ -566,11 +586,15 @@ fn drawGlyph(self: *Self, col: u32, row: u32, ch: u8) void {
     const x0 = col * font.glyph_width;
     const y0 = self.origin + row * font.glyph_height;
     const stride = self.fb.pitch / self.fb.format.bytesPerPixel();
+    const fg = if (self.reverse) self.bg else self.fg;
+    const bg = if (self.reverse) self.fg else self.bg;
 
     for (glyph, 0..) |row_bytes, dy| {
+        const underline = self.underline and dy == font.glyph_height - 1;
+
         var mask: u8 = 0x80;
         for (0..font.glyph_width) |dx| {
-            const color = if (row_bytes[0] & mask != 0) self.fg else self.bg;
+            const color = if (underline or row_bytes[0] & mask != 0) fg else bg;
             self.storePixel((y0 + dy) * stride + (x0 + dx), color);
             mask >>= 1;
         }
