@@ -114,8 +114,17 @@ fn sleepRelative(duration_ns: u64, rmtp: ?*Timespec) ReturnType {
 /// Returns the time in nanoseconds left.
 fn sleep(duration_us: u64) u64 {
     const end_ns = urd.time.getMonotonic() +| duration_us * std.time.ns_per_us;
-    urd.time.sleepUs(duration_us, .interruptible);
-    return end_ns -| urd.time.getMonotonic();
+    while (true) {
+        urd.task.signal.stopPoint();
+
+        const left_ns = end_ns -| urd.time.getMonotonic();
+        const interrupted = urd.task.signal.shouldInterrupt(sched.getCurrent());
+        if (left_ns == 0 or interrupted) {
+            return left_ns;
+        }
+        const left_duration = std.math.divCeil(u64, left_ns, std.time.ns_per_us) catch unreachable;
+        urd.time.sleepUs(left_duration, .interruptible);
+    }
 }
 
 /// syscall: setitimer

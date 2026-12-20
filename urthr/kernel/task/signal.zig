@@ -78,6 +78,8 @@ pub const Action = struct {
     /// SA_* flags.
     flags: u32 = 0,
 
+    /// SA_NOCLDSTOP: do not receive notification when child processes stop or resume.
+    const flag_sa_nocldstop: u32 = 0x0000_0001;
     /// SA_RESTART: restart the interrupted system call after the handler returns.
     const flag_sa_restart: u32 = 0x1000_0000;
 
@@ -184,15 +186,17 @@ pub fn deliver(ctx: *Context) void {
         return;
     }
 
-    // Cooperative thread-group termination checkpoint.
-    if (th.group.dyingStatus()) |status| {
-        task.exit(status);
-    }
-
     var restart = th.sigstate.restart;
     th.sigstate.restart = null;
 
     while (true) {
+        // Cooperative stop checkpoint.
+        waitForResume();
+        // Cooperative thread-group termination checkpoint.
+        if (th.group.dyingStatus()) |status| {
+            task.exit(status);
+        }
+
         const deliverable = th.sigstate.pending & ~th.sigstate.blocked;
         if (deliverable == 0) break;
 
@@ -200,13 +204,19 @@ pub fn deliver(ctx: *Context) void {
         const signo: Signal = @fromBackingInt(@intCast(bit + 1));
         const action = th.sigstate.handlers.actions[bit];
 
-        // Clear pending bit.
-        th.sigstate.pending &= ~(@as(Mask, 1) << bit);
-
         // Restore the saved mask.
         if (th.sigstate.saved_mask) |orig| {
             th.sigstate.blocked = orig;
             th.sigstate.saved_mask = null;
+        }
+
+        // Clear pending bit.
+        const stops =
+            action.handler == Action.sig_default and
+            getDefaultHandler(signo) == &defaultStop and
+            !isIgnored(th, signo);
+        if (!stops) {
+            th.sigstate.pending &= ~(@as(Mask, 1) << bit);
         }
 
         // Ignore if the handler has no effect.
@@ -247,6 +257,42 @@ pub fn deliver(ctx: *Context) void {
     // Restart if no handler has been invoked.
     if (restart) |syscall| {
         rewindSyscall(ctx, syscall);
+    }
+}
+
+/// Stop here if requested to stop.
+///
+/// Called by a blocking system call.
+///
+/// This function first checks for pending stop signals and consume it before blocked.
+pub fn stopPoint() void {
+    const th = sched.getCurrent();
+
+    // Consume pending stop signals so that resumed process is not interrupted.
+    var deliverable = th.sigstate.pending & ~th.sigstate.blocked;
+    while (deliverable != 0) : (deliverable &= deliverable - 1) {
+        const bit: u6 = @intCast(@ctz(deliverable));
+        const signo: Signal = @fromBackingInt(@intCast(@as(SigInt, bit) + 1));
+
+        const action = th.sigstate.handlers.actions[bit];
+        if (action.handler == Action.sig_default and
+            getDefaultHandler(signo) == &defaultStop and
+            !isIgnored(th, signo))
+        {
+            defaultStop(signo);
+        }
+    }
+
+    // Wait for resume if stopped.
+    waitForResume();
+}
+
+/// Block while the thread group of the current thread is stopped.
+fn waitForResume() void {
+    const group = sched.getCurrent().group;
+    group.waitWhileStopped();
+    if (group.takeResumeNotice()) {
+        task.notifyJobChange(group);
     }
 }
 
@@ -388,8 +434,8 @@ pub fn sigreturn() void {
 
 /// Check if the thread has a reason to be interrupted.
 pub fn shouldInterrupt(th: *const Thread) bool {
-    // If thread group is exiting, the thread should be interrupted.
-    if (th.group.dyingStatus() != null) {
+    // If thread group is exiting or stopping, the thread should be interrupted.
+    if (th.group.dyingStatus() != null or th.group.isStopped()) {
         return true;
     }
 
@@ -423,6 +469,16 @@ pub fn push(signo: Signal) void {
     pushTo(sched.getCurrent(), signo);
 }
 
+/// Push SIGCHLD to the parent thread reporting that a child has stopped or resumed.
+///
+/// NOP if the parent has set SA_NOCLDSTOP.
+pub fn pushChildStopped(parent: *Thread) void {
+    const action = parent.sigstate.handlers.actions[@backingInt(Signal.child) - 1];
+    if (action.flags & Action.flag_sa_nocldstop == 0) {
+        pushTo(parent, .child);
+    }
+}
+
 /// Push a pending signal to the given thread.
 pub fn pushTo(th: *Thread, signo: Signal) void {
     const bit: u6 = @intCast(@backingInt(signo) - 1);
@@ -431,8 +487,22 @@ pub fn pushTo(th: *Thread, signo: Signal) void {
     const ie = waiters_lock.lockDisableIrq();
     defer waiters_lock.unlockRestoreIrq(ie);
 
+    // Stop signals and SIGCONT cancel each other.
+    switch (signo) {
+        .cont => th.group.discardPending(maskof(&.{ .stop, .tstp, .ttin, .ttou })),
+        .stop, .tstp, .ttin, .ttou => th.group.discardPending(maskof(&.{.cont})),
+        else => {},
+    }
+
     // Set the pending bit for the signal.
     th.sigstate.pending |= bitmask;
+
+    // Resume a stopped group.
+    switch (signo) {
+        .cont => th.group.cont(true),
+        .kill => th.group.cont(false), // SIGKILL must be sent immediately
+        else => {},
+    }
 
     // Wake any thread blocked in the list waiting for this signal.
     var it = waiters.iter();
@@ -444,6 +514,15 @@ pub fn pushTo(th: *Thread, signo: Signal) void {
 
     // Interrupt the thread if it's interruptible blocked.
     sched.interrupt(th);
+}
+
+/// Get the mask containing the given signals.
+inline fn maskof(comptime signos: []const Signal) Mask {
+    comptime var mask: Mask = 0;
+    inline for (signos) |signo| {
+        mask |= @as(Mask, 1) << @intCast(@backingInt(signo) - 1);
+    }
+    return mask;
 }
 
 /// Thread descriptor blocked to wait for one of the signals.
@@ -521,9 +600,16 @@ pub fn blocksFor(mask: Mask, deadline_ns: ?u64) Event.Error!?SigInt {
 
 /// Block the current thread until there is a signal to handle.
 ///
+/// If this thread is stopped, waits until it is resumed.
+///
 /// The signal is left pending.
 pub fn suspendCurrent() void {
-    while (!shouldInterrupt(sched.getCurrent())) {
+    while (true) {
+        // Cooperative stop checkpoint.
+        stopPoint();
+        // If interrupted, return.
+        if (shouldInterrupt(sched.getCurrent())) break;
+
         sched.blockCurrent(null, .interruptible);
     }
 }
@@ -1227,7 +1313,8 @@ fn generateTrampoline() Trampoline {
 /// Get a default handler for the given signal number.
 fn getDefaultHandler(signo: Signal) *const fn (Signal) void {
     return switch (signo) {
-        .child, .winch => defaultIgnore,
+        .child, .cont, .winch => defaultIgnore,
+        .stop, .tstp, .ttin, .ttou => defaultStop,
         else => defaultAbort,
     };
 }
@@ -1235,6 +1322,15 @@ fn getDefaultHandler(signo: Signal) *const fn (Signal) void {
 /// Default signal handler to abort.
 fn defaultAbort(signo: Signal) void {
     task.exitGroup(.{ .signal = signo });
+}
+
+/// Default signal handler to stop.
+fn defaultStop(signo: Signal) void {
+    const th = sched.getCurrent();
+    const group = th.group;
+    if (group.stop(th, signo)) {
+        task.notifyJobChange(group);
+    }
 }
 
 /// Default signal handler that does nothing.

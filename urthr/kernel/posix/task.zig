@@ -10,18 +10,23 @@ pub fn sysExitGroup(code: i32) ReturnType {
 
 /// syscall: wait4
 pub fn sysWait4(pid: i32, wstatus: ?*i32, options: WaitOptions, rusage: usize) ReturnType {
-    const result = task.waitChild(
-        pid,
-        options.nohang,
-    ) catch |err| switch (err) {
+    const result = task.waitChild(pid, .{
+        .nowait = options.nohang,
+        .stopped = options.untraced,
+        .continued = options.continued,
+    }) catch |err| switch (err) {
         error.NoChild => return .err(.child),
         error.Interrupted => return .err(.restartsys),
     } orelse return .success(0);
 
     if (wstatus) |ws| {
-        const status: i32 = switch (result.exit_status) {
-            .code => |c| (c & 0xFF) << 8,
-            .signal => |s| @intCast(@backingInt(s) & 0x7F),
+        const status: i32 = switch (result.status) {
+            .exited => |e| switch (e) {
+                .code => |c| (c & 0xFF) << 8,
+                .signal => |s| @intCast(@backingInt(s) & 0x7F),
+            },
+            .stopped => |s| @intCast((@backingInt(s) << 8) | 0x7F),
+            .continued => 0xFFFF,
         };
         urd.uaccess.putUser(
             i32,
@@ -44,10 +49,14 @@ pub fn sysWait4(pid: i32, wstatus: ?*i32, options: WaitOptions, rusage: usize) R
 const WaitOptions = packed struct(u32) {
     /// Dont't block waiting.
     nohang: bool,
-    /// Report status of children.
+    /// Report stopped children.
     untraced: bool,
     /// Reserved.
-    _2: u30 = 0,
+    _2: u1 = 0,
+    /// Report continued children.
+    continued: bool,
+    /// Reserved.
+    _4: u28 = 0,
 };
 
 /// syscall: getrusage

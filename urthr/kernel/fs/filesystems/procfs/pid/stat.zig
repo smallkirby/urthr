@@ -15,7 +15,7 @@ fn generate(tgid: ?Tgid, writer: *Writer) Writer.Error!void {
 
     // pid, comm, state, ppid, pgrp, session
     try writer.print("{d} ({s}) {c} {d} {d} {d} ", .{
-        pid,       comm,      stateChar(stat.state),
+        pid,       comm,      stateChar(stat.state, stat.stopped),
         stat.ppid, stat.pgid, stat.sid,
     });
 
@@ -99,7 +99,8 @@ fn generate(tgid: ?Tgid, writer: *Writer) Writer.Error!void {
 }
 
 /// Get the state character of the thread state.
-fn stateChar(state: urd.task.thread.State) u8 {
+fn stateChar(state: urd.task.thread.State, stopped: bool) u8 {
+    if (stopped) return 'T';
     return switch (state) {
         .running => 'R',
         .blocked => 'D',

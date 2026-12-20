@@ -11,6 +11,15 @@ children: thread.ChildrenList = .{},
 /// Condition variable any thread in this group blocks on to wait for the child to exit.
 child_exit_cv: CondVar = .{},
 
+/// Signal that stopped this group, or null if it is not stopped.
+_stop_signal: ?Signal = null,
+/// Job control state change not yet reported to the parent.
+_wait_report: ?JobChange = null,
+/// Whether the parent has not yet been notified of the child's resume.
+_pending_signal_resume: bool = false,
+/// Condition variable stopped members sleep on.
+_resume_cv: CondVar = .{},
+
 /// Reference count.
 ///
 /// The group is freed when it drops to zero.
@@ -62,6 +71,14 @@ pub const MemberList = typing.InlineDoublyLinkedList(Thread, "tg_sibling");
 
 /// Tree of processes keyed by TGID.
 pub const PTable = common.RbTree(Self, "_pt_node", cmpByTgid, cmpKeyTgid);
+
+/// Job control state change of a group.
+pub const JobChange = union(enum) {
+    /// Stopped by the signal.
+    stopped: Signal,
+    /// Resumed by signal.
+    continued,
+};
 
 /// Maximum length of the recorded command line.
 pub const cmdline_max = 512;
@@ -375,6 +392,8 @@ pub fn markDying(self: *Self, status: thread.ExitStatus) void {
     defer self._lock.unlockRestoreIrq(ie);
     self._dying = true;
     self._exit_status = status;
+    self._stop_signal = null;
+    self._resume_cv.broadcast();
 
     var it = self._members.iter();
     while (it.next()) |th| sched.interrupt(th);
@@ -383,6 +402,111 @@ pub fn markDying(self: *Self, status: thread.ExitStatus) void {
 /// Get the exit status for this group if it is marked dying.
 pub fn dyingStatus(self: *const Self) ?thread.ExitStatus {
     return if (self._dying) self._exit_status else null;
+}
+
+/// Consume the pending stop signal of the member and stop every member of this group.
+///
+/// Returns false if the signal is no longer pending,
+/// or if the group is already stopped or exiting.
+pub fn stop(self: *Self, th: *Thread, signo: Signal) bool {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    // Checked under the lock so that SIGCONT can't discard pending signals.
+    const bit = @as(signal.Mask, 1) << @intCast(@backingInt(signo) - 1);
+    if (th.sigstate.pending & bit == 0) {
+        return false;
+    }
+    th.sigstate.pending &= ~bit;
+
+    // Check if already stopped or being exiting.
+    if (self._dying or self._stop_signal != null) {
+        return false;
+    }
+
+    self._stop_signal = signo;
+    self._wait_report = .{ .stopped = signo };
+    self._pending_signal_resume = false;
+
+    var it = self._members.iter();
+    while (it.next()) |m| sched.interrupt(m);
+    return true;
+}
+
+/// Resume the stopped group.
+///
+/// Does nothing if the group is not stopped.
+///
+/// `report` indicates whether the parent should be notified of the resume.
+pub fn cont(self: *Self, report: bool) void {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    if (self._stop_signal == null) {
+        return;
+    }
+    self._stop_signal = null;
+
+    if (report) {
+        self._wait_report = .continued;
+        self._pending_signal_resume = true;
+    }
+    self._resume_cv.broadcast();
+}
+
+/// Whether the group is stopped.
+pub fn isStopped(self: *const Self) bool {
+    return self._stop_signal != null;
+}
+
+/// Block the current thread while the group is stopped.
+pub fn waitWhileStopped(self: *Self) void {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+    while (self._stop_signal != null) {
+        self._resume_cv.wait(&self._lock, .uninterruptible);
+    }
+}
+
+/// Claim the pending notification of the resume.
+///
+/// Caller is responsible for notifying the parent if this returns true.
+pub fn takeResumeNotice(self: *Self) bool {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+    defer self._pending_signal_resume = false;
+    return self._pending_signal_resume;
+}
+
+/// Consume the state change to report.
+///
+/// Returns null if there is no pending change or it is not requested.
+pub fn takeWaitReport(self: *Self, stopped: bool, continued: bool) ?JobChange {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    const report = self._wait_report orelse {
+        return null;
+    };
+    const wanted = switch (report) {
+        .stopped => stopped,
+        .continued => continued,
+    };
+    if (!wanted) {
+        return null;
+    }
+
+    self._wait_report = null;
+    return report;
+}
+
+/// Discard the pending signals of every member.
+pub fn discardPending(self: *Self, mask: signal.Mask) void {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    var it = self._members.iter();
+    while (it.next()) |th| th.sigstate.pending &= ~mask;
 }
 
 /// Get the raw timer count at which this group was created.
@@ -414,5 +538,7 @@ const sched = urd.sched;
 const SpinLock = urd.sync.SpinLock;
 const CondVar = urd.sync.CondVar;
 const thread = @import("thread.zig");
+const signal = @import("signal.zig");
+const Signal = signal.Signal;
 const Thread = thread.Thread;
 const Credential = @import("Credential.zig");

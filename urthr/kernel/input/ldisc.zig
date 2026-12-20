@@ -139,6 +139,7 @@ pub const Ldisc = struct {
 
         if (ch == self.termios.cc[cc.vintr]) return .interrupt;
         if (ch == self.termios.cc[cc.vquit]) return .quit;
+        if (ch == self.termios.cc[cc.vsusp]) return .tstp;
 
         return null;
     }
@@ -290,6 +291,7 @@ pub const Termios = switch (builtin.cpu.arch) {
             t.cc[cc.vquit] = 0x1C; // Ctrl+\
             t.cc[cc.verase] = 127; // DEL
             t.cc[cc.veof] = 4; // Ctrl+D
+            t.cc[cc.vsusp] = 0x1A; // Ctrl+Z
             t.cc[cc.vmin] = 1;
             t.cc[cc.vtime] = 0;
             return t;
@@ -325,6 +327,7 @@ pub const Termios = switch (builtin.cpu.arch) {
             t.cc[cc.vquit] = 0x1C; // Ctrl+\
             t.cc[cc.verase] = 127; // DEL
             t.cc[cc.veof] = 4; // Ctrl+D
+            t.cc[cc.vsusp] = 0x1A; // Ctrl+Z
             t.cc[cc.vmin] = 1;
             t.cc[cc.vtime] = 0;
             return t;
@@ -623,6 +626,8 @@ const cc = struct {
     const vtime = 5;
     /// Minimum number of bytes for noncanonical read.
     const vmin = 6;
+    /// Suspend character.
+    const vsusp = 10;
 };
 
 // =============================================================

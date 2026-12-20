@@ -237,8 +237,13 @@ pub fn execve(
     // Reset signal handlers.
     {
         const new_handlers = try current.sigstate.handlers.reset(allocator);
-        current.sigstate.handlers.deinit(allocator);
-        current.sigstate.handlers = new_handlers;
+        const old_handlers = current.sigstate.handlers;
+        {
+            const ie = zombie_lock.lockDisableIrq();
+            defer zombie_lock.unlockRestoreIrq(ie);
+            current.sigstate.handlers = new_handlers;
+        }
+        old_handlers.deinit(allocator);
         current.sigstate.trampoline = null;
     }
 
@@ -579,6 +584,16 @@ pub fn onSwitchedOut(prev: *Thread) void {
     }
 }
 
+/// Notify the parent that the group has stopped or resumed.
+pub fn notifyJobChange(group: *ThreadGroup) void {
+    const ie = zombie_lock.lockDisableIrq();
+    defer zombie_lock.unlockRestoreIrq(ie);
+
+    const parent = group.getLeader().parent orelse return;
+    parent.child_exit_cv.broadcast();
+    signal.pushChildStopped(parent.getLeader());
+}
+
 /// Turn the thread into a zombie thread.
 fn becomeZombie(th: *Thread) void {
     const ie = zombie_lock.lockDisableIrq();
@@ -653,6 +668,8 @@ fn adopt(new_parent: *ThreadGroup, child: *Thread) void {
 }
 
 /// Release the resources of a thread.
+///
+/// Resources that can be accessed by this or other threads must NOT be released here.
 fn releaseThread(th: *thread.Thread) void {
     // Disarm any interval timer.
     th.itimer.cancel();
@@ -663,20 +680,27 @@ fn releaseThread(th: *thread.Thread) void {
     // Leave the address space.
     // The page tables are still alive until unreferenced by a succeeding thread.
     th.vmm.leave();
-
-    // Release the signal handler table.
-    th.sigstate.handlers.deinit(mem.bin);
 }
 
 /// Colempletely shutdown the given thread, freeing all its resources.
 ///
 /// After this function, the thread struct and related resources are no longer accessible.
 pub fn shutdownThread(th: *thread.Thread) void {
+    // All resources here must be deinitialized only after thread is no longer running.
+
+    // Running thread itself uses the stack.
     if (th.stack) |kstack| mem.page.freeBytesV(kstack);
+    // Context switch uses the FPU state.
     if (th.fpu) |fpu| arch.thread.deinitFpu(fpu, mem.bin);
+    // Becoming a zombie needs the parent reference.
     if (th.parent) |p| p.deref(mem.bin);
+    // Children may access the signal handle table.
+    th.sigstate.handlers.deinit(mem.bin);
+    // Statistics may need the thread name.
     mem.bin.free(th.name);
+    // Thread group must outlive the thread.
     th.group.deref(mem.bin);
+
     mem.bin.destroy(th);
 }
 
@@ -689,20 +713,42 @@ pub fn exitGroup(status: thread.ExitStatus) noreturn {
     exit(status);
 }
 
+/// Information returned to the parent when a child state has changed.
 const WaitResult = struct {
-    /// PID of the reaped child.
+    /// PID of the child.
     pid: u32,
-    /// Raw exit status.
-    exit_status: thread.ExitStatus,
+    /// State change of the child.
+    status: Status,
     /// CPU time consumed by the reaped child.
-    cpu_times: thread.CpuTimes,
+    cpu_times: thread.CpuTimes = .{},
+
+    const Status = union(enum) {
+        /// Exited and reaped.
+        exited: thread.ExitStatus,
+        /// Stopped by the signal.
+        stopped: signal.Signal,
+        /// Resumed by SIGCONT.
+        continued,
+    };
 };
 
-/// Wait for a child thread to exit and reap it.
+/// Target state changes to wait for.
+pub const WaitFor = struct {
+    /// Return immediately if there is nothing to report.
+    nowait: bool,
+    /// Report stopped children.
+    stopped: bool,
+    /// Report resumed children.
+    continued: bool,
+};
+
+/// Wait for a child thread to change its state.
 ///
-/// Returns null when nowait is true and no matching child has exited yet.
+/// When a child exits, the child thread is reaped here.
+///
+/// Returns null when `nowait` is true and no matching child has anything to report.
 /// Returns an error when there's no child matching the given PID, or the wait is interrupted.
-pub fn waitChild(pid: i32, nowait: bool) error{ NoChild, Interrupted }!?WaitResult {
+pub fn waitChild(pid: i32, wait_for: WaitFor) error{ NoChild, Interrupted }!?WaitResult {
     const cur = sched.getCurrent();
 
     const ie = zombie_lock.lockDisableIrq();
@@ -712,8 +758,9 @@ pub fn waitChild(pid: i32, nowait: bool) error{ NoChild, Interrupted }!?WaitResu
         // Check zombie list.
         var it = zombie_list.iter();
         while (it.next()) |th| {
-            if (!matchesChild(cur, pid, th)) continue;
-
+            if (!matchesChild(cur, pid, th)) {
+                continue;
+            }
             rtt.expectEqual(.zombie, th.state);
 
             zombie_list.remove(th);
@@ -721,7 +768,7 @@ pub fn waitChild(pid: i32, nowait: bool) error{ NoChild, Interrupted }!?WaitResu
             const times = th.group.getFinalCpuTimes();
             const result: WaitResult = .{
                 .pid = th.group.getTgid(),
-                .exit_status = th.exit_status,
+                .status = .{ .exited = th.exit_status },
                 .cpu_times = times,
             };
             cur.group.accountChild(times);
@@ -731,14 +778,32 @@ pub fn waitChild(pid: i32, nowait: bool) error{ NoChild, Interrupted }!?WaitResu
         }
 
         // Check for alive matching children.
+        var found = false;
         var child_it = cur.group.children.iter();
         while (child_it.next()) |th| {
-            if (matchesChild(cur, pid, th)) break;
-        } else {
+            if (!matchesChild(cur, pid, th)) {
+                continue;
+            }
+            found = true;
+
+            const change = th.group.takeWaitReport(
+                wait_for.stopped,
+                wait_for.continued,
+            ) orelse continue;
+
+            return .{
+                .pid = th.group.getTgid(),
+                .status = switch (change) {
+                    .stopped => |s| .{ .stopped = s },
+                    .continued => .continued,
+                },
+            };
+        }
+        if (!found) {
             return error.NoChild;
         }
 
-        if (!nowait) {
+        if (!wait_for.nowait) {
             try cur.group.child_exit_cv.wait(&zombie_lock, .interruptible);
         } else {
             return null;
@@ -879,6 +944,8 @@ pub const ProcessStat = struct {
     sid: thread.Sid,
     /// State of the leader thread.
     state: thread.State,
+    /// Whether the process is stopped.
+    stopped: bool,
     /// Nice value of the leader thread.
     nice: thread.Nice,
     /// Name of the leader thread, truncated to `comm_max`.
@@ -927,6 +994,7 @@ pub fn getStatOf(tgid: thread.Tgid) ?ProcessStat {
         .pgid = process.getPgid(),
         .sid = process.getSid(),
         .state = leader.state,
+        .stopped = process.isStopped(),
         .nice = leader.nice,
         .name = name,
         .name_len = name_len,

@@ -278,6 +278,42 @@ test "Ctrl+C written to the master interrupts the foreground process" {
     try utest.expectWaitChildSignaled(child, .INT);
 }
 
+test "Ctrl+Z written to the master stops the foreground process" {
+    var pty = try Pty.open();
+    defer pty.close();
+
+    const ret = linux.fork();
+    if (ret == 0) {
+        // Make this process session leader and set the controlling terminal to the slave.
+        _ = linux.setsid();
+        _ = linux.ioctl(pty.slave, tiocsctty, 0);
+        // Receive SIGTSTP and be stopped.
+        var buf: [1]u8 = undefined;
+        _ = linux.read(pty.slave, &buf, buf.len);
+
+        // Unreachable.
+        linux.exit_group(2);
+    }
+    const child: linux.pid_t = @intCast(ret);
+    try testing.expect(child > 0);
+    defer {
+        _ = linux.kill(child, .KILL);
+        var reaped: i32 = undefined;
+        _ = linux.wait4(child, &reaped, 0, null);
+    }
+
+    // Send Ctrl+Z to the master.
+    utest.sleepMs(100);
+    try writeAll(pty.master, "\x1a");
+
+    var status: i32 = undefined;
+    try testing.expectEqual(
+        @as(usize, @intCast(child)),
+        linux.wait4(child, &status, linux.W.UNTRACED, null),
+    );
+    try testing.expect(linux.W.IFSTOPPED(@bitCast(status)));
+}
+
 test "closing the master hangs up the session" {
     const pty = try Pty.open();
     defer _ = linux.close(pty.slave);
