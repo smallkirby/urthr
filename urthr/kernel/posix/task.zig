@@ -564,6 +564,32 @@ pub fn sysGetPgid(pid: i32) ReturnType {
     return .success(@intCast(cur.group.getPgid()));
 }
 
+/// syscall: getgroups
+pub fn sysGetGroups(size: i32, list: ?[*]u32) ReturnType {
+    const cred = sched.getCurrent().group.getCredential();
+
+    if (size < 0) {
+        return .err(.inval);
+    }
+    if (size == 0) {
+        return .success(@intCast(cred.ngroups));
+    }
+    if (size < cred.ngroups) {
+        return .err(.inval);
+    }
+
+    if (cred.ngroups != 0) {
+        const uaddr = list orelse return .err(.fault);
+        urd.uaccess.copySliceToUser(
+            u32,
+            uaddr,
+            cred.groups[0..cred.ngroups],
+        ) catch return .err(.fault);
+    }
+
+    return .success(@intCast(cred.ngroups));
+}
+
 /// syscall: setgroups
 pub fn sysSetGroups(size: usize, list: [*]const u32) ReturnType {
     const group = sched.getCurrent().group;

@@ -30,6 +30,7 @@ comptime {
     _ = @import("task/geteuid.zig");
     _ = @import("task/getgid.zig");
     _ = @import("task/getegid.zig");
+    _ = @import("task/getgroups.zig");
     _ = @import("task/getresuid.zig");
     _ = @import("task/getresgid.zig");
     _ = @import("task/getpgid.zig");
