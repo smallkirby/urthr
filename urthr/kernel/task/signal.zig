@@ -211,11 +211,7 @@ pub fn deliver(ctx: *Context) void {
         }
 
         // Clear pending bit.
-        const stops =
-            action.handler == Action.sig_default and
-            getDefaultHandler(signo) == &defaultStop and
-            !isIgnored(th, signo);
-        if (!stops) {
+        if (!isStopping(th, signo)) {
             th.sigstate.pending &= ~(@as(Mask, 1) << bit);
         }
 
@@ -273,12 +269,7 @@ pub fn stopPoint() void {
     while (deliverable != 0) : (deliverable &= deliverable - 1) {
         const bit: u6 = @intCast(@ctz(deliverable));
         const signo: Signal = @fromBackingInt(@intCast(@as(SigInt, bit) + 1));
-
-        const action = th.sigstate.handlers.actions[bit];
-        if (action.handler == Action.sig_default and
-            getDefaultHandler(signo) == &defaultStop and
-            !isIgnored(th, signo))
-        {
+        if (isStopping(th, signo)) {
             defaultStop(signo);
         }
     }
@@ -453,6 +444,29 @@ pub fn shouldInterrupt(th: *const Thread) bool {
     return false;
 }
 
+/// Check if the thread has a reason to return to user, aborting the current operation.
+///
+/// Stop signals are ignored since the operation can be continued after resume.
+pub fn shouldReturn(th: *const Thread) bool {
+    // If thread group is exiting, the operation should be aborted.
+    if (th.group.dyingStatus() != null) {
+        return true;
+    }
+
+    // Check if there're any pending signals.
+    var deliverable = th.sigstate.pending & ~th.sigstate.blocked;
+    while (deliverable != 0) : (deliverable &= deliverable - 1) {
+        const bit: u6 = @intCast(@ctz(deliverable));
+        const signo: Signal = @fromBackingInt(@intCast(@as(SigInt, bit) + 1));
+
+        if (!isIgnored(th, signo) and !isStopping(th, signo)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /// Whether the signal has no effect on the thread.
 fn isIgnored(th: *const Thread, signo: Signal) bool {
     const handler = th.sigstate.handlers.actions[@backingInt(signo) - 1].handler;
@@ -462,6 +476,14 @@ fn isIgnored(th: *const Thread, signo: Signal) bool {
 
     // Init is protected from the signals it doesn't handle.
     return th.group.getTgid() == 1 and !signo.isFault();
+}
+
+/// Whether the signal stops the thread group.
+fn isStopping(th: *const Thread, signo: Signal) bool {
+    const handler = th.sigstate.handlers.actions[@backingInt(signo) - 1].handler;
+    return handler == Action.sig_default and
+        getDefaultHandler(signo) == &defaultStop and
+        !isIgnored(th, signo);
 }
 
 /// Push a pending signal to the current thread.
@@ -607,8 +629,8 @@ pub fn suspendCurrent() void {
     while (true) {
         // Cooperative stop checkpoint.
         stopPoint();
-        // If interrupted, return.
-        if (shouldInterrupt(sched.getCurrent())) break;
+        // If there is a signal to handle, return.
+        if (shouldReturn(sched.getCurrent())) break;
 
         sched.blockCurrent(null, .interruptible);
     }

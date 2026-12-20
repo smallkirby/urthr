@@ -118,7 +118,7 @@ fn sleep(duration_us: u64) u64 {
         urd.task.signal.stopPoint();
 
         const left_ns = end_ns -| urd.time.getMonotonic();
-        const interrupted = urd.task.signal.shouldInterrupt(sched.getCurrent());
+        const interrupted = urd.task.signal.shouldReturn(sched.getCurrent());
         if (left_ns == 0 or interrupted) {
             return left_ns;
         }
