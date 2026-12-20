@@ -39,6 +39,8 @@ const CsiKey = union(enum) {
     letter: u8,
     /// Key identified by the parameter bytes. Final byte is "~".
     tilde: u8,
+    /// Key identified by the parameter bytes, or by the final byte when modified.
+    mixed: struct { number: u8, letter: u8 },
 
     /// Get a CSI representation of the key.
     fn from(key: Key) ?CsiKey {
@@ -47,10 +49,10 @@ const CsiKey = union(enum) {
             .down => .{ .letter = 'B' },
             .right => .{ .letter = 'C' },
             .left => .{ .letter = 'D' },
-            .home => .{ .letter = 'H' },
-            .end => .{ .letter = 'F' },
+            .home => .{ .mixed = .{ .number = 1, .letter = 'H' } },
             .insert => .{ .tilde = 2 },
             .delete => .{ .tilde = 3 },
+            .end => .{ .mixed = .{ .number = 4, .letter = 'F' } },
             .pageup => .{ .tilde = 5 },
             .pagedown => .{ .tilde = 6 },
             else => null,
@@ -75,6 +77,10 @@ const CsiKey = union(enum) {
                 std.fmt.bufPrint(buf, "\x1B[{d}~", .{number})
             else
                 std.fmt.bufPrint(buf, "\x1B[{d};{d}~", .{ number, mparam }),
+            .mixed => |key| if (mparam == 1)
+                std.fmt.bufPrint(buf, "\x1B[{d}~", .{key.number})
+            else
+                std.fmt.bufPrint(buf, "\x1B[1;{d}{c}", .{ mparam, key.letter }),
         };
 
         return result catch unreachable;

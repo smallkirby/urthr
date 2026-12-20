@@ -18,8 +18,12 @@ const CsiParser = struct {
         csi,
         /// Just encountered `ESC (` or `ESC )` and waiting for the charset.
         charset,
-        /// Inside an OSC string.
-        osc,
+        /// Just encountered `ESC ]`.
+        osc_start,
+        /// Inside a palette definition of the Linux console.
+        osc_palette,
+        /// Inside an other OSC string.
+        osc_string,
         /// Encountered ESC inside an OSC string.
         osc_esc,
     };
@@ -36,6 +40,8 @@ const CsiParser = struct {
     private: bool = false,
     /// Character set slot currently targeted by `ESC (` or `ESC )`.
     slot: u1 = 0,
+    /// Number of remaining bytes of the OSC palette definition.
+    palette_remaining: u8 = 0,
 
     /// Append the currently accumulated parameter.
     fn commitParam(self: *CsiParser) void {
@@ -114,6 +120,10 @@ charsets: [2]Charset,
 charset: usize,
 /// Whether the cursor is currently rendered on screen.
 cursor_shown: bool,
+/// Whether the cursor is allowed to be shown.
+cursor_enabled: bool,
+/// Whether characters are inserted instead of overwriting.
+insert: bool,
 /// Saved cursor state.
 saved: SavedCursor,
 
@@ -143,6 +153,8 @@ pub fn init(fb: Framebuffer) Self {
         .charsets = @splat(.ascii),
         .charset = 0,
         .cursor_shown = false,
+        .cursor_enabled = true,
+        .insert = false,
         .saved = undefined,
 
         .csi = .{},
@@ -210,12 +222,33 @@ fn putcRaw(self: *Self, c: u8) void {
             self.charsets[self.csi.slot] = .from(c);
             self.csi.state = .normal;
         },
-        .osc => switch (c) {
+        .osc_start => switch (c) {
+            // Reset the palette (no terminator).
+            'R' => self.csi.state = .normal,
+            // `ESC ] P nrrggbb` sets a palette entry (no terminator).
+            'P' => {
+                self.csi.state = .osc_palette;
+                self.csi.palette_remaining = "nrrggbb".len;
+            },
+            // Terminator.
+            0x07 => self.csi.state = .normal,
+            // Escape.
+            0x1B => self.csi.state = .osc_esc,
+            // Inside unhandled OSC string.
+            else => self.csi.state = .osc_string,
+        },
+        .osc_palette => {
+            self.csi.palette_remaining -= 1;
+            if (self.csi.palette_remaining == 0) {
+                self.csi.state = .normal; // TODO: not handled
+            }
+        },
+        .osc_string => switch (c) {
             0x07 => self.csi.state = .normal,
             0x1B => self.csi.state = .osc_esc,
             else => {}, // TODO: not handled
         },
-        .osc_esc => self.csi.state = if (c == '\\') .normal else .osc,
+        .osc_esc => self.csi.state = if (c == '\\') .normal else .osc_string,
     }
 }
 
@@ -253,6 +286,9 @@ fn putcNormal(self: *Self, c: u8) void {
                 self.col = 0;
                 self.advanceRow();
             }
+            if (self.insert) {
+                self.insertChars(1);
+            }
             self.drawGlyph(self.col, self.row, self.charsets[self.charset].map(c));
             self.col += 1; // wrapping is deferred until the next character.
         },
@@ -275,7 +311,12 @@ fn putcEsc(self: *Self, c: u8) void {
             self.csi.slot = @intFromBool(c == ')');
         },
         // OSC
-        ']' => self.csi.state = .osc,
+        ']' => self.csi.state = .osc_start,
+        // Reset to the initial state.
+        'c' => {
+            self.reset();
+            self.csi.state = .normal;
+        },
         // Reverse index
         'M' => {
             self.reverseIndex();
@@ -333,7 +374,11 @@ fn putcCsi(self: *Self, c: u8) void {
         ';' => self.csi.commitParam(),
         else => {
             self.csi.commitParam();
-            if (!self.csi.private) self.handleCsi(c);
+            if (self.csi.private) {
+                self.handlePrivateCsi(c);
+            } else {
+                self.handleCsi(c);
+            }
             self.csi.state = .normal;
         },
     }
@@ -358,8 +403,79 @@ fn handleCsi(self: *Self, final: u8) void {
         'G' => self.setCursor(@intCast(self.row + 1), @max(param0, 1)),
         'd' => self.setCursor(@max(param0, 1), @intCast(self.col + 1)),
         'r' => self.setScrollRegion(param0, param1),
+        'L' => self.insertLines(@max(param0, 1)),
+        'M' => self.deleteLines(@max(param0, 1)),
+        '@' => self.insertChars(@max(param0, 1)),
+        'P' => self.deleteChars(@max(param0, 1)),
+        'X' => self.eraseChars(@max(param0, 1)),
+        'h', 'l' => if (param0 == 4) {
+            self.insert = final == 'h';
+        },
         else => {},
     }
+}
+
+/// Dispatch a CSI sequence having the `?` prefix.
+fn handlePrivateCsi(self: *Self, final: u8) void {
+    const param0: u16 = if (self.csi.nparams > 0) self.csi.params[0] else 0;
+    switch (final) {
+        'h', 'l' => if (param0 == 25) {
+            self.cursor_enabled = final == 'h';
+        },
+        else => {},
+    }
+}
+
+/// Reset the terminal to the initial state and clear the screen.
+fn reset(self: *Self) void {
+    self.resetColors();
+    self.charsets = @splat(.ascii);
+    self.charset = 0;
+    self.cursor_enabled = true;
+    self.insert = false;
+    self.scregion.set(0, self.rows - 1);
+    self.setCursor(1, 1);
+    self.saveCursor();
+    self.clear();
+}
+
+/// Insert `n` blank rows at the cursor row, shifting the following rows down.
+fn insertLines(self: *Self, n: u32) void {
+    if (self.row < self.scregion.top or self.row > self.scregion.bottom) {
+        return;
+    }
+    self.scrollDown(self.row, n);
+}
+
+/// Delete `n` rows from the cursor row, shifting the following rows up.
+fn deleteLines(self: *Self, n: u32) void {
+    if (self.row < self.scregion.top or self.row > self.scregion.bottom) {
+        return;
+    }
+    self.scrollUp(self.row, n);
+}
+
+/// Insert `n` blank characters at the cursor, shifting the rest of the row right.
+fn insertChars(self: *Self, n: u32) void {
+    const col = self.cursorCol();
+    const count = @min(n, self.cols - col);
+    self.copyColumns(col + count, col, self.cols - (col + count));
+    self.clearRowRange(self.row, col, col + count);
+}
+
+/// Delete `n` characters at the cursor, shifting the rest of the row left.
+fn deleteChars(self: *Self, n: u32) void {
+    const col = self.cursorCol();
+    const count = @min(n, self.cols - col);
+    self.copyColumns(col, col + count, self.cols - col - count);
+    self.clearRowRange(self.row, self.cols - count, self.cols);
+}
+
+/// Erase `n` characters from the cursor without shifting.
+fn eraseChars(self: *Self, n: u32) void {
+    const col = self.cursorCol();
+    const count = @min(n, self.cols - col);
+    self.clearRowRange(self.row, col, col + count);
 }
 
 /// Move the cursor to the 1-based `(row, col)` position.
@@ -603,11 +719,11 @@ fn drawGlyph(self: *Self, col: u32, row: u32, ch: u8) void {
 
 /// Show or hide the cursor at its current position.
 fn setCursorVisible(self: *Self, visible: bool) void {
-    if (visible == self.cursor_shown) {
+    if ((visible and self.cursor_enabled) == self.cursor_shown) {
         return;
     }
     self.xorCursorCell();
-    self.cursor_shown = visible;
+    self.cursor_shown = !self.cursor_shown;
 }
 
 /// XOR-invert the pixel cell at the current cursor position.
@@ -634,7 +750,7 @@ fn cursorCol(self: *const Self) u32 {
 /// Move the cursor to the next text row, scrolling if necessary.
 fn advanceRow(self: *Self) void {
     if (self.row == self.scregion.bottom) {
-        self.scrollUp();
+        self.scrollUp(self.scregion.top, 1);
     } else {
         self.row = @min(self.row + 1, self.rows - 1);
     }
@@ -643,33 +759,41 @@ fn advanceRow(self: *Self) void {
 /// Move the cursor to the previous text row, scrolling if necessary.
 fn reverseIndex(self: *Self) void {
     if (self.row == self.scregion.top) {
-        self.scrollDown();
+        self.scrollDown(self.scregion.top, 1);
     } else {
         self.row -|= 1;
     }
 }
 
-/// Scroll the scrolling region up by one text row, clearing the new bottom row.
-fn scrollUp(self: *Self) void {
-    const top = self.scregion.top;
+/// Scroll the rows from `top` to the bottom of the scrolling region up by `n` rows.
+///
+/// New rows at the bottom are cleared.
+fn scrollUp(self: *Self, top: u32, n: u32) void {
     const bottom = self.scregion.bottom;
+    const count = @min(n, bottom - top + 1);
 
     // Hardware scrolling can only move the whole screen.
     if (self.fb.vtable.setOrigin != null and top == 0 and bottom == self.rows - 1) {
-        self.scrollOrigin();
+        for (0..count) |_| self.scrollOrigin();
     } else {
-        self.copyRows(top, top + 1, bottom - top);
-        self.clearRow(bottom);
+        self.copyRows(top, top + count, bottom - (top + count) + 1);
+        for (bottom + 1 - count..bottom + 1) |row| {
+            self.clearRow(@intCast(row));
+        }
     }
 }
 
-/// Scroll the scrolling region down by one text row, clearing the new top row.
-fn scrollDown(self: *Self) void {
-    const top = self.scregion.top;
+/// Scroll the rows from `top` to the bottom of the scrolling region down by `n` rows.
+///
+/// New rows at the `top` are cleared.
+fn scrollDown(self: *Self, top: u32, n: u32) void {
     const bottom = self.scregion.bottom;
+    const count = @min(n, bottom - top + 1);
 
-    self.copyRows(top + 1, top, bottom - top);
-    self.clearRow(top);
+    self.copyRows(top + count, top, bottom - (top + count) + 1);
+    for (top..top + count) |row| {
+        self.clearRow(@intCast(row));
+    }
 }
 
 /// Copy `count` text rows from the row `src` to the row `dst`.
@@ -683,6 +807,23 @@ fn copyRows(self: *Self, dst: u32, src: u32, count: u32) void {
         @as([*]u8, @ptrFromInt(base + dst * row_size))[0..len],
         @as([*]u8, @ptrFromInt(base + src * row_size))[0..len],
     );
+}
+
+/// Copy `count` columns of the cursor row from the column `src` to the column `dst`.
+///
+/// The ranges may overlap.
+fn copyColumns(self: *Self, dst: u32, src: u32, count: u32) void {
+    const column_size = font.glyph_width * self.fb.format.bytesPerPixel();
+    const y0 = self.origin + self.row * font.glyph_height;
+    const len = count * column_size;
+
+    for (0..font.glyph_height) |dy| {
+        const line = self.fb.base + (y0 + dy) * self.fb.pitch;
+        @memmove(
+            @as([*]u8, @ptrFromInt(line + dst * column_size))[0..len],
+            @as([*]u8, @ptrFromInt(line + src * column_size))[0..len],
+        );
+    }
 }
 
 /// Scroll the whole screen up by one text row by moving the origin.
