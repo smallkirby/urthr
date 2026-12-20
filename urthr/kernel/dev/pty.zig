@@ -292,11 +292,11 @@ fn masterIoctl(file: *fs.File, request: u64, arg: usize) fs.Error!usize {
             }
         },
 
-        // Session related requests are not allowed on the master.
+        // Session related requests are not allowed on the master,
+        // except for querying the foreground process group of the slave.
         .tiocsctty,
         .tiocnotty,
         .tiocgsid,
-        .tiocgpgrp,
         .tiocspgrp,
         => return fs.Error.Unsupported,
         // Other requests are forwarded to the terminal of the slave.
