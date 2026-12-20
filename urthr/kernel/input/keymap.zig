@@ -34,7 +34,7 @@ pub fn toChars(key: Key, mods: Modifiers) []const u8 {
         .@"8" => if (shifted) "*" else "8",
         .@"9" => if (shifted) "(" else "9",
         .@"0" => if (shifted) ")" else "0",
-        .enter => "\n",
+        .enter, .kpenter => "\r",
         .esc => &.{0x1B},
         .backspace => &.{0x7F}, // Backspace to DEL
         .tab => "\t",
