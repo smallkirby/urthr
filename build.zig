@@ -126,6 +126,12 @@ pub fn build(b: *std.Build) !void {
         "Path to an externally-built rootfs tree to merge into the boot filesystem.",
     ) orelse null;
 
+    const rootfs_type = b.option(
+        enum { fat32, ext4 },
+        "fstype",
+        "Filesystem type of the root filesystem in the disk image.",
+    ) orelse .fat32;
+
     const restart = b.option(
         bool,
         "restart",
@@ -852,7 +858,9 @@ pub fn build(b: *std.Build) !void {
         // while it does not care about other changes in the bootfs directory.
         const run = b.addSystemCommand(&.{
             "bash",
-            "scripts/create_disk.bash",
+            "scripts/create_image.bash",
+            "mbr",
+            @tagName(rootfs_type),
         });
         run.addArg(bootfs_boot_dir);
         const img = run.addOutputFileArg("bootfs.img");
@@ -930,7 +938,12 @@ pub fn build(b: *std.Build) !void {
         );
 
         // Create ESP image.
-        const run = b.addSystemCommand(&.{ "bash", "scripts/create_esp.bash" });
+        const run = b.addSystemCommand(&.{
+            "bash",
+            "scripts/create_image.bash",
+            "gpt",
+            @tagName(rootfs_type),
+        });
         run.addDirectoryArg(iu.getInstallPath(.target, .esp));
         run.addFileArg(iu.getInstallPath(.target, .root).path(b, "esp.img"));
         run.step.dependOn(&cp_remote.step);

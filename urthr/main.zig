@@ -246,7 +246,7 @@ fn initialTask() !void {
 
 /// Find the filesystem to use as the root filesystem on the given block device.
 ///
-/// Prefers a partition labeled "bootfs". Falls back to the first partition.
+/// Prefers a partition labeled "URTHR". Falls back to the first partition.
 fn findDiskFs(dev: common.block.Device) urd.fs.Error!?urd.fs.FileSystem {
     const allocator = urd.mem.bin;
     const partitions = try common.block.partitions.listPartitions(dev, allocator);
@@ -269,7 +269,7 @@ fn findDiskFs(dev: common.block.Device) urd.fs.Error!?urd.fs.FileSystem {
         };
         defer allocator.free(label);
 
-        if (std.mem.eql(u8, label, "bootfs")) {
+        if (std.mem.eql(u8, label, "URTHR")) {
             return fs;
         }
 
