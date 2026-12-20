@@ -47,6 +47,24 @@ const CsiParser = struct {
     }
 };
 
+/// Cursor state saved by DECSC and restored by DECRC.
+const SavedCursor = struct {
+    /// Cursor column in glyph units.
+    col: u32,
+    /// Cursor row in glyph units.
+    row: u32,
+    /// Foreground color.
+    fg: u32,
+    /// Background color.
+    bg: u32,
+    /// Whether bold output is active.
+    bold: bool,
+    /// Character sets G0 and G1.
+    charsets: [2]Charset,
+    /// Index of the character set in use.
+    charset: usize,
+};
+
 /// Framebuffer to render on.
 fb: Framebuffer,
 /// Index of the line of the buffer shown at the top of the screen.
@@ -73,6 +91,8 @@ charsets: [2]Charset,
 charset: usize,
 /// Whether the cursor is currently rendered on screen.
 cursor_shown: bool,
+/// Saved cursor state.
+saved: SavedCursor,
 
 /// ANSI/VT100 escape sequence parser state.
 csi: CsiParser,
@@ -94,9 +114,11 @@ pub fn init(fb: Framebuffer) Self {
         .charsets = @splat(.ascii),
         .charset = 0,
         .cursor_shown = false,
+        .saved = undefined,
 
         .csi = .{},
     };
+    self.saveCursor();
 
     // Clear the whole buffer.
     self.fillLines(0, self.getBufferHeight());
@@ -230,6 +252,16 @@ fn putcEsc(self: *Self, c: u8) void {
             if (self.row > 0) self.row -= 1;
             self.csi.state = .normal;
         },
+        // DECSC
+        '7' => {
+            self.saveCursor();
+            self.csi.state = .normal;
+        },
+        // DECRC
+        '8' => {
+            self.restoreCursor();
+            self.csi.state = .normal;
+        },
         else => self.csi.state = .normal,
     }
 }
@@ -319,6 +351,30 @@ fn moveCursor(self: *Self, dcol: i32, drow: i32) void {
     );
     self.col = @intCast(col);
     self.row = @intCast(row);
+}
+
+/// Save the current cursor position and attributes.
+fn saveCursor(self: *Self) void {
+    self.saved = .{
+        .col = self.col,
+        .row = self.row,
+        .fg = self.fg,
+        .bg = self.bg,
+        .bold = self.bold,
+        .charsets = self.charsets,
+        .charset = self.charset,
+    };
+}
+
+/// Restore the cursor position and attributes.
+fn restoreCursor(self: *Self) void {
+    self.col = self.saved.col;
+    self.row = self.saved.row;
+    self.fg = self.saved.fg;
+    self.bg = self.saved.bg;
+    self.bold = self.saved.bold;
+    self.charsets = self.saved.charsets;
+    self.charset = self.saved.charset;
 }
 
 /// Advance the cursor to the next tab stop.
