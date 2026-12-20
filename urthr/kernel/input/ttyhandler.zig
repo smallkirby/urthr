@@ -12,8 +12,10 @@ fn onKey(dev: *Device, key: Key, state: Device.KeyState) void {
     const mods = keymap.Modifiers{
         .shift = dev.isPressed(.leftshift) or dev.isPressed(.rightshift),
         .ctrl = dev.isPressed(.leftctrl) or dev.isPressed(.rightctrl),
+        .alt = dev.isPressed(.leftalt) or dev.isPressed(.rightalt),
     };
-    for (keymap.toChars(key, mods)) |c| {
+    var buf: [keymap.max_chars]u8 = undefined;
+    for (keymap.toChars(key, mods, &buf)) |c| {
         urd.dev.console.pushChar(c);
     }
 }
