@@ -355,11 +355,8 @@ const Charset = enum(u8) {
         return switch (self) {
             .ascii => c,
 
-            // TODO: no corresponding glyphs.
             .line_drawing => switch (c) {
-                0x71 => '-',
-                0x78 => '|',
-                0x6A, 0x6B, 0x6C, 0x6D, 0x74, 0x75, 0x76, 0x77, 0x6E => '+',
+                0x60...0x7E => c - 0x5F,
                 else => c,
             },
         };
