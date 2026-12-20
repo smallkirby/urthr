@@ -98,7 +98,7 @@ const fs_vtable = fs.FileSystem.Vtable{
 
 fn fsGetLabel(ctx: *const anyopaque, allocator: Allocator) fs.Error![]const u8 {
     const self: *const Self = @ptrCast(@alignCast(ctx));
-    return allocator.dupe(u8, self.bpb.label[0..]);
+    return allocator.dupe(u8, std.mem.trimEnd(u8, &self.bpb.label, " "));
 }
 
 fn fsSync(ctx: *anyopaque) fs.Error!void {
