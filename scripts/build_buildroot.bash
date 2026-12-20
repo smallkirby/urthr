@@ -34,6 +34,7 @@ fi
 
 export URTHR_BUSYBOX_CONFIG="$repo_root/scripts/buildroot/busybox.config"
 export URTHR_ROOTFS_OVERLAY="$repo_root/scripts/buildroot/overlay"
+export URTHR_POST_BUILD_SCRIPT="$repo_root/scripts/buildroot/post-build.sh"
 if [ ! -f "$URTHR_BUSYBOX_CONFIG" ]; then
   echo_error "BusyBox config not found: $URTHR_BUSYBOX_CONFIG"
   exit 1
