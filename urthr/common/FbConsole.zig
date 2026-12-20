@@ -65,6 +65,19 @@ const SavedCursor = struct {
     charset: usize,
 };
 
+/// Target rows for scrolling operations.
+const ScrollRegion = struct {
+    /// First row of the scrolling region.
+    top: u32,
+    /// Last row of the scrolling region.
+    bottom: u32,
+
+    pub fn set(self: *ScrollRegion, top: u32, bottom: u32) void {
+        self.top = top;
+        self.bottom = bottom;
+    }
+};
+
 /// Framebuffer to render on.
 fb: Framebuffer,
 /// Index of the line of the buffer shown at the top of the screen.
@@ -78,6 +91,8 @@ row: u32,
 cols: u32,
 /// Number of text rows.
 rows: u32,
+/// Target rows for scrolling operations.
+scregion: ScrollRegion,
 
 /// Foreground color packed as a raw pixel word.
 fg: u32,
@@ -107,6 +122,10 @@ pub fn init(fb: Framebuffer) Self {
         .row = 0,
         .cols = @intCast(fb.width / font.glyph_width),
         .rows = @intCast(fb.height / font.glyph_height),
+        .scregion = .{
+            .top = 0,
+            .bottom = @intCast(fb.height / font.glyph_height - 1),
+        },
 
         .fg = pack(fb.format, 0xFF, 0xFF, 0xFF),
         .bg = pack(fb.format, 0x00, 0x00, 0x00),
@@ -249,7 +268,7 @@ fn putcEsc(self: *Self, c: u8) void {
         ']' => self.csi.state = .osc,
         // Reverse index
         'M' => {
-            if (self.row > 0) self.row -= 1;
+            self.reverseIndex();
             self.csi.state = .normal;
         },
         // DECSC
@@ -313,6 +332,7 @@ fn putcCsi(self: *Self, c: u8) void {
 /// Dispatch a CSI sequence by its final byte.
 fn handleCsi(self: *Self, final: u8) void {
     const param0: u16 = if (self.csi.nparams > 0) self.csi.params[0] else 0;
+    const param1: u16 = if (self.csi.nparams > 1) self.csi.params[1] else 0;
     switch (final) {
         'm' => self.applySgr(),
         'K' => self.eraseInLine(param0),
@@ -327,6 +347,7 @@ fn handleCsi(self: *Self, final: u8) void {
         ),
         'G' => self.setCursor(@intCast(self.row + 1), @max(param0, 1)),
         'd' => self.setCursor(@max(param0, 1), @intCast(self.col + 1)),
+        'r' => self.setScrollRegion(param0, param1),
         else => {},
     }
 }
@@ -375,6 +396,21 @@ fn restoreCursor(self: *Self) void {
     self.bold = self.saved.bold;
     self.charsets = self.saved.charsets;
     self.charset = self.saved.charset;
+}
+
+/// Set the scrolling region to the 1-based rows `(top, bottom)`.
+///
+/// Zero selects the edge of the screen.
+/// Invalid regions are ignored.
+fn setScrollRegion(self: *Self, top: u32, bottom: u32) void {
+    const first = @max(top, 1) - 1;
+    const last = if (bottom == 0) self.rows - 1 else @min(bottom, self.rows) - 1;
+    if (first >= last) {
+        return;
+    }
+
+    self.scregion.set(first, last);
+    self.setCursor(1, 1);
 }
 
 /// Advance the cursor to the next tab stop.
@@ -573,34 +609,60 @@ fn cursorCol(self: *const Self) u32 {
 
 /// Move the cursor to the next text row, scrolling if necessary.
 fn advanceRow(self: *Self) void {
-    self.row += 1;
-    if (self.row >= self.rows) {
+    if (self.row == self.scregion.bottom) {
         self.scrollUp();
-        self.row = self.rows - 1;
+    } else {
+        self.row = @min(self.row + 1, self.rows - 1);
     }
 }
 
-/// Scroll the framebuffer up by one text row, clearing the new bottom row.
-fn scrollUp(self: *Self) void {
-    // If hardware scrolling is not supported, copy the pixels up by one row.
-    if (self.fb.vtable.setOrigin == null) {
-        const bpp = self.fb.format.bytesPerPixel();
-        const stride = self.fb.pitch / bpp;
-        const row_pixels = stride * font.glyph_height;
-        const total_pixels = stride * self.fb.height;
-        const copy_count = total_pixels - row_pixels;
-
-        self.fb.copyWithin(
-            0,
-            row_pixels * bpp,
-            copy_count * bpp,
-        );
-        self.clearRow(self.rows - 1);
-        return;
+/// Move the cursor to the previous text row, scrolling if necessary.
+fn reverseIndex(self: *Self) void {
+    if (self.row == self.scregion.top) {
+        self.scrollDown();
+    } else {
+        self.row -|= 1;
     }
+}
 
-    // If hardware scrolling is supported, move the origin.
+/// Scroll the scrolling region up by one text row, clearing the new bottom row.
+fn scrollUp(self: *Self) void {
+    const top = self.scregion.top;
+    const bottom = self.scregion.bottom;
 
+    // Hardware scrolling can only move the whole screen.
+    if (self.fb.vtable.setOrigin != null and top == 0 and bottom == self.rows - 1) {
+        self.scrollOrigin();
+    } else {
+        self.copyRows(top, top + 1, bottom - top);
+        self.clearRow(bottom);
+    }
+}
+
+/// Scroll the scrolling region down by one text row, clearing the new top row.
+fn scrollDown(self: *Self) void {
+    const top = self.scregion.top;
+    const bottom = self.scregion.bottom;
+
+    self.copyRows(top + 1, top, bottom - top);
+    self.clearRow(top);
+}
+
+/// Copy `count` text rows from the row `src` to the row `dst`.
+///
+/// The ranges may overlap.
+fn copyRows(self: *Self, dst: u32, src: u32, count: u32) void {
+    const row_size = font.glyph_height * self.fb.pitch;
+    const base = self.fb.base + self.origin * self.fb.pitch;
+    const len = count * row_size;
+    @memmove(
+        @as([*]u8, @ptrFromInt(base + dst * row_size))[0..len],
+        @as([*]u8, @ptrFromInt(base + src * row_size))[0..len],
+    );
+}
+
+/// Scroll the whole screen up by one text row by moving the origin.
+fn scrollOrigin(self: *Self) void {
     // Rewind the buffer if the new origin exceeds its height.
     if (self.origin + font.glyph_height + self.fb.height > self.getBufferHeight()) {
         self.rewind();
