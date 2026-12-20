@@ -551,6 +551,9 @@ pub fn exit(status: thread.ExitStatus) noreturn {
     const is_last = cur.group.leave(cur);
     if (is_last) unregisterGroup(cur.group);
 
+    // Release fs information after leaving the group.
+    cur.fs.info.deinit(mem.bin);
+
     // Switch to the next thread.
     sched.exitCurrent(if (is_last) .moribund else .dead);
 
@@ -656,9 +659,6 @@ fn releaseThread(th: *thread.Thread) void {
 
     // Release the fd table.
     th.fs.fdtbl.deinit(mem.bin);
-
-    // Release fs information.
-    th.fs.info.deinit(mem.bin);
 
     // Leave the address space.
     // The page tables are still alive until unreferenced by a succeeding thread.
@@ -794,6 +794,18 @@ pub fn getExePathOf(tgid: thread.Tgid, buf: []u8) ?usize {
 
     const node = ptable.find(tgid) orelse return null;
     return node.container().getExePath(buf);
+}
+
+/// Get the current working directory of the process with the given TGID.
+///
+/// Returns null if there's no such process, or it has no living thread.
+/// Caller owns the returned path and is responsible for freeing it.
+pub fn getCwdOf(tgid: thread.Tgid) ?urd.fs.Path {
+    const ie = ptable_lock.lockDisableIrq();
+    defer ptable_lock.unlockRestoreIrq(ie);
+
+    const node = ptable.find(tgid) orelse return null;
+    return node.container().getCwd();
 }
 
 /// Copy the command line of the process with the given TGID into the buffer.

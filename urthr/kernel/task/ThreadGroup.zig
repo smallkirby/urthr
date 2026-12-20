@@ -154,6 +154,19 @@ pub fn setExePath(self: *Self, allocator: Allocator, path: []const u8) Allocator
     self._exe_path = copy;
 }
 
+/// Get the current working directory of this group.
+///
+/// Returns null if the group has no living thread.
+/// Caller owns the returned path and is responsible for freeing it.
+pub fn getCwd(self: *Self) ?urd.fs.Path {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    var it = self._members.iter();
+    const th = it.next() orelse return null;
+    return th.fs.info.getCwd();
+}
+
 /// Copy the command line of this group into the buffer.
 ///
 /// Returns the number of bytes written, or null if no command line is recorded.
