@@ -218,7 +218,7 @@ pub fn symlinkFileAt(dirfd: i32, pathname: []const u8, target: []const u8, alloc
     return callAt(fs.symlinkAt, plain, dirfd, pathname, .{ target, allocator });
 }
 
-/// File information for a rename operation.
+/// File information for a rename or link operation.
 const RenameOperand = struct {
     /// Directory containing the file to rename.
     dir: fs.Path,
@@ -230,7 +230,7 @@ const RenameOperand = struct {
     }
 };
 
-/// Get a operand for a rename operation.
+/// Get a operand for a rename or link operation.
 fn resolveRenameOperand(
     dirfd: i32,
     pathname: []const u8,
@@ -248,6 +248,34 @@ fn resolveRenameOperand(
         const dir = try fs.resolve(dirname, allocator, true);
         return .{ .dir = dir, .name = basename };
     }
+}
+
+/// Create a hard link relative to the given directory file descriptors.
+pub fn linkFileAt(
+    olddirfd: i32,
+    oldpath: []const u8,
+    newdirfd: i32,
+    newpath: []const u8,
+    follow: bool,
+    allocator: Allocator,
+) Error!void {
+    if (oldpath.len == 0 or newpath.len == 0) {
+        return fs.Error.NotFound;
+    }
+
+    const old_op = try resolveRenameOperand(olddirfd, oldpath, allocator);
+    defer old_op.deinit();
+    const new_op = try resolveRenameOperand(newdirfd, newpath, allocator);
+    defer new_op.deinit();
+
+    return fs.linkAt(
+        old_op.dir,
+        old_op.name,
+        new_op.dir,
+        new_op.name,
+        follow,
+        allocator,
+    );
 }
 
 /// Rename or move a file relative to the given directory file descriptors.

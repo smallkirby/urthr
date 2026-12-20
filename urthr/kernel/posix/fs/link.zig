@@ -31,6 +31,37 @@ pub fn sysRmdir(pathname: [*:0]const u8) ReturnType {
 }
 
 // =============================================================
+// link
+
+/// syscall: linkat
+pub fn sysLinkAt(olddirfd: i32, oldpath: [*:0]const u8, newdirfd: i32, newpath: [*:0]const u8, flags: AtFlags) ReturnType {
+    if (!flags.isFit(.{ .symlink_follow = true })) {
+        return .err(.inval);
+    }
+
+    var oupath: helper.UserPath = .{};
+    var nupath: helper.UserPath = .{};
+    const olds = oupath.copyFrom(oldpath) orelse return .err(.fault);
+    const news = nupath.copyFrom(newpath) orelse return .err(.fault);
+
+    linkFileAt(
+        olddirfd,
+        olds,
+        newdirfd,
+        news,
+        flags.symlink_follow,
+        urd.mem.bin,
+    ) catch |err| return maperror(err);
+
+    return .success(0);
+}
+
+/// syscall: link
+pub fn sysLink(oldpath: [*:0]const u8, newpath: [*:0]const u8) ReturnType {
+    return sysLinkAt(helper.cwd_fd, oldpath, helper.cwd_fd, newpath, .{});
+}
+
+// =============================================================
 // symlink
 
 /// syscall: symlinkat
@@ -192,6 +223,7 @@ const abi = @import("abi.zig");
 const helper = @import("helper.zig");
 const AtFlags = abi.AtFlags;
 const maperror = helper.maperror;
+const linkFileAt = helper.linkFileAt;
 const symlinkFileAt = helper.symlinkFileAt;
 const readlinkFileAt = helper.readlinkFileAt;
 const unlinkFileAt = helper.unlinkFileAt;

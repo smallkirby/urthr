@@ -492,6 +492,61 @@ pub fn symlink(target: []const u8, linkpath: []const u8, allocator: Allocator) E
     );
 }
 
+/// Create a hard link to under the given directory with the given name.
+pub fn linkAt(old_dir: Path, old_name: []const u8, new_dir: Path, new_name: []const u8, follow: bool, allocator: Allocator) Error!void {
+    glock.lock();
+    defer glock.unlock();
+
+    const old_path = try resolvePath(
+        old_dir,
+        old_name,
+        allocator,
+        follow,
+    );
+    defer old_path.put();
+
+    const parent, const basename = try resolveParent(
+        new_dir,
+        new_name,
+        allocator,
+    );
+    const cur = followDown(parent);
+    defer cur.put();
+
+    if (cur.dentry.getInode().ftype != .directory) {
+        return Error.NotDirectory;
+    }
+
+    // The destination must not exist.
+    const dest_path: ?Path = resolvePath(
+        cur,
+        basename,
+        allocator,
+        false,
+    ) catch |err| switch (err) {
+        Error.NotFound => null,
+        else => return err,
+    };
+    if (dest_path) |dest| {
+        dest.put();
+        return Error.AlreadyExists;
+    }
+
+    // Linking across mounts is not allowed.
+    if (old_path.mount != cur.mount) {
+        return Error.CrossDevice;
+    }
+
+    // Check writability of destination directory.
+    try cur.dentry.checkAccess(credential(), .wx);
+    try checkWritable(cur.mount);
+
+    try cur.dentry.getInode().link(basename, old_path.dentry.getInode());
+
+    // Drop the negative dentry of the destination.
+    _ = dcache.mayRemove(cur.dentry, basename, isCaseInsensitive(cur.mount));
+}
+
 /// Create a new regular file under the specified directory and open it.
 pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.AccessMode, allocator: Allocator) Error!*File {
     const created = try createNodeAt(dir, path, .regular, mode, allocator);

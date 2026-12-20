@@ -47,6 +47,11 @@ pub const Ops = struct {
     /// null if the filesystem does not support symbolic links.
     symlink: ?*const fn (dir: *Inode, name: []const u8, target: []const u8, allocator: Allocator) Error!*Inode = null,
 
+    /// Create a hard link to `target` under `dir` with the given name.
+    ///
+    /// null if the filesystem does not support hard links.
+    link: ?*const fn (dir: *Inode, name: []const u8, target: *Inode) Error!void = null,
+
     /// Read the target of a symbolic link into the buffer.
     /// If the buffer is too small to hold the entire content, the content is implicitly truncated.
     ///
@@ -245,6 +250,26 @@ pub fn symlink(self: *Self, name: []const u8, target: []const u8, allocator: All
         );
         if (inode.times.none()) inode.times = .now();
         return inode;
+    } else {
+        return Error.Unsupported;
+    }
+}
+
+/// Create a hard link to `target` under this directory with the given name.
+pub fn link(self: *Self, name: []const u8, target: *Inode) Error!void {
+    if (self.ftype != .directory) {
+        return Error.NotDirectory;
+    }
+    if (target.ftype == .directory) {
+        return Error.NotPermitted;
+    }
+
+    if (self.iops.link) |f| {
+        try f(self, name, target);
+        // Update in-memory state.
+        target.times.ctime = .now();
+        // Update on-disk timestamps.
+        try target.persistTimes();
     } else {
         return Error.Unsupported;
     }
