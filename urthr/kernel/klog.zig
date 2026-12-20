@@ -67,7 +67,7 @@ pub fn anyLog(
     // Level prefix is printed only to system console.
     console.write(level_str ++ " ");
     // Content is written to both the console and the log buffer.
-    writer.print(scope_str ++ fmt ++ "\r\n", args) catch {};
+    writer.print(scope_str ++ fmt ++ "\n", args) catch {};
 }
 
 /// Serializes logging.

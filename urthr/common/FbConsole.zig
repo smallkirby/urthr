@@ -185,7 +185,7 @@ fn putcNormal(self: *Self, c: u8) void {
     switch (c) {
         0x1B => self.csi.state = .esc,
         '\n' => {
-            self.col = 0;
+            self.col = self.cursorCol();
             self.advanceRow();
         },
         '\r' => {

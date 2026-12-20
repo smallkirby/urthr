@@ -28,17 +28,25 @@ pub fn addBackend(c: Console) Error!void {
     } else return Error.TooManyBackends;
 }
 
-/// Broadcast a slice to all registered backends.
+/// Broadcast a slice to all registered backends, translating LF to CRLF.
 pub fn write(s: []const u8) void {
     const ie = lock.lockDisableIrq();
     defer lock.unlockRestoreIrq(ie);
 
-    broadcastToBackends(s);
+    broadcastTranslated(s);
+}
+
+/// Broadcast a slice to all registered backends without translating LF to CRLF.
+pub fn writeRaw(s: []const u8) void {
+    const ie = lock.lockDisableIrq();
+    defer lock.unlockRestoreIrq(ie);
+
+    broadcastUntranslated(s);
 }
 
 /// Broadcast without acquiring the lock.
 pub fn writeUnsafe(s: []const u8) void {
-    broadcastToBackends(s);
+    broadcastTranslated(s);
 }
 
 /// Run periodic housekeeping on every registered backend.
@@ -64,11 +72,23 @@ pub fn initTimer() void {
 /// Broadcast a slice to all registered backends.
 ///
 /// Caller must hold the lock.
-fn broadcastToBackends(s: []const u8) void {
+fn broadcastUntranslated(s: []const u8) void {
     for (&backends) |*slot| {
         if (slot.*) |*b| {
             _ = b.print(s);
         }
+    }
+}
+
+/// Broadcast a slice to all registered backends, translating LF to CRLF.
+///
+/// Caller must hold the lock.
+fn broadcastTranslated(s: []const u8) void {
+    var lines = std.mem.splitScalar(u8, s, '\n');
+    broadcastUntranslated(lines.first());
+    while (lines.next()) |line| {
+        broadcastUntranslated("\r\n");
+        broadcastUntranslated(line);
     }
 }
 
@@ -92,8 +112,7 @@ const unsafe_vtable = Console.Vtable{
 };
 
 fn unsafePutc(_: *anyopaque, c: u8) void {
-    const buf = [1]u8{c};
-    broadcastToBackends(&buf);
+    broadcastTranslated(&.{c});
 }
 
 fn unsafeFlush(_: *anyopaque) void {}

@@ -48,8 +48,13 @@ fn ttyOpen(t: *Tty) fs.Error!void {
     t.onOpen();
 }
 
-fn ttyWrite(_: *Tty, buf: []const u8, _: bool) fs.Error!usize {
-    urd.console.write(buf);
+fn ttyWrite(t: *Tty, buf: []const u8, _: bool) fs.Error!usize {
+    const oflag = t.ldisc.getTermios().oflag;
+    if (oflag.opost and oflag.onlcr) {
+        urd.console.write(buf);
+    } else {
+        urd.console.writeRaw(buf);
+    }
     return buf.len;
 }
 

@@ -47,7 +47,7 @@ pub const Ldisc = struct {
         .ctx = null,
         .write = struct {
             fn f(_: ?*anyopaque, s: []const u8) void {
-                console.write(s);
+                console.writeRaw(s);
             }
         }.f,
     };
