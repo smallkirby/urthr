@@ -8,6 +8,7 @@ pub const page_cache = @import("fs/page_cache.zig");
 
 pub const DevFs = @import("fs/filesystems/DevFs.zig");
 pub const DevPts = @import("fs/filesystems/DevPts.zig");
+pub const Ext4 = @import("fs/filesystems/Ext4.zig");
 pub const Fat32 = @import("fs/filesystems/Fat32.zig");
 pub const PipeFs = @import("fs/filesystems/PipeFs.zig");
 pub const ProcFs = @import("fs/filesystems/ProcFs.zig");

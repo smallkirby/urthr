@@ -244,50 +244,63 @@ fn initialTask() !void {
 // Utilities
 // =============================================================
 
+/// Supported FS type.
+const fs_cands = .{ urd.fs.Fat32, urd.fs.Ext4 };
+
 /// Find the filesystem to use as the root filesystem on the given block device.
 ///
 /// Prefers a partition labeled "URTHR". Falls back to the first partition.
 fn findDiskFs(dev: common.block.Device) urd.fs.Error!?urd.fs.FileSystem {
     const allocator = urd.mem.bin;
-    const partitions = try common.block.partitions.listPartitions(dev, allocator);
-    defer allocator.free(partitions);
+    const parts = try common.block.partitions.listPartitions(dev, allocator);
+    defer allocator.free(parts);
 
     // Find a partition with a specific label.
-    for (partitions) |*p| {
-        const part = try allocator.create(common.block.partitions.Partition);
-        errdefer allocator.destroy(part);
+    for (parts) |*p| {
+        const part = try allocator.create(Partition);
         part.* = p.*;
 
-        const fat32 = urd.fs.Fat32.init(part.interface(), allocator) catch {
-            continue;
-        };
-        const fs = fat32.filesystem();
-
-        const label = fs.getLabel(allocator) catch {
-            allocator.destroy(fat32);
-            continue;
-        };
-        defer allocator.free(label);
-
-        if (std.mem.eql(u8, label, "URTHR")) {
-            return fs;
+        inline for (fs_cands) |cand| {
+            if (probe(cand, part.interface(), allocator, "URTHR")) |fs| {
+                return fs;
+            }
         }
-
-        allocator.destroy(fat32);
         allocator.destroy(part);
     }
 
-    // Use the first partition.
-    if (partitions.len > 0) {
-        const part = try allocator.create(common.block.partitions.Partition);
-        errdefer allocator.destroy(part);
-        part.* = partitions[0];
+    // Use the first partition regardless of its label.
+    if (parts.len > 0) {
+        const part = try allocator.create(Partition);
+        part.* = parts[0];
 
-        const fat32 = try urd.fs.Fat32.init(part.interface(), allocator);
-        return fat32.filesystem();
+        inline for (fs_cands) |cand| {
+            if (probe(cand, part.interface(), allocator, null)) |fs| {
+                return fs;
+            }
+        }
+        allocator.destroy(part);
     }
 
     return null;
+}
+
+/// Probe a device for a filesystem, optionally requiring a specific label.
+fn probe(T: type, device: common.block.Device, allocator: Allocator, label: ?[]const u8) ?urd.fs.FileSystem {
+    const instance = T.init(device, allocator) catch return null;
+    const fs: urd.fs.FileSystem = instance.filesystem();
+
+    if (label) |expected| {
+        const got = fs.getLabel(allocator) catch {
+            allocator.destroy(instance);
+            return null;
+        };
+        defer allocator.free(got);
+        if (!std.mem.eql(u8, got, expected)) {
+            allocator.destroy(instance);
+            return null;
+        }
+    }
+    return fs;
 }
 
 // =============================================================
@@ -297,11 +310,13 @@ fn findDiskFs(dev: common.block.Device) urd.fs.Error!?urd.fs.FileSystem {
 const builtin = @import("builtin");
 const std = @import("std");
 const log = std.log.scoped(.main);
+const Allocator = std.mem.Allocator;
 const arch = @import("arch").impl;
 const board = @import("board").impl;
 const common = @import("common");
 const units = common.units;
 const urd = @import("urthr");
+const Partition = common.block.partitions.Partition;
 const options = @import("options");
 
 // Force evaluate symbols exported but not referenced in Zig.

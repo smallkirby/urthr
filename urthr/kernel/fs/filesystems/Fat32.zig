@@ -2286,7 +2286,6 @@ const BpbInfo = struct {
 
         // Check boot signature.
         if (!std.mem.eql(u8, &bpb.fil_sys_type, fat32_signature)) {
-            log.err("Invalid FAT32 siagnature: {s}", .{bpb.fil_sys_type});
             return fs.Error.InvalidFilesystem;
         }
         if (bpb.boot_sig != Bpb.valid_boot_sig) {
