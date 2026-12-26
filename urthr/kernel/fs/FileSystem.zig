@@ -27,6 +27,8 @@ pub const Type = enum {
     devfs,
     /// devpts
     devpts,
+    /// ext4
+    ext4,
     /// FAT32
     fat32,
     /// pipefs

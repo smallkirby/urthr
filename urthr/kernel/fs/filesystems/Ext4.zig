@@ -141,8 +141,25 @@ fn fsSync(ctx: *anyopaque) fs.Error!void {
 }
 
 fn fsStatfs(ctx: *const anyopaque) fs.Error!fs.FileSystem.Stat {
-    _ = ctx;
-    urd.unimplemented("ext4: fsStatfs");
+    const self: *Self = @ptrCast(@alignCast(@constCast(ctx)));
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    var free_blocks: u64 = 0;
+    var free_inodes: u64 = 0;
+    for (self.gdts) |*gdt| {
+        free_blocks += gdt.freeBlocksCount();
+        free_inodes += gdt.freeInodesCount();
+    }
+
+    return .{
+        .fs_type = .ext4,
+        .block_size = self.info.block_size,
+        .blocks = self.sb.blocksCount(),
+        .blocks_free = free_blocks,
+        .files = self.sb.inodes_count,
+        .files_free = free_inodes,
+    };
 }
 
 // =============================================================
@@ -228,7 +245,7 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
     _ = name;
     _ = ftype;
     _ = mode;
-    urd.unimplemented("ext4: icreate");
+    return fs.Error.Unsupported; // TODO
 }
 
 fn irename(old_dir: *fs.Inode, _: []const u8, child: *fs.Inode, new_dir: *fs.Inode, new_name: []const u8, replaced: ?*fs.Inode) fs.Error!void {
@@ -311,9 +328,43 @@ fn fclose(ctx: *anyopaque, allocator: Allocator) void {
 }
 
 fn fiterate(iter: *fs.File.Iterator, allocator: Allocator) fs.Error!?fs.File.IterResult {
-    _ = iter;
-    _ = allocator;
-    urd.unimplemented("ext4: fiterate");
+    const fimpl = FileImpl.from(iter.file);
+    const dir = InodeImpl.from(iter.file.path.dentry.getInode());
+    const self = fimpl.ext4;
+    const nblocks = dir.img.size() / self.info.block_size;
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    const tmp = try allocator.alloc(u8, self.info.block_size);
+    defer allocator.free(tmp);
+
+    while (true) {
+        const off = iter.offset % self.info.block_size;
+        const lblk = iter.offset / self.info.block_size;
+        if (lblk >= nblocks) {
+            return null;
+        }
+
+        if (try self.getPhysBlock(&dir.img, lblk)) |pblk| {
+            try self.readStorage(pblk, tmp);
+
+            var diter = DirEntry.Iterator{
+                .cur = off,
+                .data = tmp,
+            };
+            if (try diter.next()) |entry| {
+                iter.offset += diter.cur - off;
+                return .{
+                    .name = try allocator.dupe(u8, entry.name()),
+                    .inum = entry.inode,
+                    .type = entry.filetype.ftype(),
+                };
+            }
+        }
+
+        iter.offset = (lblk + 1) * self.info.block_size;
+    }
 }
 
 fn fread(file: *fs.File, buf: []u8, offset: usize) fs.Error!usize {
@@ -955,6 +1006,14 @@ const BlockGroupDesc = extern struct {
         return bits.concat(u64, self.inode_table_hi, self.inode_table_lo);
     }
 
+    pub fn freeBlocksCount(self: *const BlockGroupDesc) u64 {
+        return bits.concat(u64, @as(u32, self.free_blocks_count_hi), self.free_blocks_count_lo);
+    }
+
+    pub fn freeInodesCount(self: *const BlockGroupDesc) u64 {
+        return bits.concat(u64, @as(u32, self.free_inodes_count_hi), self.free_inodes_count_lo);
+    }
+
     comptime {
         std.debug.assert(@sizeOf(BlockGroupDesc) == 64);
     }
@@ -1073,7 +1132,7 @@ const Inode = extern struct {
         /// Convert to `fs.FileType`.
         pub fn ftype(self: Type) fs.FileType {
             return switch (self) {
-                .fifo => urd.unimplemented("ext: ftype=fifo"),
+                .fifo => urd.unimplemented("ext4: ftype=fifo"),
                 .chr => urd.unimplemented("ext4: ftype=chr"),
                 .dir => .directory,
                 .blk => urd.unimplemented("ext4: ftype=blk"),
@@ -1303,6 +1362,19 @@ const DirEntry = extern struct {
         sock = 6,
         /// Symbolic link.
         lnk = 7,
+
+        pub fn ftype(self: FileType) fs.FileType {
+            return switch (self) {
+                .unknown => .regular,
+                .fifo => urd.unimplemented("ext4: ftype=fifo"),
+                .chr => urd.unimplemented("ext4: ftype=chr"),
+                .dir => .directory,
+                .blk => urd.unimplemented("ext4: ftype=blk"),
+                .reg => .regular,
+                .lnk => .symlink,
+                .sock => .socket,
+            };
+        }
     };
 
     pub fn name(self: *const DirEntry) []const u8 {

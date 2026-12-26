@@ -191,6 +191,7 @@ fn fsmagic(fs_type: fs.FileSystem.Type) i64 {
         .unknown => 0,
         .devfs => 0x01021994,
         .devpts => 0x00001CD1,
+        .ext4 => 0x0000EF53,
         .fat32 => 0x00004D44,
         .pipefs => 0x50495045,
         .procfs => 0x00009FA0,
