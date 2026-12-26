@@ -198,6 +198,11 @@ const InodeImpl = struct {
             .mode = img.mode.fmode(),
             .uid = img.uid,
             .gid = img.gid,
+            .times = .{
+                .atime = timestamp(img.atime),
+                .mtime = timestamp(img.mtime),
+                .ctime = timestamp(img.ctime),
+            },
             .iops = inode_vtable,
             .fops = file_vtable,
         };
@@ -526,6 +531,11 @@ fn uzeroclear(buf: []u8) uaccess.Error!void {
         try uaccess.copy(buf[offset..], &Z.zero, len);
         offset += len;
     }
+}
+
+/// Convert a seconds since the epoch timestamp to FS timestamp.
+fn timestamp(ts: u32) fs.Timestamp {
+    return .{ .ns = @as(u64, ts) * std.time.ns_per_s };
 }
 
 // =============================================================
