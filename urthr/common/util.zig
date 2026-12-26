@@ -31,6 +31,11 @@ pub fn anyaddr(ptr: anytype) usize {
     }
 }
 
+/// Add a offset to the pointer and convert the result to a pointer to `T`.
+pub fn ptradd(T: type, ptr: anytype, offset: usize) T {
+    return @ptrFromInt(anyaddr(ptr) + offset);
+}
+
 /// Print a hex dump of the given memory region.
 ///
 /// Buffer is accessed per-byte.

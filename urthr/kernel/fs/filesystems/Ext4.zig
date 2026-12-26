@@ -193,9 +193,34 @@ const InodeImpl = struct {
 };
 
 fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
-    _ = dir;
-    _ = name;
-    urd.unimplemented("ext4: ilookup");
+    rtt.expectEqual(.directory, dir.ftype);
+
+    const impl = InodeImpl.from(dir);
+    const self = impl.ext4;
+    const nblocks = impl.img.size() / self.info.block_size;
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+
+    const target = blk: for (0..nblocks) |lblk| {
+        const pblkn = try self.getPhysBlock(&impl.img, @intCast(lblk));
+        const pblk = if (pblkn) |pblk| pblk else continue;
+        try self.readStorage(pblk, buf);
+
+        var iter = DirEntry.Iterator.init(buf);
+        while (try iter.next()) |dent| {
+            if (std.mem.eql(u8, name, dent.name())) {
+                break :blk dent.inode;
+            }
+        }
+    } else return null;
+
+    const img = try self.readInode(target);
+    const inode = try self.allocator.create(InodeImpl);
+    errdefer self.allocator.destroy(inode);
+    inode.init(self, img, target);
+
+    return &inode.common;
 }
 
 fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMode, _: Allocator) fs.Error!*fs.Inode {
@@ -239,8 +264,9 @@ fn iutimes(inode: *fs.Inode) fs.Error!void {
 }
 
 fn ideinit(inode: *fs.Inode) void {
-    _ = inode;
-    urd.unimplemented("ext4: ideinit");
+    const impl = InodeImpl.from(inode);
+    const self = impl.ext4;
+    self.allocator.destroy(impl);
 }
 
 // =============================================================
@@ -1172,6 +1198,87 @@ const ExtentNode = extern union {
     }
 };
 
+/// Linear classic directory entry.
+const DirEntry = extern struct {
+    /// Number of the inode that this directory entry points to.
+    inode: u32,
+    /// Length of this directory entry.
+    reclen: u16,
+    /// Length of the file name.
+    namelen: u8,
+    /// File type code.
+    filetype: FileType,
+    /// File name.
+    _name: [0]u8,
+
+    const FileType = enum(u8) {
+        /// Unknown.
+        unknown = 0,
+        /// Regular file.
+        reg = 1,
+        /// Directory.
+        dir = 2,
+        /// Character device file.
+        chr = 3,
+        /// Block device file.
+        blk = 4,
+        /// FIFO.
+        fifo = 5,
+        /// Socket.
+        sock = 6,
+        /// Symbolic link.
+        lnk = 7,
+    };
+
+    pub fn name(self: *const DirEntry) []const u8 {
+        const ptr: [*]const u8 = @ptrCast(self);
+        return ptr[@sizeOf(DirEntry)..][0..self.namelen];
+    }
+
+    const Iterator = struct {
+        /// Current offset.
+        cur: usize = 0,
+        /// Directory entry bytes.
+        data: []const u8,
+
+        pub fn init(data: []const u8) Iterator {
+            return .{ .data = data };
+        }
+
+        pub fn next(self: *Iterator) fs.Error!?*const DirEntry {
+            while (self.cur + @sizeOf(DirEntry) <= self.data.len) {
+                const entry = util.ptradd(*const DirEntry, self.data, self.cur);
+
+                if (entry.reclen < @sizeOf(DirEntry)) {
+                    return fs.Error.CorruptedData;
+                }
+                if (entry.reclen % 4 != 0) {
+                    return fs.Error.CorruptedData;
+                }
+                if (self.cur + entry.reclen > self.data.len) {
+                    return fs.Error.CorruptedData;
+                }
+                if (@sizeOf(DirEntry) + entry.namelen > entry.reclen) {
+                    return fs.Error.CorruptedData;
+                }
+                self.cur += entry.reclen;
+
+                if (entry.inode == ninode_noexist) {
+                    continue;
+                }
+
+                return entry;
+            }
+
+            return null;
+        }
+    };
+
+    comptime {
+        std.debug.assert(@sizeOf(DirEntry) == 8);
+    }
+};
+
 // =============================================================
 // Imports
 // =============================================================
@@ -1182,6 +1289,7 @@ const Allocator = std.mem.Allocator;
 const common = @import("common");
 const bits = common.bits;
 const block = common.block;
+const util = common.util;
 const rtt = common.rtt;
 const urd = @import("urthr");
 const fs = urd.fs;
