@@ -1,5 +1,10 @@
 //! ext4 filesystem implementation.
 //!
+//! In this file, the word "block" refers to a logical or physical block number.
+//! Logical block refers to a block within a file,
+//! while physical block refers to a block within a FS.
+//! Note that physical block does NOT refer to a backing block device's block.
+//!
 //! ref. https://www.kernel.org/doc/html/latest/filesystems/ext4/
 
 const Self = @This();
@@ -15,6 +20,8 @@ sb: *SuperBlock,
 /// Must be synced to the backing device when modified.
 gdts: []BlockGroupDesc,
 
+/// Root directory inode.
+root: *InodeImpl,
 /// Backing block device.
 device: block.Device,
 /// Serializes access to the filesystem.
@@ -30,6 +37,8 @@ const Info = struct {
     blocks_per_group: u32,
     /// Size in bytes of an inode.
     inode_size: u32,
+    /// Number of inodes per block group.
+    inodes_per_group: u32,
     /// First data block.
     first_data_block: u32,
     /// Size in bytes of block group descriptors.
@@ -57,17 +66,20 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
         return fs.Error.Unsupported;
     }
 
-    const blocks_count = bits.concat(u64, sb.blocks_count_hi, sb.blocks_count_lo);
+    const blocks_count = sb.blocksCount();
     const group_count = @divCeil(blocks_count, sb.blocks_per_group);
     const info: Info = .{
         .block_size = std.math.shl(u32, 1024, sb.log_block_size),
         .blocks_per_group = sb.blocks_per_group,
         .inode_size = sb.inode_size,
+        .inodes_per_group = sb.inodes_per_group,
         .first_data_block = sb.first_data_block,
         .desc_size = if (sb.feature_incompat.@"64bit") sb.desc_size else 32,
     };
 
     // Construct self.
+    const root = try allocator.create(InodeImpl);
+    errdefer allocator.destroy(root);
     const gdts = try allocator.alloc(BlockGroupDesc, group_count);
     errdefer allocator.free(gdts);
     self.* = .{
@@ -76,20 +88,24 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
         .gdts = gdts,
         .device = device,
         .allocator = allocator,
+        .root = root,
     };
 
     // Save in-memory copy of GDTs.
-    const gdt_offset = (@as(u64, sb.first_data_block) + 1) * info.block_size;
     const gdt_nblocks = @divCeil(group_count * info.desc_size, info.block_size);
     const gdt_buf = try allocator.alloc(u8, gdt_nblocks * info.block_size);
     defer allocator.free(gdt_buf);
-    try device.readBlocks(gdt_offset / device.getBlockSize(), gdt_buf);
+    try self.readStorage(sb.first_data_block + 1, gdt_buf);
 
     for (self.gdts, 0..) |*desc, i| {
         desc.* = std.mem.zeroes(BlockGroupDesc);
         const len = @min(info.desc_size, @sizeOf(BlockGroupDesc));
         @memcpy(std.mem.asBytes(desc)[0..len], gdt_buf[i * info.desc_size ..][0..len]);
     }
+
+    // Create root directory inode.
+    const iroot = try self.readInode(ninode_root);
+    root.init(self, iroot, ninode_root);
 
     return self;
 }
@@ -99,7 +115,7 @@ pub fn filesystem(self: *Self) fs.FileSystem {
     return .{
         .ptr = self,
         .vtable = &fs_vtable,
-        .root = undefined,
+        .root = &self.root.common,
     };
 }
 
@@ -144,6 +160,38 @@ const inode_vtable = fs.Inode.Ops{
     .deinit = &ideinit,
 };
 
+/// ext4-specific inode implementation.
+const InodeImpl = struct {
+    /// Common part of inode.
+    common: fs.Inode,
+    /// ext4 filesystem this inode belongs to.
+    ext4: *Self,
+    /// Copy of the on-disk inode.
+    img: Inode,
+
+    pub fn from(inode: *fs.Inode) *InodeImpl {
+        return @fieldParentPtr("common", inode);
+    }
+
+    pub fn init(self: *InodeImpl, ext: *Self, img: Inode, num: u32) void {
+        const inode: fs.Inode = .{
+            .number = num,
+            .ftype = img.mode.type.ftype(),
+            .size = img.size(),
+            .mode = img.mode.fmode(),
+            .uid = img.uid,
+            .gid = img.gid,
+            .iops = inode_vtable,
+            .fops = file_vtable,
+        };
+        self.* = .{
+            .common = inode,
+            .ext4 = ext,
+            .img = img,
+        };
+    }
+};
+
 fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
     _ = dir;
     _ = name;
@@ -185,10 +233,8 @@ fn ichmod(inode: *fs.Inode, mode: fs.FileMode) fs.Error!void {
     urd.unimplemented("ext4: ichmod");
 }
 
-fn iutimes(inode: *fs.Inode, atime: u64, mtime: u64) fs.Error!void {
+fn iutimes(inode: *fs.Inode) fs.Error!void {
     _ = inode;
-    _ = atime;
-    _ = mtime;
     urd.unimplemented("ext4: iutimes");
 }
 
@@ -198,11 +244,151 @@ fn ideinit(inode: *fs.Inode) void {
 }
 
 // =============================================================
-// Super Block
+// File Interface
+// =============================================================
+
+const file_vtable = fs.File.Ops{
+    .open = fopen,
+    .iterate = fiterate,
+    .read = fread,
+    .write = fwrite,
+    .truncate = ftruncate,
+    .close = fclose,
+    .poll = fpoll,
+};
+
+fn fopen(inode: *fs.Inode, allocator: Allocator) fs.Error!*anyopaque {
+    _ = inode;
+    _ = allocator;
+    urd.unimplemented("ext4: fopen");
+}
+
+fn fclose(ctx: *anyopaque, allocator: Allocator) void {
+    _ = ctx;
+    _ = allocator;
+    urd.unimplemented("ext4: fclose");
+}
+
+fn fiterate(iter: *fs.File.Iterator, allocator: Allocator) fs.Error!?fs.File.IterResult {
+    _ = iter;
+    _ = allocator;
+    urd.unimplemented("ext4: fiterate");
+}
+
+fn fread(file: *fs.File, buf: []u8, offset: usize) fs.Error!usize {
+    _ = file;
+    _ = buf;
+    _ = offset;
+    urd.unimplemented("ext4: fread");
+}
+
+fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
+    _ = file;
+    _ = buf;
+    _ = offset;
+    urd.unimplemented("ext4: fwrite");
+}
+
+fn ftruncate(file: *fs.File, size: usize) fs.Error!void {
+    _ = file;
+    _ = size;
+    urd.unimplemented("ext4: ftruncate");
+}
+
+fn fpoll(file: *fs.File) fs.Error!fs.PollResult {
+    _ = file;
+    urd.unimplemented("ext4: fpoll");
+}
+
+// =============================================================
+// Internals
+// =============================================================
+
+const Position = struct {
+    /// Physical block number within the filesystem.
+    block: usize,
+    /// Offset in bytes within the block.
+    offset: usize,
+};
+
+/// Read a physical block from storage.
+fn readStorage(self: *const Self, pblk: u64, buf: []u8) fs.Error!void {
+    const block_size = self.device.getBlockSize();
+    rtt.expectEqual(0, buf.len % block_size);
+    try self.device.readBlocks(pblk * self.info.block_size / block_size, buf);
+}
+
+/// Read inode from disk.
+fn readInode(self: *const Self, inode: u32) fs.Error!Inode {
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+    const pos = try self.inodePos(inode);
+    try self.readStorage(pos.block, buf);
+
+    var node = std.mem.zeroes(Inode);
+    const len = @min(self.info.inode_size, @sizeOf(Inode));
+    @memcpy(std.mem.asBytes(&node)[0..len], buf[pos.offset..][0..len]);
+    return node;
+}
+
+/// Calculate the position of inode.
+fn inodePos(self: *const Self, inode: u32) fs.Error!Position {
+    if (inode == 0 or inode > self.sb.inodes_count) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    const group = (inode - 1) / self.info.inodes_per_group;
+    if (group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    const index = (inode - 1) % self.info.inodes_per_group;
+    const offset = index * self.info.inode_size;
+    const table = self.gdts[group].inodeTable();
+    return .{
+        .block = table + offset / self.info.block_size,
+        .offset = offset % self.info.block_size,
+    };
+}
+
+/// Resolve a physical block number of the logical block within the inode.
+/// TODO: should be member function of Inode?
+fn getPhysBlock(_: *const Self, inode: *const Inode, lblk: u32) fs.Error!?u64 {
+    if (!inode.flags.extents) {
+        @branchHint(.unlikely);
+        return fs.Error.Unsupported;
+    }
+
+    const ehdr = inode.extentHeader();
+    if (ehdr.depth != 0) {
+        urd.unimplemented("ext4: depth > 0");
+    }
+
+    var iter = try ehdr.iter();
+    while (iter.next()) |entry| {
+        const leaf = &entry.leaf;
+        const first: u64 = leaf.block;
+        if (first <= lblk and lblk < first + leaf.len) {
+            return leaf.start() + (lblk - first);
+        }
+    } else return null;
+}
+
+// =============================================================
+// Data structures
 // =============================================================
 
 /// Group 0 padding size in bytes.
 const group0_padding = 1024;
+
+/// inode number for non-existent inodes.
+const ninode_noexist = 0;
+/// inode number for invalid inodes.
+const ninode_invalid = 1;
+/// inode number for the root directory.
+const ninode_root = 2;
 
 /// Superblock records variaous information about the enclosing filesystem.
 const SuperBlock = extern struct {
@@ -591,6 +777,10 @@ const SuperBlock = extern struct {
         _,
     };
 
+    pub fn blocksCount(self: *const SuperBlock) u64 {
+        return bits.concat(u64, self.blocks_count_hi, self.blocks_count_lo);
+    }
+
     comptime {
         std.debug.assert(@sizeOf(SuperBlock) == 0x400);
     }
@@ -660,8 +850,325 @@ const BlockGroupDesc = extern struct {
         _3: u13 = 0,
     };
 
+    pub fn inodeTable(self: *const BlockGroupDesc) u64 {
+        return bits.concat(u64, self.inode_table_hi, self.inode_table_lo);
+    }
+
     comptime {
         std.debug.assert(@sizeOf(BlockGroupDesc) == 64);
+    }
+};
+
+/// Index node.
+const Inode = extern struct {
+    /// File mode.
+    mode: Mode,
+    /// Lower16-bits of owner UID.
+    uid: u16,
+    /// Lower 32-bits of size in bytes.
+    size_lo: u32,
+    /// Last access time, in seconds since the epoch.
+    atime: u32,
+    /// Last inode change time, in seconds since the epoch.
+    ctime: u32,
+    /// Last data modification time, in seconds since the epoch.
+    mtime: u32,
+    /// Deletion time, in seconds since the epoch.
+    dtime: u32,
+    /// Lower 16-bits of owner GID.
+    gid: u16,
+    /// Hard link count.
+    links_count: u16,
+    /// Lower 32-bits of block count.
+    blocks_lo: u32,
+    /// inode flags.
+    flags: Flags,
+    /// Information specific to creator.
+    osd1: u32,
+    /// Block map or extent tree.
+    block: [15]u32,
+    /// File version for NFS.
+    generation: u32,
+    /// Lower 32-bits of extended attribute block.
+    file_acl_lo: u32,
+    /// Upper 32-bits of file or directory size in bytes.
+    size_hi: u32,
+    /// Obsolete.
+    obso_faddr: u32,
+    /// Information specific to creator.
+    osd2: [12]u8,
+
+    const Mode = packed struct(u16) {
+        /// Others may execute.
+        ixoth: bool,
+        /// Others may write.
+        iwoth: bool,
+        /// Others may read.
+        iroth: bool,
+        /// Group members may execute.
+        ixgrp: bool,
+        /// Group members may write.
+        iwgrp: bool,
+        /// Group members may read.
+        irgrp: bool,
+        /// Owner may execute.
+        ixusr: bool,
+        /// Owner may write.
+        iwusr: bool,
+        /// Owner may read.
+        irusr: bool,
+        /// Sticky bit.
+        isvtx: bool,
+        /// Set group ID.
+        isgid: bool,
+        /// Set user ID.
+        isuid: bool,
+        /// Mutually exclusive file type.
+        type: Type,
+
+        /// Convert to `fs.FileMode`.
+        pub fn fmode(self: Mode) fs.FileMode {
+            return .{
+                .user = .{
+                    .read = self.irusr,
+                    .write = self.iwusr,
+                    .exec = self.ixusr,
+                },
+                .group = .{
+                    .read = self.irgrp,
+                    .write = self.iwgrp,
+                    .exec = self.ixgrp,
+                },
+                .other = .{
+                    .read = self.iroth,
+                    .write = self.iwoth,
+                    .exec = self.ixoth,
+                },
+                .flags = .{
+                    .sticky = self.isvtx,
+                    .sgid = self.isgid,
+                    .suid = self.isuid,
+                },
+            };
+        }
+    };
+
+    const Type = enum(u4) {
+        /// FIFO.
+        fifo = 0x1,
+        /// Character device.
+        chr = 0x2,
+        /// Directory.
+        dir = 0x4,
+        /// Block device.
+        blk = 0x6,
+        /// Regular file.
+        reg = 0x8,
+        /// Symbolic link.
+        lnk = 0xA,
+        /// Socket.
+        sock = 0xC,
+
+        /// Convert to `fs.FileType`.
+        pub fn ftype(self: Type) fs.FileType {
+            return switch (self) {
+                .fifo => urd.unimplemented("ext: ftype=fifo"),
+                .chr => urd.unimplemented("ext4: ftype=chr"),
+                .dir => .directory,
+                .blk => urd.unimplemented("ext4: ftype=blk"),
+                .reg => .regular,
+                .lnk => .symlink,
+                .sock => .socket,
+            };
+        }
+    };
+
+    const Flags = packed struct(u32) {
+        /// This file requires secure deletion.
+        secure_deletion: bool,
+        /// This file should be preserved, should undeletion be desired.
+        unrm: bool,
+        /// File is compressed.
+        compressed: bool,
+        /// All writes to the file must be synchronous.
+        sync_write: bool,
+        /// File is immutable.
+        immutable: bool,
+        /// File can only be appended.
+        append_only: bool,
+        /// The dump utility should not dump this file.
+        no_dump: bool,
+        /// Do not update access time.
+        no_atime: bool,
+        /// Dirty compressed file.
+        dirtyc: bool,
+        /// File has one or more compressed clusters.
+        compblk: bool,
+        /// Do not compress file.
+        nocomp: bool,
+        /// Encrypted inode.
+        encrypted: bool,
+        /// Directory has hashed indexes.
+        hindex: bool,
+        /// AFS magic directory.
+        magic: bool,
+        /// File data must always be written through the journal.
+        journal: bool,
+        /// File tail should not be merged.
+        notail: bool,
+        /// All directory entry data should be written synchronously.
+        sync_dir: bool,
+        /// Top of directory hierarchies.
+        topdir: bool,
+        /// This is a huge file.
+        huge: bool,
+        /// inode uses extents.
+        extents: bool,
+        /// Verity protected file.
+        verity: bool,
+        /// inode stores a large extended attribute value in its data blocks.
+        eainode: bool,
+        /// This file has blocks allocated past EOF.
+        eof_block: bool,
+        /// Not used.
+        _23: u1 = 0,
+        /// inode is a snapshot.
+        snap: bool,
+        /// Not used.
+        _25: u1 = 0,
+        /// Snapshot is being deleted.
+        snap_deleted: bool,
+        /// Snapshot shrink has completed.
+        snap_shrunk: bool,
+        /// inode has inline data.
+        inline_data: bool,
+        /// Create children with the same project ID.
+        proj_inherit: bool,
+        /// Use case-insensitive lookups for directory contents.
+        casefold: bool,
+        /// Reserved.
+        _31: u1 = 0,
+
+        /// User-visible flags.
+        const user_visible_mask = 0x705B_DFFF;
+        /// User-modifiable flags.
+        const user_modifiable_mask = 0x604B_C0FF;
+    };
+
+    pub fn size(self: *const Inode) u64 {
+        if (self.mode.type == .reg) {
+            return bits.concat(u64, self.size_hi, self.size_lo);
+        } else {
+            return self.size_lo;
+        }
+    }
+
+    pub fn extentHeader(self: *const Inode) *const ExtentHeader {
+        return @ptrCast(&self.block);
+    }
+
+    comptime {
+        std.debug.assert(@sizeOf(Inode) == 128);
+    }
+};
+
+/// Extent tree header.
+const ExtentHeader = extern struct {
+    /// Magic number.
+    magic: u16,
+    /// Number of valid entries following the header.
+    entries: u16,
+    /// Maximum number of entries that could follow the header.
+    max: u16,
+    /// Depth of this extent node in the extent tree.
+    depth: u16,
+    /// Generation of the tree.
+    generation: u32,
+
+    const magic_value = 0xF30A;
+
+    /// Create an iterator over the valid entries in this extent node.
+    pub fn iter(self: *const ExtentHeader) fs.Error!Iterator {
+        if (self.magic != magic_value) {
+            @branchHint(.unlikely);
+            return fs.Error.CorruptedData;
+        }
+        if (self.entries > self.max or self.entries > 4) {
+            @branchHint(.unlikely);
+            return fs.Error.CorruptedData;
+        }
+        return .{
+            .count = self.entries,
+            .hdr = @intFromPtr(self),
+        };
+    }
+
+    const Iterator = struct {
+        /// Next entry index.
+        cur: usize = 0,
+        /// Number of valid entries.
+        count: usize,
+        /// Pointer to extent header.
+        hdr: usize,
+
+        pub fn next(self: *Iterator) ?*const ExtentNode {
+            if (self.cur >= self.count) return null;
+            defer self.cur += 1;
+            const entries: [*]const ExtentNode = @ptrFromInt(self.hdr + @sizeOf(ExtentHeader));
+            return &entries[self.cur];
+        }
+    };
+
+    comptime {
+        std.debug.assert(@sizeOf(ExtentHeader) == 12);
+    }
+};
+
+const ExtentNode = extern union {
+    /// Internal nodes of the extent tree.
+    index: Index,
+    /// Leaf nodes of the extent tree.
+    leaf: Leaf,
+
+    const Index = extern struct {
+        /// This index node covers file blocks from `block` onward.
+        block: u32,
+        /// Lower 32-bits of the block number of the extent node that is the next level lower in the tree.
+        leaf_lo: u32,
+        /// Upper 16-bits of the previous field.
+        leaf_hi: u16,
+        /// Not used.
+        unused: u16,
+
+        comptime {
+            std.debug.assert(@sizeOf(Index) == 12);
+        }
+    };
+
+    const Leaf = extern struct {
+        /// First file block number that this extent covers.
+        block: u32,
+        /// Number of blocks covered by extent.
+        len: u16,
+        /// Upper 16-bits of the physical block number to which this extent points.
+        start_hi: u16,
+        /// Lower 32-bits of the physical block number to which this extent points.
+        start_lo: u32,
+
+        /// Maximum length of initialized extent.
+        const max_len = 32768;
+
+        pub fn start(self: *const Leaf) u64 {
+            return bits.concat(u64, @as(u32, self.start_hi), self.start_lo);
+        }
+
+        comptime {
+            std.debug.assert(@sizeOf(Leaf) == 12);
+        }
+    };
+
+    comptime {
+        std.debug.assert(@sizeOf(ExtentNode) == 12);
     }
 };
 
