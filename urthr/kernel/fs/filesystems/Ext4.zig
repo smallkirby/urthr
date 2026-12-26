@@ -203,7 +203,7 @@ fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
     defer self.allocator.free(buf);
 
     const target = blk: for (0..nblocks) |lblk| {
-        const pblkn = try self.getPhysBlock(&impl.img, @intCast(lblk));
+        const pblkn = try self.getPhysBlock(&impl.img, lblk);
         const pblk = if (pblkn) |pblk| pblk else continue;
         try self.readStorage(pblk, buf);
 
@@ -283,16 +283,31 @@ const file_vtable = fs.File.Ops{
     .poll = fpoll,
 };
 
+/// ext4-specific file implementation.
+const FileImpl = struct {
+    /// ext4 filesystem this file belongs to.
+    ext4: *Self,
+
+    pub fn from(file: *fs.File) *FileImpl {
+        return @ptrCast(@alignCast(file.ctx));
+    }
+};
+
 fn fopen(inode: *fs.Inode, allocator: Allocator) fs.Error!*anyopaque {
-    _ = inode;
-    _ = allocator;
-    urd.unimplemented("ext4: fopen");
+    const impl = InodeImpl.from(inode);
+    const file = try allocator.create(FileImpl);
+    errdefer allocator.destroy(file);
+
+    file.* = .{
+        .ext4 = impl.ext4,
+    };
+
+    return file;
 }
 
 fn fclose(ctx: *anyopaque, allocator: Allocator) void {
-    _ = ctx;
-    _ = allocator;
-    urd.unimplemented("ext4: fclose");
+    const file: *FileImpl = @ptrCast(@alignCast(ctx));
+    allocator.destroy(file);
 }
 
 fn fiterate(iter: *fs.File.Iterator, allocator: Allocator) fs.Error!?fs.File.IterResult {
@@ -302,10 +317,45 @@ fn fiterate(iter: *fs.File.Iterator, allocator: Allocator) fs.Error!?fs.File.Ite
 }
 
 fn fread(file: *fs.File, buf: []u8, offset: usize) fs.Error!usize {
-    _ = file;
-    _ = buf;
-    _ = offset;
-    urd.unimplemented("ext4: fread");
+    const fimpl = FileImpl.from(file);
+    const inode = InodeImpl.from(file.path.dentry.getInode());
+    const self = fimpl.ext4;
+
+    if (offset >= inode.common.size) {
+        return 0;
+    }
+    if (buf.len == 0) {
+        return 0;
+    }
+
+    const remaining = inode.common.size - offset;
+    const to_read = @min(buf.len, remaining);
+    const tmp = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(tmp);
+
+    var nread: usize = 0;
+    while (nread < to_read) {
+        const off = (offset + nread) % self.info.block_size;
+        const n = @min(to_read - nread, self.info.block_size - off);
+        const lblk = (offset + nread) / self.info.block_size;
+        if (try self.getPhysBlock(&inode.img, lblk)) |pblk| {
+            try self.readStorage(pblk, tmp);
+            uaccess.copy(buf[nread..], tmp[off..], n) catch {
+                return fs.Error.IoError;
+            };
+        } else {
+            uzeroclear(buf[nread..][0..n]) catch {
+                return fs.Error.IoError;
+            };
+        }
+        nread += n;
+    }
+
+    if (nread == 0) {
+        return fs.Error.CorruptedData;
+    }
+
+    return nread;
 }
 
 fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
@@ -322,8 +372,13 @@ fn ftruncate(file: *fs.File, size: usize) fs.Error!void {
 }
 
 fn fpoll(file: *fs.File) fs.Error!fs.PollResult {
-    _ = file;
-    urd.unimplemented("ext4: fpoll");
+    return switch (file.getType()) {
+        .regular, .symlink, .socket => .{ .events = .{
+            .in = true,
+            .out = true,
+        } },
+        .directory => .{ .events = .none },
+    };
 }
 
 // =============================================================
@@ -380,8 +435,11 @@ fn inodePos(self: *const Self, inode: u32) fs.Error!Position {
 }
 
 /// Resolve a physical block number of the logical block within the inode.
+///
+/// Returns null if the logical block is not mapped to a physical block.
+///
 /// TODO: should be member function of Inode?
-fn getPhysBlock(_: *const Self, inode: *const Inode, lblk: u32) fs.Error!?u64 {
+fn getPhysBlock(_: *const Self, inode: *const Inode, lblk: usize) fs.Error!?u64 {
     if (!inode.flags.extents) {
         @branchHint(.unlikely);
         return fs.Error.Unsupported;
@@ -400,6 +458,23 @@ fn getPhysBlock(_: *const Self, inode: *const Inode, lblk: u32) fs.Error!?u64 {
             return leaf.start() + (lblk - first);
         }
     } else return null;
+}
+
+// =============================================================
+// Helpers
+// =============================================================
+
+/// Zero-clear the buffer.
+fn uzeroclear(buf: []u8) uaccess.Error!void {
+    const Z = struct {
+        const zero: [4096]u8 = @splat(0);
+    };
+    var offset: usize = 0;
+    while (offset < buf.len) {
+        const len = @min(buf.len - offset, Z.zero.len);
+        try uaccess.copy(buf[offset..], &Z.zero, len);
+        offset += len;
+    }
 }
 
 // =============================================================
