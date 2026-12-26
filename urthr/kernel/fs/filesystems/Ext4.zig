@@ -470,10 +470,57 @@ fn fread(file: *fs.File, buf: []u8, offset: usize) fs.Error!usize {
 }
 
 fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
-    _ = file;
-    _ = buf;
-    _ = offset;
-    urd.unimplemented("ext4: fwrite");
+    const fimpl = FileImpl.from(file);
+    const inode = InodeImpl.from(file.path.dentry.getInode());
+    const self = fimpl.ext4;
+
+    if (buf.len == 0 and offset <= inode.common.size) {
+        return 0;
+    }
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+    const end = std.math.add(usize, offset, buf.len) catch {
+        return fs.Error.InvalidArgument;
+    };
+    if (end > inode.common.size) {
+        return fs.Error.Unsupported; // TODO
+    }
+
+    const tmp = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(tmp);
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    var nwritten: usize = 0;
+    while (nwritten < buf.len) {
+        const lblk = (offset + nwritten) / self.info.block_size;
+        const off = (offset + nwritten) % self.info.block_size;
+        const n = @min(buf.len - nwritten, self.info.block_size - off);
+        if (try self.getPhysBlock(&inode.img, lblk)) |pblk| {
+            if (n == self.info.block_size) {
+                // Entire block write.
+                uaccess.copy(tmp, buf[nwritten..], n) catch {
+                    return if (nwritten > 0) nwritten else fs.Error.IoError;
+                };
+                try self.writeStorage(pblk, tmp);
+            } else {
+                // Read modify write.
+                try self.readStorage(pblk, tmp);
+                uaccess.copy(tmp[off..], buf[nwritten..], n) catch {
+                    return if (nwritten > 0) nwritten else fs.Error.IoError;
+                };
+                try self.writeStorage(pblk, tmp);
+            }
+        } else {
+            return fs.Error.Unsupported; // TODO
+        }
+
+        nwritten += n;
+    }
+
+    return nwritten;
 }
 
 fn ftruncate(file: *fs.File, size: usize) fs.Error!void {
