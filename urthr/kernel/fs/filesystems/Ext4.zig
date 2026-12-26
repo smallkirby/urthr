@@ -22,6 +22,8 @@ gdts: []BlockGroupDesc,
 
 /// Root directory inode.
 root: *InodeImpl,
+/// This filesystem is read-only.
+readonly: bool,
 /// Backing block device.
 device: block.Device,
 /// Serializes access to the filesystem.
@@ -71,6 +73,18 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
         log.err("Unsupported incompatible flag set: {X:0>8}", .{@backingInt(sb.feature_incompat)});
         return fs.Error.Unsupported;
     }
+    const supported_ro = std.mem.zeroInit(SuperBlock.FlagsRoCompat, .{
+        .sparse_super = true,
+        .large_file = true,
+        .huge_file = true,
+        .dir_nlink = true,
+        .extra_isize = true,
+    });
+    const ro = !bits.isandnotzero(sb.feature_ro_compat, supported_ro) or sb.feature_ro_compat.readonly;
+
+    if (ro) {
+        log.warn("This ext4 filesystem is read-only: {X:0>8}", .{@as(u32, @bitCast(sb.feature_ro_compat))});
+    }
 
     // Verify fields are valid.
     if (sb.log_block_size > 6) {
@@ -101,6 +115,7 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
         .sb = sb,
         .gdts = gdts,
         .device = device,
+        .readonly = ro,
         .allocator = allocator,
         .root = root,
     };
@@ -292,14 +307,37 @@ fn irmdir(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
 }
 
 fn ichmod(inode: *fs.Inode, mode: fs.FileMode) fs.Error!void {
-    _ = inode;
-    _ = mode;
-    urd.unimplemented("ext4: ichmod");
+    const impl = InodeImpl.from(inode);
+    const self = impl.ext4;
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    var copy = impl.img;
+    copy.mode.setMode(mode);
+    try self.writeInode(@intCast(impl.common.number), &copy);
+    impl.img = copy;
 }
 
 fn iutimes(inode: *fs.Inode) fs.Error!void {
-    _ = inode;
-    urd.unimplemented("ext4: iutimes");
+    const impl = InodeImpl.from(inode);
+    const self = impl.ext4;
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    var copy = impl.img;
+    copy.atime = try secs(inode.times.atime);
+    copy.ctime = try secs(inode.times.ctime);
+    copy.mtime = try secs(inode.times.mtime);
+    try self.writeInode(@intCast(impl.common.number), &copy);
+    impl.img = copy;
 }
 
 fn ideinit(inode: *fs.Inode) void {
@@ -472,6 +510,13 @@ fn readStorage(self: *const Self, pblk: u64, buf: []u8) fs.Error!void {
     try self.device.readBlocks(pblk * self.info.block_size / block_size, buf);
 }
 
+/// Write data to a physical block on storage.
+fn writeStorage(self: *const Self, pblk: u64, buf: []const u8) fs.Error!void {
+    const block_size = self.device.getBlockSize();
+    rtt.expectEqual(0, buf.len % block_size);
+    try self.device.writeBlocks(pblk * self.info.block_size / block_size, buf);
+}
+
 /// Read inode from disk.
 fn readInode(self: *const Self, inode: u32) fs.Error!Inode {
     const buf = try self.allocator.alloc(u8, self.info.block_size);
@@ -483,6 +528,19 @@ fn readInode(self: *const Self, inode: u32) fs.Error!Inode {
     const len = @min(self.info.inode_size, @sizeOf(Inode));
     @memcpy(std.mem.asBytes(&node)[0..len], buf[pos.offset..][0..len]);
     return node;
+}
+
+/// Write inode to disk.
+fn writeInode(self: *const Self, inode: u32, img: *const Inode) fs.Error!void {
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+    const pos = try self.inodePos(inode);
+    try self.readStorage(pos.block, buf);
+
+    rtt.expect(@sizeOf(Inode) <= 128); // don't overwrite extended field of inode
+    const len = @min(self.info.inode_size, @sizeOf(Inode));
+    @memcpy(buf[pos.offset..][0..len], std.mem.asBytes(img)[0..len]);
+    try self.writeStorage(pos.block, buf);
 }
 
 /// Calculate the position of inode.
@@ -585,6 +643,11 @@ fn uzeroclear(buf: []u8) uaccess.Error!void {
 /// Convert a seconds since the epoch timestamp to FS timestamp.
 fn timestamp(ts: u32) fs.Timestamp {
     return .{ .ns = @as(u64, ts) * std.time.ns_per_s };
+}
+
+/// Extract seconds from the timestamp.
+fn secs(ts: fs.Timestamp) fs.Error!u32 {
+    return std.math.cast(u32, ts.to().sec) orelse fs.Error.InvalidArgument;
 }
 
 // =============================================================
@@ -1169,6 +1232,21 @@ const Inode = extern struct {
                     .suid = self.isuid,
                 },
             };
+        }
+
+        pub fn setMode(self: *Mode, mode: fs.FileMode) void {
+            self.irusr = mode.user.read;
+            self.iwusr = mode.user.write;
+            self.ixusr = mode.user.exec;
+            self.irgrp = mode.group.read;
+            self.iwgrp = mode.group.write;
+            self.ixgrp = mode.group.exec;
+            self.iroth = mode.other.read;
+            self.iwoth = mode.other.write;
+            self.ixoth = mode.other.exec;
+            self.isvtx = mode.flags.sticky;
+            self.isgid = mode.flags.sgid;
+            self.isuid = mode.flags.suid;
         }
     };
 
