@@ -180,6 +180,18 @@ pub fn isset(val: anytype, nth: anytype) bool {
     return ((val >> @intCast(int_nth)) & 1) != 0;
 }
 
+/// Calculate `a & ~b` for any type.
+pub fn andnot(a: anytype, b: @TypeOf(a)) @TypeOf(a) {
+    const ai: RepInt(@TypeOf(a)) = @bitCast(a);
+    const bi: RepInt(@TypeOf(b)) = @bitCast(b);
+    return @bitCast(ai & ~bi);
+}
+
+/// Check if `a & ~b` is zero for any type.
+pub fn isandnotzero(a: anytype, b: @TypeOf(a)) bool {
+    return @as(RepInt(@TypeOf(a)), @bitCast(andnot(a, b))) == 0;
+}
+
 /// Get the representative integer type.
 fn RepInt(T: type) type {
     return switch (@typeInfo(T)) {

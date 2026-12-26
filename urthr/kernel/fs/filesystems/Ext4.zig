@@ -61,9 +61,23 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
     }
 
     // Check for unsupported flags.
-    if (sb.feature_incompat.meta_bg) {
-        log.err("meta_bg feature is not supported.", .{});
+    const supported_incompat = std.mem.zeroInit(SuperBlock.FlagsIncompat, .{
+        .filetype = true,
+        .extents = true,
+        .@"64bit" = true,
+        .flex_bg = true,
+    });
+    if (!bits.isandnotzero(sb.feature_incompat, supported_incompat)) {
+        log.err("Unsupported incompatible flag set: {X:0>8}", .{@backingInt(sb.feature_incompat)});
         return fs.Error.Unsupported;
+    }
+
+    // Verify fields are valid.
+    if (sb.log_block_size > 6) {
+        return fs.Error.CorruptedData; // must be <= 64KiB
+    }
+    if (sb.blocks_per_group == 0) {
+        return fs.Error.CorruptedData;
     }
 
     const blocks_count = sb.blocksCount();
@@ -105,6 +119,9 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
 
     // Create root directory inode.
     const iroot = try self.readInode(ninode_root);
+    if (iroot.mode.type != .dir) {
+        return fs.Error.CorruptedData;
+    }
     root.init(self, iroot, ninode_root);
 
     return self;
