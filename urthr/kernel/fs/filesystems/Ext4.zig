@@ -493,25 +493,57 @@ fn inodePos(self: *const Self, inode: u32) fs.Error!Position {
 /// Resolve a physical block number of the logical block within the inode.
 ///
 /// Returns null if the logical block is not mapped to a physical block.
-///
-/// TODO: should be member function of Inode?
-fn getPhysBlock(_: *const Self, inode: *const Inode, lblk: usize) fs.Error!?u64 {
+fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!?u64 {
     if (!inode.flags.extents) {
         @branchHint(.unlikely);
         return fs.Error.Unsupported;
     }
 
-    const ehdr = inode.extentHeader();
-    if (ehdr.depth != 0) {
-        urd.unimplemented("ext4: depth > 0");
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+
+    const cap_block = ExtentHeader.capacity(.block, self.info.block_size);
+    const cap_inline = ExtentHeader.capacity(.inode, self.info.block_size);
+    var cap = cap_inline;
+
+    // Descend the extent tree to find the leaf containing the logical block.
+    var ehdr = inode.extentHeader();
+    var depth = ehdr.depth;
+    while (depth > 0) : (depth -= 1) {
+        if (ehdr.depth != depth) {
+            @branchHint(.unlikely);
+            return fs.Error.CorruptedData;
+        }
+
+        var cand: ?*const ExtentNode.Index = null;
+        var iter = try ehdr.iter(cap);
+        while (iter.next()) |entry| : (cand = &entry.index) {
+            // Expecting extents are sorted.
+            if (entry.index.block > lblk) break;
+        }
+        cap = cap_block;
+
+        if (cand) |idx| {
+            try self.readStorage(idx.next(), buf);
+            ehdr = @alignCast(std.mem.bytesAsValue(ExtentHeader, buf));
+        } else {
+            return null;
+        }
+    }
+    if (depth != 0 or ehdr.depth != 0) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
     }
 
-    var iter = try ehdr.iter();
+    // Find the extent containing the logical block.
+    var iter = try ehdr.iter(cap);
     while (iter.next()) |entry| {
         const leaf = &entry.leaf;
         const first: u64 = leaf.block;
-        if (first <= lblk and lblk < first + leaf.len) {
-            return leaf.start() + (lblk - first);
+        const uninit = leaf.len > ExtentNode.Leaf.max_len;
+        const len = if (uninit) leaf.len - ExtentNode.Leaf.max_len else leaf.len;
+        if (first <= lblk and lblk < first + len) {
+            return if (uninit) null else leaf.start() + (lblk - first);
         }
     } else return null;
 }
@@ -1257,13 +1289,29 @@ const ExtentHeader = extern struct {
 
     const magic_value = 0xF30A;
 
+    /// Location where extents can be placed.
+    pub const Location = enum {
+        /// In inode's `block` field.
+        inode,
+        /// In a separate block.
+        block,
+    };
+
+    /// Calculate the capacity of extent nodes that can be stored at the given location.
+    pub fn capacity(location: Location, block_size: usize) usize {
+        return switch (location) {
+            .inode => 4,
+            .block => (block_size - @sizeOf(ExtentHeader)) / @sizeOf(ExtentNode),
+        };
+    }
+
     /// Create an iterator over the valid entries in this extent node.
-    pub fn iter(self: *const ExtentHeader) fs.Error!Iterator {
+    pub fn iter(self: *const ExtentHeader, cap: usize) fs.Error!Iterator {
         if (self.magic != magic_value) {
             @branchHint(.unlikely);
             return fs.Error.CorruptedData;
         }
-        if (self.entries > self.max or self.entries > 4) {
+        if (self.entries > self.max or self.entries > cap) {
             @branchHint(.unlikely);
             return fs.Error.CorruptedData;
         }
@@ -1309,6 +1357,10 @@ const ExtentNode = extern union {
         leaf_hi: u16,
         /// Not used.
         unused: u16,
+
+        pub fn next(self: *const Index) u64 {
+            return bits.concat(u64, @as(u32, self.leaf_hi), self.leaf_lo);
+        }
 
         comptime {
             std.debug.assert(@sizeOf(Index) == 12);
