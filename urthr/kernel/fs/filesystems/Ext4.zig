@@ -300,11 +300,54 @@ fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
 }
 
 fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMode, _: Allocator) fs.Error!*fs.Inode {
-    _ = dir;
-    _ = name;
-    _ = ftype;
-    _ = mode;
-    return fs.Error.Unsupported; // TODO
+    const impl = InodeImpl.from(dir);
+    const self = impl.ext4;
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    if (ftype != .regular) {
+        return fs.Error.Unsupported; // TODO
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    // Allocate an inode number.
+    const target = try self.allocInode(self.inodeGroup(dir.number));
+    errdefer self.freeInode(target) catch {};
+
+    // Create a new inode image.
+    var img = std.mem.zeroInit(Inode, .{
+        .mode = Inode.Mode.from(mode, ftype),
+        .size_lo = 0,
+        .links_count = 1,
+        .flags = std.mem.zeroInit(Inode.Flags, .{
+            .extents = true,
+        }),
+    });
+
+    // Initialize extent header.
+    const ehdr = img.extentHeader();
+    ehdr.* = .{
+        .magic = ExtentHeader.magic_value,
+        .entries = 0,
+        .max = max_inline_extents,
+        .depth = 0,
+        .generation = 0,
+    };
+
+    // Initialize inode slot.
+    try self.initInodeSlot(target, &img);
+
+    const inode = try self.allocator.create(InodeImpl);
+    errdefer self.allocator.destroy(inode);
+    inode.init(self, img, target);
+
+    // Append to directory entry.
+    try self.addDirEntry(impl, name, target, ftype);
+
+    return &inode.common;
 }
 
 fn irename(old_dir: *fs.Inode, _: []const u8, child: *fs.Inode, new_dir: *fs.Inode, new_name: []const u8, replaced: ?*fs.Inode) fs.Error!void {
@@ -313,19 +356,19 @@ fn irename(old_dir: *fs.Inode, _: []const u8, child: *fs.Inode, new_dir: *fs.Ino
     _ = new_dir;
     _ = new_name;
     _ = replaced;
-    urd.unimplemented("ext4: irename");
+    return fs.Error.Unsupported; // TODO
 }
 
 fn iunlink(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
     _ = dir;
     _ = dchild;
-    urd.unimplemented("ext4: iunlink");
+    return fs.Error.Unsupported; // TODO
 }
 
 fn irmdir(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
     _ = dir;
     _ = dchild;
-    urd.unimplemented("ext4: irmdir");
+    return fs.Error.Unsupported; // TODO
 }
 
 fn ichmod(inode: *fs.Inode, mode: fs.FileMode) fs.Error!void {
@@ -801,6 +844,41 @@ fn writeInode(self: *const Self, inode: u32, img: *const Inode) fs.Error!void {
     try self.writeStorage(pos.block, buf);
 }
 
+/// Initialize an inode slot on disk.
+fn initInodeSlot(self: *const Self, inode: u32, img: *const Inode) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+    const pos = try self.inodePos(inode);
+    try self.readStorage(pos.block, buf);
+
+    const slot = buf[pos.offset..][0..self.info.inode_size];
+    @memset(slot, 0);
+    @memcpy(slot[0..@sizeOf(Inode)], std.mem.asBytes(img));
+
+    if (self.info.inode_size > @sizeOf(Inode)) {
+        const excap = self.info.inode_size - @sizeOf(Inode);
+        const now = try secs(.now());
+        const isize_want = if (self.sb.want_extra_isize == 0) @sizeOf(Inode.Extra) else self.sb.want_extra_isize;
+        const extra = Inode.Extra{
+            .extra_isize = @min(isize_want, excap),
+            .checksum_hi = 0,
+            .ctime_extra = 0,
+            .mtime_extra = 0,
+            .atime_extra = 0,
+            .crtime = now,
+            .crtime_extra = 0,
+            .version_hi = 0,
+            .projid = 0,
+        };
+        const n = @min(excap, @sizeOf(Inode.Extra));
+        @memcpy(slot[@sizeOf(Inode)..][0..n], std.mem.asBytes(&extra)[0..n]);
+    }
+
+    try self.writeStorage(pos.block, buf);
+}
+
 // =============================================================
 // Block Allocation
 
@@ -918,6 +996,169 @@ fn markBlock(self: *Self, group: usize, bitmap: *Bitmap, index: usize, comptime 
     try self.writeBlockBitmap(group, bitmap);
     try self.writeGroupDesc(group);
     try self.writeSuperBlock();
+}
+
+// =============================================================
+// inode Allocation
+
+/// Read inode bitmap for the given block group.
+fn readInodeBitmap(self: *const Self, group: usize) fs.Error!Bitmap {
+    if (group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    errdefer self.allocator.free(buf);
+    try self.readStorage(self.gdts[group].inodeBitmap(), buf);
+    return .{ .data = buf };
+}
+
+/// Write inode bitmap for the given block group.
+fn writeInodeBitmap(self: *const Self, group: usize, bitmap: *const Bitmap) fs.Error!void {
+    if (group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    try self.writeStorage(self.gdts[group].inodeBitmap(), bitmap.data);
+}
+
+/// Allocate an inode in the given block group.
+///
+/// When the requested group has no free inodes, searches the remaining groups.
+fn allocInode(self: *Self, want_group: usize) fs.Error!u32 {
+    rtt.expect(self.lock.isLocked());
+
+    if (want_group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    for (0..self.gdts.len) |i| {
+        const group = (want_group + i) % self.gdts.len;
+        if (self.gdts[group].freeInodesCount() == 0) {
+            continue;
+        }
+
+        var bitmap = try self.readInodeBitmap(group);
+        defer bitmap.deinit(self.allocator);
+
+        if (bitmap.findFirstFree(null, self.info.inodes_per_group)) |index| {
+            try self.markInode(group, &bitmap, index, .alloc);
+            return @intCast(group * self.info.inodes_per_group + index + 1);
+        }
+    }
+    return fs.Error.NoSpace;
+}
+
+/// Free an inode.
+fn freeInode(self: *Self, inode: u64) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    if (inode == 0) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    const i = inode - 1;
+    const group = i / self.info.inodes_per_group;
+    const index = i % self.info.inodes_per_group;
+    if (group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    var bitmap = try self.readInodeBitmap(group);
+    defer bitmap.deinit(self.allocator);
+    if (!bitmap.isset(index)) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    try self.markInode(group, &bitmap, index, .free);
+}
+
+/// Change the state of the inode in the bitmap, and sync the bitmap and free inode counts to disk.
+///
+/// The counts are updated in the block group descriptor and the superblock.
+///
+/// TODO: merge with `markBlock`.
+fn markInode(self: *Self, group: usize, bitmap: *Bitmap, index: usize, comptime op: enum { alloc, free }) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    const gdt = &self.gdts[group];
+    const sb = self.sb;
+
+    // Update in-memory state.
+    switch (op) {
+        .alloc => {
+            if (gdt.freeInodesCount() == 0 or sb.freeInodesCount() == 0) {
+                @branchHint(.unlikely);
+                return fs.Error.CorruptedData;
+            }
+            rtt.expect(!bitmap.isset(index));
+            bitmap.set(index);
+            gdt.setFreeInodesCount(gdt.freeInodesCount() - 1);
+            sb.setFreeInodesCount(sb.freeInodesCount() - 1);
+        },
+        .free => {
+            rtt.expect(bitmap.isset(index));
+            bitmap.unset(index);
+            gdt.setFreeInodesCount(gdt.freeInodesCount() + 1);
+            sb.setFreeInodesCount(sb.freeInodesCount() + 1);
+        },
+    }
+
+    // Sync to disk.
+    try self.writeInodeBitmap(group, bitmap);
+    try self.writeGroupDesc(group);
+    try self.writeSuperBlock();
+}
+
+/// Append the inode to the directory.
+fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: fs.FileType) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    if (name.len == 0 or name.len > 255) {
+        return fs.Error.InvalidArgument;
+    }
+    if (dir.img.flags.hindex) {
+        return fs.Error.Unsupported;
+    }
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+
+    const nblocks = dir.img.size() / self.info.block_size;
+    const needed = DirEntry.length(name);
+    for (0..nblocks) |lblk| {
+        const pblk = switch (try self.getPhysBlock(&dir.img, lblk)) {
+            .mapped => |pblk| pblk,
+            .uninit, .hole => continue,
+        };
+        try self.readStorage(pblk, buf);
+
+        var iter = DirEntry.Iterator.init(buf);
+        if (try iter.nextEmptySlot(needed)) |entry| {
+            const used = entry.used();
+            const total = entry.reclen;
+            const new = if (used == 0) entry else blk: {
+                entry.reclen = @intCast(used);
+                break :blk util.ptradd(*DirEntry, entry, used);
+            };
+            new.* = .{
+                .inode = ino,
+                .reclen = @intCast(total - used),
+                .namelen = @intCast(name.len),
+                .filetype = .from(ftype),
+            };
+            @memcpy(new.nameptr()[0..name.len], name);
+
+            return self.writeStorage(pblk, buf);
+        }
+    }
+    return fs.Error.Unsupported; // TODO
 }
 
 // =============================================================
@@ -1587,6 +1828,14 @@ const SuperBlock = extern struct {
         self.free_blocks_count_hi = @truncate(count >> 32);
     }
 
+    pub fn freeInodesCount(self: *const SuperBlock) u32 {
+        return self.free_inodes_count;
+    }
+
+    pub fn setFreeInodesCount(self: *SuperBlock, count: u32) void {
+        self.free_inodes_count = count;
+    }
+
     comptime {
         std.debug.assert(@sizeOf(SuperBlock) == 0x400);
     }
@@ -1677,8 +1926,13 @@ const BlockGroupDesc = extern struct {
         self.free_blocks_count_hi = @truncate(count >> 32);
     }
 
-    pub fn freeInodesCount(self: *const BlockGroupDesc) u64 {
-        return bits.concat(u64, @as(u32, self.free_inodes_count_hi), self.free_inodes_count_lo);
+    pub fn freeInodesCount(self: *const BlockGroupDesc) u32 {
+        return bits.concat(u32, @as(u16, self.free_inodes_count_hi), self.free_inodes_count_lo);
+    }
+
+    pub fn setFreeInodesCount(self: *BlockGroupDesc, count: u32) void {
+        self.free_inodes_count_lo = @truncate(count);
+        self.free_inodes_count_hi = @truncate(count >> 16);
     }
 
     comptime {
@@ -1724,6 +1978,32 @@ const Inode = extern struct {
     obso_faddr: u32,
     /// Information specific to creator.
     osd2: [12]u8,
+
+    /// Extended inode fields.
+    const Extra = extern struct {
+        /// Size of this inode - 128.
+        extra_isize: u16,
+        /// Upper 16-bits of the inode checksum.
+        checksum_hi: u16,
+        /// Extra change time bits.
+        ctime_extra: u32,
+        /// Extra modification time bits.
+        mtime_extra: u32,
+        /// Extra access time bits.
+        atime_extra: u32,
+        /// File creation time, in seconds since the epoch.
+        crtime: u32,
+        /// Extra file creation time bits.
+        crtime_extra: u32,
+        /// Upper 32-bits for version number.
+        version_hi: u32,
+        /// Project ID.
+        projid: u32,
+
+        comptime {
+            std.debug.assert(@sizeOf(Extra) == 32);
+        }
+    };
 
     const Mode = packed struct(u16) {
         /// Others may execute.
@@ -1779,19 +2059,26 @@ const Inode = extern struct {
             };
         }
 
+        pub fn from(mode: fs.FileMode, ftype: fs.FileType) Mode {
+            return .{
+                .irusr = mode.user.read,
+                .iwusr = mode.user.write,
+                .ixusr = mode.user.exec,
+                .irgrp = mode.group.read,
+                .iwgrp = mode.group.write,
+                .ixgrp = mode.group.exec,
+                .iroth = mode.other.read,
+                .iwoth = mode.other.write,
+                .ixoth = mode.other.exec,
+                .isvtx = mode.flags.sticky,
+                .isgid = mode.flags.sgid,
+                .isuid = mode.flags.suid,
+                .type = .from(ftype),
+            };
+        }
+
         pub fn setMode(self: *Mode, mode: fs.FileMode) void {
-            self.irusr = mode.user.read;
-            self.iwusr = mode.user.write;
-            self.ixusr = mode.user.exec;
-            self.irgrp = mode.group.read;
-            self.iwgrp = mode.group.write;
-            self.ixgrp = mode.group.exec;
-            self.iroth = mode.other.read;
-            self.iwoth = mode.other.write;
-            self.ixoth = mode.other.exec;
-            self.isvtx = mode.flags.sticky;
-            self.isgid = mode.flags.sgid;
-            self.isuid = mode.flags.suid;
+            self.* = .from(mode, self.type.ftype());
         }
     };
 
@@ -1821,6 +2108,15 @@ const Inode = extern struct {
                 .reg => .regular,
                 .lnk => .symlink,
                 .sock => .socket,
+            };
+        }
+
+        pub fn from(ft: fs.FileType) Type {
+            return switch (ft) {
+                .directory => .dir,
+                .regular => .reg,
+                .symlink => .lnk,
+                .socket => .sock,
             };
         }
     };
@@ -2083,7 +2379,7 @@ const DirEntry = extern struct {
     /// File type code.
     filetype: FileType,
     /// File name.
-    _name: [0]u8,
+    _name: [0]u8 = @splat(0),
 
     const FileType = enum(u8) {
         /// Unknown.
@@ -2115,11 +2411,37 @@ const DirEntry = extern struct {
                 .sock => .socket,
             };
         }
+
+        pub fn from(ft: fs.FileType) FileType {
+            return switch (ft) {
+                .regular => .reg,
+                .directory => .dir,
+                .symlink => .lnk,
+                .socket => .sock,
+            };
+        }
     };
 
+    /// Get a slice of the file name.
     pub fn name(self: *const DirEntry) []const u8 {
         const ptr: [*]const u8 = @ptrCast(self);
         return ptr[@sizeOf(DirEntry)..][0..self.namelen];
+    }
+
+    /// Get a pointer to the file name.
+    pub fn nameptr(self: *DirEntry) [*]u8 {
+        const ptr: [*]u8 = @ptrCast(self);
+        return ptr + @sizeOf(DirEntry);
+    }
+
+    /// Get the number of bytes used by this directory entry.
+    pub fn used(self: *const DirEntry) usize {
+        return if (self.inode == ninode_noexist) 0 else length(self.name());
+    }
+
+    /// Calculate the number of bytes needed to store a directory entry with the given name.
+    fn length(n: []const u8) usize {
+        return std.mem.alignForward(usize, @sizeOf(DirEntry) + n.len, 4);
     }
 
     const Iterator = struct {
@@ -2135,19 +2457,7 @@ const DirEntry = extern struct {
         pub fn next(self: *Iterator) fs.Error!?*const DirEntry {
             while (self.cur + @sizeOf(DirEntry) <= self.data.len) {
                 const entry = util.ptradd(*const DirEntry, self.data, self.cur);
-
-                if (entry.reclen < @sizeOf(DirEntry)) {
-                    return fs.Error.CorruptedData;
-                }
-                if (entry.reclen % 4 != 0) {
-                    return fs.Error.CorruptedData;
-                }
-                if (self.cur + entry.reclen > self.data.len) {
-                    return fs.Error.CorruptedData;
-                }
-                if (@sizeOf(DirEntry) + entry.namelen > entry.reclen) {
-                    return fs.Error.CorruptedData;
-                }
+                try self.verify(entry);
                 self.cur += entry.reclen;
 
                 if (entry.inode == ninode_noexist) {
@@ -2158,6 +2468,36 @@ const DirEntry = extern struct {
             }
 
             return null;
+        }
+
+        /// Find an unused slot with enough space for `need` bytes.
+        pub fn nextEmptySlot(self: *Iterator, need: usize) fs.Error!?*DirEntry {
+            while (self.cur + @sizeOf(DirEntry) <= self.data.len) {
+                const entry = util.ptradd(*DirEntry, self.data, self.cur);
+                try self.verify(entry);
+                self.cur += entry.reclen;
+
+                if (entry.reclen - entry.used() >= need) {
+                    return entry;
+                }
+            }
+
+            return null;
+        }
+
+        fn verify(self: *const Iterator, entry: *const DirEntry) fs.Error!void {
+            if (entry.reclen < @sizeOf(DirEntry)) {
+                return fs.Error.CorruptedData;
+            }
+            if (entry.reclen % 4 != 0) {
+                return fs.Error.CorruptedData;
+            }
+            if (self.cur + entry.reclen > self.data.len) {
+                return fs.Error.CorruptedData;
+            }
+            if (@sizeOf(DirEntry) + entry.namelen > entry.reclen) {
+                return fs.Error.CorruptedData;
+            }
         }
     };
 

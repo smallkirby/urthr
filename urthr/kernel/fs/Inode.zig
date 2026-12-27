@@ -184,7 +184,8 @@ pub fn create(self: *Self, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
             mode,
             allocator,
         );
-        if (inode.times.none()) inode.times = .now();
+        errdefer inode.unref();
+        try self.completeCreation(inode);
         return inode;
     } else {
         return Error.Unsupported;
@@ -248,7 +249,8 @@ pub fn symlink(self: *Self, name: []const u8, target: []const u8, allocator: All
             target,
             allocator,
         );
-        if (inode.times.none()) inode.times = .now();
+        errdefer inode.unref();
+        try self.completeCreation(inode);
         return inode;
     } else {
         return Error.Unsupported;
@@ -393,6 +395,22 @@ pub fn checkOwnerChangeable(self: *const Self, cred: Credential, uid: ?u32, gid:
 // =============================================================
 // Helpers
 // =============================================================
+
+/// Finish the creation of the inode under this directory.
+fn completeCreation(self: *Self, child: *Self) Error!void {
+    const now = fs.Timestamp.now();
+
+    if (child.times.none()) child.times = .{
+        .atime = now,
+        .mtime = now,
+        .ctime = now,
+    };
+    try child.persistTimes();
+
+    self.times.mtime = now;
+    self.times.ctime = now;
+    try self.persistTimes();
+}
 
 /// Persist the inode's current timestamps.
 fn persistTimes(self: *Self) Error!void {
