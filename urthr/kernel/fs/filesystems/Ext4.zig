@@ -398,13 +398,80 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
     return &inode.common;
 }
 
-fn irename(old_dir: *fs.Inode, _: []const u8, child: *fs.Inode, new_dir: *fs.Inode, new_name: []const u8, replaced: ?*fs.Inode) fs.Error!void {
-    _ = old_dir;
-    _ = child;
-    _ = new_dir;
-    _ = new_name;
-    _ = replaced;
-    return fs.Error.Unsupported; // TODO
+fn irename(old_dir: *fs.Inode, old_name: []const u8, child: *fs.Inode, new_dir: *fs.Inode, new_name: []const u8, replaced: ?*fs.Inode) fs.Error!void {
+    const odir = InodeImpl.from(old_dir);
+    const ndir = InodeImpl.from(new_dir);
+    const cimpl = InodeImpl.from(child);
+    const rimpl: ?*InodeImpl = if (replaced) |r| InodeImpl.from(r) else null;
+    const self = odir.ext4;
+    const is_dir = child.ftype == .directory;
+    const moves_dir = is_dir and odir != ndir;
+
+    // Replace of directory must be rejected by VFS.
+    rtt.expect(rimpl == null or rimpl.?.common.ftype != .directory);
+
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    if (rimpl) |r| {
+        if (r.img.links_count == 0) {
+            @branchHint(.unlikely);
+            return fs.Error.CorruptedData;
+        }
+    }
+
+    // dir_nlink feature is not supported.
+    if (moves_dir and ndir.img.links_count == std.math.maxInt(u16)) {
+        return fs.Error.Unsupported;
+    }
+
+    // Make the new name reachable first.
+    if (rimpl) |r| try self.replaceDirEntry(
+        ndir,
+        new_name,
+        @intCast(r.common.number),
+        @intCast(child.number),
+        child.ftype,
+    ) else try self.addDirEntry(
+        ndir,
+        new_name,
+        @intCast(child.number),
+        child.ftype,
+    );
+    if (moves_dir) {
+        try self.setParentEntry(cimpl, @intCast(new_dir.number));
+    }
+
+    // Then remove the old name.
+    try self.removeDirEntry(odir, old_name, @intCast(child.number));
+
+    // ".." of the moved directory now references the new parent.
+    if (moves_dir) {
+        if (odir.img.links_count > 1) {
+            var img = odir.img;
+            img.links_count -= 1;
+            try odir.store(&img);
+        }
+        if (ndir.img.links_count > 1) {
+            var img = ndir.img;
+            img.links_count += 1;
+            try ndir.store(&img);
+        }
+    }
+
+    // Drop the reference from the replaced inode.
+    if (rimpl) |r| {
+        var img = r.img;
+        img.links_count -= 1;
+        try r.store(&img);
+        if (img.links_count == 0) {
+            r.unlinked = true;
+        }
+    }
 }
 
 fn iunlink(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
@@ -1373,6 +1440,64 @@ fn removeDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32) fs.E
     }
 
     return fs.Error.NotFound;
+}
+
+/// Makes the directory entry named `name` that points to `ino` point to `new_ino`.
+fn replaceDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, new_ino: u32, ftype: fs.FileType) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    if (dir.img.flags.hindex) {
+        return fs.Error.Unsupported;
+    }
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+
+    const nblocks = dir.img.size() / self.info.block_size;
+    for (0..nblocks) |lblk| {
+        const pblk = switch (try self.getPhysBlock(&dir.img, lblk)) {
+            .mapped => |pblk| pblk,
+            .uninit, .hole => continue,
+        };
+        try self.readStorage(pblk, buf);
+
+        var iter = DirEntry.Iterator.init(buf);
+        while (try iter.next()) |entry| {
+            if (entry.inode != ino or !std.mem.eql(u8, name, entry.name())) {
+                continue;
+            }
+
+            entry.inode = new_ino;
+            entry.filetype = .from(ftype);
+            return self.writeStorage(pblk, buf);
+        }
+    }
+
+    return fs.Error.NotFound;
+}
+
+/// Make the directory entry of `dir` for ".." point to the new `parent` inode.
+fn setParentEntry(self: *Self, dir: *InodeImpl, parent: u32) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    // Directory entries for "." and ".." are placed at the beginning.
+    const pblk = switch (try self.getPhysBlock(&dir.img, 0)) {
+        .mapped => |pblk| pblk,
+        .uninit, .hole => return fs.Error.CorruptedData,
+    };
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+    try self.readStorage(pblk, buf);
+
+    var iter = DirEntry.Iterator.init(buf);
+    while (try iter.next()) |entry| {
+        if (entry.isUsed() and std.mem.eql(u8, "..", entry.name())) {
+            entry.inode = parent;
+            return self.writeStorage(pblk, buf);
+        }
+    }
+
+    return fs.Error.CorruptedData;
 }
 
 /// Initialize a physical block at `pblk` for a new directory `ino`.
