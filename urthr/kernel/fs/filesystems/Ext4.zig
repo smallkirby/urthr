@@ -439,9 +439,39 @@ fn iunlink(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
 }
 
 fn irmdir(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
-    _ = dir;
-    _ = dchild;
-    return fs.Error.Unsupported; // TODO
+    const dimpl = InodeImpl.from(dir);
+    const self = dimpl.ext4;
+    const child = InodeImpl.from(dchild.getInode());
+    rtt.expectEqual(.directory, dir.ftype);
+    rtt.expectEqual(.directory, child.common.ftype);
+
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    if (dimpl.img.links_count == 0) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    // Remove the directory entry first.
+    try self.removeDirEntry(dimpl, dchild.name, @intCast(child.common.number));
+
+    // Then decrement the link count.
+    var img = child.img;
+    img.links_count = 0;
+    try child.store(&img);
+    child.unlinked = true; // unlink unconditionally
+
+    // ".." of the removed directory no longer references the parent.
+    if (dimpl.img.links_count > 1) {
+        var dimg = dimpl.img;
+        dimg.links_count -= 1;
+        try dimpl.store(&dimg);
+    }
 }
 
 fn ichmod(inode: *fs.Inode, mode: fs.FileMode) fs.Error!void {
@@ -1230,6 +1260,12 @@ fn releaseInode(self: *Self, inode: *InodeImpl) fs.Error!void {
         }
     }
     try self.freeInode(inode.common.number);
+
+    // Update directory count.
+    if (inode.common.ftype == .directory) {
+        const dgroup = self.inodeGroup(inode.common.number);
+        try self.updateDirCount(dgroup, .dec);
+    }
 }
 
 // =============================================================

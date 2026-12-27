@@ -856,9 +856,13 @@ fn isEmptyDir(path: Path, allocator: Allocator) Error!bool {
     }, allocator);
     defer file.unref();
 
+    // Filesystems may or may not report "." and "..".
     var iter = try file.iterator();
-    if (try iter.next(allocator)) |ent| {
-        ent.deinit(allocator);
+    while (try iter.next(allocator)) |ent| {
+        defer ent.deinit(allocator);
+        if (std.mem.eql(u8, ".", ent.name) or std.mem.eql(u8, "..", ent.name)) {
+            continue;
+        }
         return false;
     }
     return true;
