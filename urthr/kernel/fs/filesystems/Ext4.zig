@@ -37,6 +37,8 @@ const Info = struct {
     block_size: u32,
     /// Number of blocks per block group.
     blocks_per_group: u32,
+    /// Number of 512-byte sectors per block for inode `blocks` field.
+    iblock_unit: u32,
     /// Size in bytes of an inode.
     inode_size: u32,
     /// Number of inodes per block group.
@@ -55,7 +57,7 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
     // Save in-memory copy of the superblock.
     const sb = try allocator.create(SuperBlock);
     errdefer allocator.destroy(sb);
-    try device.readBlocks(group0_padding / device.getBlockSize(), std.mem.asBytes(sb));
+    try device.readBlocks(sb_offset / device.getBlockSize(), std.mem.asBytes(sb));
 
     // Check if this is ext4.
     if (sb.magic != SuperBlock.magic_value) {
@@ -96,8 +98,10 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
 
     const blocks_count = sb.blocksCount();
     const group_count = @divCeil(blocks_count, sb.blocks_per_group);
+    const block_size = std.math.shl(u32, 1024, sb.log_block_size);
     const info: Info = .{
-        .block_size = std.math.shl(u32, 1024, sb.log_block_size),
+        .block_size = block_size,
+        .iblock_unit = block_size / 512,
         .blocks_per_group = sb.blocks_per_group,
         .inode_size = sb.inode_size,
         .inodes_per_group = sb.inodes_per_group,
@@ -658,21 +662,21 @@ fn writeStorage(self: *const Self, pblk: u64, buf: []const u8) fs.Error!void {
 /// Write the current in-memory superblock to disk.
 fn writeSuperBlock(self: *const Self) fs.Error!void {
     const dblk_size = self.device.getBlockSize();
-    const start = group0_padding / dblk_size;
+    const start = sb_offset / dblk_size;
     const len = @max(dblk_size, @sizeOf(SuperBlock));
 
     const buf = try self.allocator.alloc(u8, len);
     defer self.allocator.free(buf);
     try self.device.readBlocks(start, buf);
     @memcpy(
-        buf[group0_padding % dblk_size ..][0..@sizeOf(SuperBlock)],
+        buf[sb_offset % dblk_size ..][0..@sizeOf(SuperBlock)],
         std.mem.asBytes(self.sb),
     );
     try self.device.writeBlocks(start, buf);
 }
 
-/// Write the current in-memory group descriptor table to disk.
-fn writeGdt(self: *const Self, group: usize) fs.Error!void {
+/// Write the current in-memory group descriptor to disk.
+fn writeGroupDesc(self: *const Self, group: usize) fs.Error!void {
     const goffset = group * self.info.desc_size;
     const blk = self.sb.first_data_block + 1 + goffset / self.info.block_size;
     const len = @min(self.info.desc_size, @sizeOf(BlockGroupDesc));
@@ -818,8 +822,7 @@ fn allocBlock(self: *Self, want_group: usize) fs.Error!u64 {
 
     for (0..self.gdts.len) |i| {
         const group = (want_group + i) % self.gdts.len;
-        const gdt = &self.gdts[group];
-        if (gdt.freeBlocksCount() == 0) {
+        if (self.gdts[group].freeBlocksCount() == 0) {
             continue;
         }
 
@@ -827,16 +830,7 @@ fn allocBlock(self: *Self, want_group: usize) fs.Error!u64 {
         defer bitmap.deinit(self.allocator);
 
         if (bitmap.findFirstFree(null, self.groupBlockCount(group))) |index| {
-            // Update in-memory state.
-            bitmap.set(index);
-            gdt.setFreeBlocksCount(gdt.freeBlocksCount() - 1);
-            self.sb.setFreeBlocksCount(self.sb.freeBlocksCount() - 1);
-
-            // Sync to disk.
-            try self.writeBlockBitmap(group, &bitmap);
-            try self.writeGdt(group);
-            try self.writeSuperBlock();
-
+            try self.markBlock(group, &bitmap, index, .alloc);
             return self.groupFirstBlock(group) + index;
         }
     }
@@ -858,7 +852,6 @@ fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
         @branchHint(.unlikely);
         return fs.Error.CorruptedData;
     }
-    const gdt = &self.gdts[group];
 
     var bitmap = try self.readBlockBitmap(group);
     defer bitmap.deinit(self.allocator);
@@ -867,14 +860,41 @@ fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
         return fs.Error.CorruptedData;
     }
 
+    try self.markBlock(group, &bitmap, index, .free);
+}
+
+/// Change the state of the block in the bitmap, and sync the bitmap and free block counts to disk.
+///
+/// The counts are updated in the block group descriptor and the superblock.
+fn markBlock(self: *Self, group: usize, bitmap: *Bitmap, index: usize, comptime op: enum { alloc, free }) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    const gdt = &self.gdts[group];
+    const sb = self.sb;
+
     // Update in-memory state.
-    bitmap.unset(index);
-    gdt.setFreeBlocksCount(gdt.freeBlocksCount() + 1);
-    self.sb.setFreeBlocksCount(self.sb.freeBlocksCount() + 1);
+    switch (op) {
+        .alloc => {
+            if (gdt.freeBlocksCount() == 0 or sb.freeBlocksCount() == 0) {
+                @branchHint(.unlikely);
+                return fs.Error.CorruptedData;
+            }
+            rtt.expect(!bitmap.isset(index));
+            bitmap.set(index);
+            gdt.setFreeBlocksCount(gdt.freeBlocksCount() - 1);
+            sb.setFreeBlocksCount(sb.freeBlocksCount() - 1);
+        },
+        .free => {
+            rtt.expect(bitmap.isset(index));
+            bitmap.unset(index);
+            gdt.setFreeBlocksCount(gdt.freeBlocksCount() + 1);
+            sb.setFreeBlocksCount(sb.freeBlocksCount() + 1);
+        },
+    }
 
     // Sync to disk.
-    try self.writeBlockBitmap(group, &bitmap);
-    try self.writeGdt(group);
+    try self.writeBlockBitmap(group, bitmap);
+    try self.writeGroupDesc(group);
     try self.writeSuperBlock();
 }
 
@@ -979,7 +999,7 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
             last.len < ExtentNode.Leaf.max_len)
         {
             last.len += 1;
-            inode.setBlocks(inode.blocks() + self.info.block_size / 512);
+            inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
             return;
         }
     }
@@ -996,7 +1016,7 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
         .start_lo = @truncate(pblk),
     };
     ehdr.entries += 1;
-    inode.setBlocks(inode.blocks() + self.info.block_size / 512);
+    inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
 }
 
 // =============================================================
@@ -1072,7 +1092,7 @@ fn truncateExtents(self: *const Self, inode: *Inode, new_size: usize, freed: []R
     ehdr.entries = nkept;
 
     // Update inode content.
-    const sectors = std.math.cast(u32, nfreed_blocks * (self.info.block_size / 512)) orelse {
+    const sectors = std.math.cast(u32, nfreed_blocks * self.info.iblock_unit) orelse {
         return fs.Error.CorruptedData;
     };
     if (sectors > inode.blocks()) {
@@ -1136,7 +1156,7 @@ fn secs(ts: fs.Timestamp) fs.Error!u32 {
 // =============================================================
 
 /// Group 0 padding size in bytes.
-const group0_padding = 1024;
+const sb_offset = 1024;
 
 /// inode number for non-existent inodes.
 const ninode_noexist = 0;
