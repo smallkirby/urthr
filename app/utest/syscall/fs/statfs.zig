@@ -45,6 +45,8 @@ test "fstatfs returns the same result as statfs" {
 }
 
 test "statfs on FAT32 reports clusters and tracks allocation" {
+    try utest.skipUnlessFat32("/");
+
     const before = try statfs("/");
     try testing.expectEqual(0x4D44, before.f_type);
     try testing.expect(before.f_bsize > 0);

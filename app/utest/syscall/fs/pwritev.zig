@@ -105,6 +105,8 @@ test "at a nonzero offset writes without moving the file offset" {
 }
 
 test "beyond the maximum FAT32 file size fails with EINVAL" {
+    try utest.skipUnlessFat32("/");
+
     const init = utest.getInit();
     var t = Test.init();
 
