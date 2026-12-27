@@ -22,7 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         BUILD_TYPE: [Debug, ReleaseSafe, ReleaseFast]
+        FS_TYPE: [ext4]
         IOMMU: [false, true]
+        include:
+          - { BUILD_TYPE: Debug, FS_TYPE: fat32, IOMMU: false }
+          - { BUILD_TYPE: ReleaseFast, FS_TYPE: fat32, IOMMU: true }
 
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +45,8 @@ jobs:
             cpp \
             mtools \
             dosfstools \
+            e2fsprogs \
+            fakeroot \
             parted \
             python3
 
@@ -56,6 +62,7 @@ jobs:
             -Dboard=q35 \
             -Dqemu=$QEMU_DIR/bin \
             -Diommu=${{ matrix.IOMMU }} \
+            -Dfstype=${{ matrix.FS_TYPE }} \
             -Drtt \
             -Drestart \
             -Dinit=/bin/utest \
@@ -71,6 +78,7 @@ jobs:
             -Dboard=q35 \
             -Dqemu=$QEMU_DIR/bin \
             -Diommu=${{ matrix.IOMMU }} \
+            -Dfstype=${{ matrix.FS_TYPE }} \
             -Drtt \
             -Drestart \
             -Dinit=/bin/utest \
