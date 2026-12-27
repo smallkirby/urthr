@@ -578,10 +578,46 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
     return nwritten;
 }
 
-fn ftruncate(file: *fs.File, size: usize) fs.Error!void {
-    _ = file;
-    _ = size;
-    urd.unimplemented("ext4: ftruncate");
+fn ftruncate(file: *fs.File, new_size: usize) fs.Error!void {
+    const fimpl = FileImpl.from(file);
+    const inode = InodeImpl.from(file.path.dentry.getInode());
+    const self = fimpl.ext4;
+
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    const old_size = inode.common.size;
+    if (new_size == old_size) {
+        return;
+    }
+
+    // Extending creates a hole. No block is allocated.
+    if (new_size > old_size) {
+        return self.updateSize(inode, new_size);
+    }
+
+    // Collect freed extents and update the inode.
+    var img = inode.img;
+    var freed: [max_inline_extents]Range = undefined;
+    const nfreed = try self.truncateExtents(&img, new_size, &freed);
+    img.setSize(new_size);
+    try self.writeInode(@intCast(inode.common.number), &img);
+    inode.img = img;
+    inode.common.size = new_size;
+
+    // Release physical blocks.
+    for (freed[0..nfreed]) |range| {
+        for (0..range.len) |i| {
+            try self.freeBlock(range.start + i);
+        }
+    }
+
+    // Clear the bytes beyond the new EOF in the last block.
+    try self.zeroTail(&inode.img, new_size);
 }
 
 fn fpoll(file: *fs.File) fs.Error!fs.PollResult {
@@ -660,6 +696,86 @@ fn updateSize(self: *Self, inode: *InodeImpl, new_size: usize) fs.Error!void {
     try self.writeInode(@intCast(inode.common.number), &img);
     inode.img = img;
     inode.common.size = new_size;
+}
+
+/// Drop the extents beyond the new size from the inode image.
+///
+/// Physical blocks that are no longer referenced are stored to `freed`.
+/// Returns the number of the stored ranges.
+///
+/// Blocks are NOT released here.
+fn truncateExtents(self: *const Self, inode: *Inode, new_size: usize, freed: []Range) fs.Error!usize {
+    rtt.expect(freed.len >= max_inline_extents);
+
+    const ehdr = inode.extentHeader();
+    try ehdr.validate(max_inline_extents);
+    if (ehdr.depth > 0) {
+        return fs.Error.Unsupported; // TODO
+    }
+
+    const leaves: [*]ExtentNode = util.ptradd([*]ExtentNode, ehdr, @sizeOf(ExtentHeader));
+    const keep_blocks = @divCeil(new_size, self.info.block_size);
+    var nkept: u16 = 0;
+    var nfreed: usize = 0;
+    var nfreed_blocks: u64 = 0;
+
+    for (0..ehdr.entries) |i| {
+        const leaf = &leaves[i].leaf;
+        const uninit = leaf.isuninit();
+        const len = leaf.length();
+
+        // Entire extent is kept.
+        if (leaf.block >= keep_blocks) {
+            freed[nfreed] = .{ .start = leaf.start(), .len = len };
+            nfreed += 1;
+            nfreed_blocks += len;
+            continue;
+        }
+
+        nkept += 1;
+
+        // Partial extent is kept.
+        if (@as(u64, leaf.block) + len > keep_blocks) {
+            const n: u16 = @intCast(keep_blocks - leaf.block);
+            freed[nfreed] = .{ .start = leaf.start() + n, .len = len - n };
+            nfreed += 1;
+            nfreed_blocks += len - n;
+            leaf.len = if (uninit) n + ExtentNode.Leaf.max_len else n;
+        }
+    }
+    ehdr.entries = nkept;
+
+    // Update inode content.
+    const sectors = std.math.cast(u32, nfreed_blocks * (self.info.block_size / 512)) orelse {
+        return fs.Error.CorruptedData;
+    };
+    if (sectors > inode.blocks()) {
+        return fs.Error.CorruptedData;
+    }
+    inode.setBlocks(inode.blocks() - sectors);
+
+    return nfreed;
+}
+
+/// Zero clear the bytes beyond `offset`-th byte in the file.
+///
+/// If `offset` is block-aligned, this function does nothing.
+fn zeroTail(self: *const Self, inode: *const Inode, offset: usize) fs.Error!void {
+    const off = offset % self.info.block_size;
+    if (off == 0) {
+        return;
+    }
+
+    switch (try self.getPhysBlock(inode, offset / self.info.block_size)) {
+        .mapped => |pblk| {
+            const tmp = try self.allocator.alloc(u8, self.info.block_size);
+            defer self.allocator.free(tmp);
+            try self.readStorage(pblk, tmp);
+            @memset(tmp[off..], 0);
+            try self.writeStorage(pblk, tmp);
+        },
+        .uninit, .hole => {},
+    }
 }
 
 /// Calculate the position of inode.
@@ -767,8 +883,8 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
 
     if (ehdr.entries > 0) {
         const last = &leaves[ehdr.entries - 1].leaf;
-        const uninit = last.len > ExtentNode.Leaf.max_len;
-        const last_len = if (uninit) last.len - ExtentNode.Leaf.max_len else last.len;
+        const uninit = last.isuninit();
+        const last_len = last.length();
 
         if (lblk < last.block + last_len) {
             return fs.Error.Unsupported; // TODO
@@ -926,8 +1042,8 @@ fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!Ex
     while (iter.next()) |entry| {
         const leaf = &entry.leaf;
         const first: u64 = leaf.block;
-        const uninit = leaf.len > ExtentNode.Leaf.max_len;
-        const len = if (uninit) leaf.len - ExtentNode.Leaf.max_len else leaf.len;
+        const uninit = leaf.isuninit();
+        const len = leaf.length();
         if (first <= lblk and lblk < first + len) {
             return if (uninit)
                 .uninit
@@ -940,6 +1056,14 @@ fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!Ex
 // =============================================================
 // Helpers
 // =============================================================
+
+/// Physical block range.
+const Range = struct {
+    /// Start of the range.
+    start: u64,
+    /// Length of the range.
+    len: u32,
+};
 
 /// Zero-clear the buffer.
 fn uzeroclear(buf: []u8) uaccess.Error!void {
@@ -1720,6 +1844,9 @@ const Inode = extern struct {
     }
 };
 
+/// Maximum number of extents stored in the inode.
+const max_inline_extents = ExtentHeader.capacity(.inode, undefined);
+
 /// Extent tree header.
 const ExtentHeader = extern struct {
     /// Magic number.
@@ -1840,6 +1967,14 @@ const ExtentNode = extern union {
 
         pub fn start(self: *const Leaf) u64 {
             return bits.concat(u64, @as(u32, self.start_hi), self.start_lo);
+        }
+
+        pub fn length(self: *const Leaf) u16 {
+            return if (self.isuninit()) self.len - max_len else self.len;
+        }
+
+        pub fn isuninit(self: *const Leaf) bool {
+            return self.len > max_len;
         }
 
         comptime {
