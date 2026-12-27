@@ -215,6 +215,7 @@ const inode_vtable = fs.Inode.Ops{
     .unlink = &iunlink,
     .rmdir = &irmdir,
     .chmod = &ichmod,
+    .chown = &ichown,
     .rename = &irename,
     .utimes = &iutimes,
     .deinit = &ideinit,
@@ -339,6 +340,27 @@ fn ichmod(inode: *fs.Inode, mode: fs.FileMode) fs.Error!void {
 
     var copy = impl.img;
     copy.mode.setMode(mode);
+    try impl.store(&copy);
+}
+
+fn ichown(inode: *fs.Inode, uid: ?u32, gid: ?u32) fs.Error!void {
+    const impl = InodeImpl.from(inode);
+    const self = impl.ext4;
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    // TODO: upper 16 bits of UID and GID are stored in `osd2`, but not supported yet.
+    var copy = impl.img;
+    if (uid) |v| {
+        copy.uid = std.math.cast(u16, v) orelse return fs.Error.InvalidArgument;
+    }
+    if (gid) |v| {
+        copy.gid = std.math.cast(u16, v) orelse return fs.Error.InvalidArgument;
+    }
     try impl.store(&copy);
 }
 
