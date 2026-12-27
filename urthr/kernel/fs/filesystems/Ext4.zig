@@ -1130,6 +1130,7 @@ fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: 
     const buf = try self.allocator.alloc(u8, self.info.block_size);
     defer self.allocator.free(buf);
 
+    // Check if there's room in the existing blocks.
     const nblocks = dir.img.size() / self.info.block_size;
     const needed = DirEntry.length(name);
     for (0..nblocks) |lblk| {
@@ -1147,18 +1148,35 @@ fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: 
                 entry.reclen = @intCast(used);
                 break :blk util.ptradd(*DirEntry, entry, used);
             };
-            new.* = .{
-                .inode = ino,
-                .reclen = @intCast(total - used),
-                .namelen = @intCast(name.len),
-                .filetype = .from(ftype),
-            };
-            @memcpy(new.nameptr()[0..name.len], name);
+            new.init(ino, @intCast(total - used), name, .from(ftype));
 
             return self.writeStorage(pblk, buf);
         }
     }
-    return fs.Error.Unsupported; // TODO
+
+    // No room in the existing blocks. Append a new block to the directory.
+    const reclen = std.math.cast(u16, self.info.block_size) orelse {
+        return fs.Error.Unsupported;
+    };
+    const lblk = std.math.cast(u32, nblocks) orelse {
+        return fs.Error.Unsupported;
+    };
+    const pblk = try self.allocBlock(self.inodeGroup(dir.common.number));
+    errdefer self.freeBlock(pblk) catch unreachable;
+
+    // Write the directory entry first.
+    @memset(buf, 0);
+    const dent = util.ptradd(*DirEntry, buf, 0);
+    dent.init(ino, reclen, name, .from(ftype));
+    try self.writeStorage(pblk, buf);
+
+    // Then make it reachable from the directory inode.
+    var img = dir.img;
+    try self.appendBlock(&img, lblk, pblk);
+    const new_size = (nblocks + 1) * self.info.block_size;
+    img.setSize(new_size);
+    try dir.store(&img);
+    dir.common.size = new_size;
 }
 
 // =============================================================
@@ -2421,6 +2439,19 @@ const DirEntry = extern struct {
             };
         }
     };
+
+    /// Initialize this entry with the given values.
+    ///
+    /// Caller must ensure that the memory following this entry has room for the name.
+    pub fn init(self: *DirEntry, ino: u32, reclen: u16, n: []const u8, ft: FileType) void {
+        self.* = .{
+            .inode = ino,
+            .reclen = reclen,
+            .namelen = @intCast(n.len),
+            .filetype = ft,
+        };
+        @memcpy(self.nameptr()[0..n.len], n);
+    }
 
     /// Get a slice of the file name.
     pub fn name(self: *const DirEntry) []const u8 {
