@@ -539,7 +539,7 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
                 const lblk32 = std.math.cast(u32, lblk) orelse {
                     return if (nwritten > 0) nwritten else fs.Error.InvalidArgument;
                 };
-                const group = (inode.common.number - 1) / self.info.inodes_per_group;
+                const group = self.inodeGroup(inode.common.number);
                 const pblk = self.allocBlock(group) catch |err| {
                     return if (nwritten > 0) nwritten else err;
                 };
@@ -638,12 +638,8 @@ fn fpoll(file: *fs.File) fs.Error!fs.PollResult {
 // Internals
 // =============================================================
 
-const Position = struct {
-    /// Physical block number within the filesystem.
-    block: usize,
-    /// Offset in bytes within the block.
-    offset: usize,
-};
+// =============================================================
+// Storage
 
 /// Read a physical block from storage.
 fn readStorage(self: *const Self, pblk: u64, buf: []u8) fs.Error!void {
@@ -657,6 +653,98 @@ fn writeStorage(self: *const Self, pblk: u64, buf: []const u8) fs.Error!void {
     const block_size = self.device.getBlockSize();
     rtt.expectEqual(0, buf.len % block_size);
     try self.device.writeBlocks(pblk * self.info.block_size / block_size, buf);
+}
+
+/// Write the current in-memory superblock to disk.
+fn writeSuperBlock(self: *const Self) fs.Error!void {
+    const dblk_size = self.device.getBlockSize();
+    const start = group0_padding / dblk_size;
+    const len = @max(dblk_size, @sizeOf(SuperBlock));
+
+    const buf = try self.allocator.alloc(u8, len);
+    defer self.allocator.free(buf);
+    try self.device.readBlocks(start, buf);
+    @memcpy(
+        buf[group0_padding % dblk_size ..][0..@sizeOf(SuperBlock)],
+        std.mem.asBytes(self.sb),
+    );
+    try self.device.writeBlocks(start, buf);
+}
+
+/// Write the current in-memory group descriptor table to disk.
+fn writeGdt(self: *const Self, group: usize) fs.Error!void {
+    const goffset = group * self.info.desc_size;
+    const blk = self.sb.first_data_block + 1 + goffset / self.info.block_size;
+    const len = @min(self.info.desc_size, @sizeOf(BlockGroupDesc));
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+    try self.readStorage(blk, buf);
+    @memcpy(
+        buf[goffset % self.info.block_size ..][0..len],
+        std.mem.asBytes(&self.gdts[group])[0..len],
+    );
+    try self.writeStorage(blk, buf);
+}
+
+// =============================================================
+// Block Groups
+
+/// Get the block group number that the physical block belongs to.
+fn blockGroup(self: *const Self, pblk: u64) usize {
+    return @intCast((pblk - self.info.first_data_block) / self.info.blocks_per_group);
+}
+
+/// Get the index of the physical block within its block group.
+fn blockIndex(self: *const Self, pblk: u64) usize {
+    return @intCast((pblk - self.info.first_data_block) % self.info.blocks_per_group);
+}
+
+/// Get the first physical block of the block group.
+fn groupFirstBlock(self: *const Self, group: usize) u64 {
+    return @as(u64, self.info.first_data_block) + group * self.info.blocks_per_group;
+}
+
+/// Get the number of blocks in the block group.
+fn groupBlockCount(self: *const Self, group: usize) u64 {
+    return @min(self.info.blocks_per_group, self.sb.blocksCount() - self.groupFirstBlock(group));
+}
+
+/// Get the block group number that the inode belongs to.
+fn inodeGroup(self: *const Self, inum: u64) usize {
+    return @intCast((inum - 1) / self.info.inodes_per_group);
+}
+
+// =============================================================
+// Inode I/O
+
+const Position = struct {
+    /// Physical block number within the filesystem.
+    block: usize,
+    /// Offset in bytes within the block.
+    offset: usize,
+};
+
+/// Calculate the position of inode.
+fn inodePos(self: *const Self, inode: u32) fs.Error!Position {
+    if (inode == 0 or inode > self.sb.inodes_count) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    const group = self.inodeGroup(inode);
+    if (group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    const index = (inode - 1) % self.info.inodes_per_group;
+    const offset = index * self.info.inode_size;
+    const table = self.gdts[group].inodeTable();
+    return .{
+        .block = table + offset / self.info.block_size,
+        .offset = offset % self.info.block_size,
+    };
 }
 
 /// Read inode from disk.
@@ -686,6 +774,241 @@ fn writeInode(self: *const Self, inode: u32, img: *const Inode) fs.Error!void {
     @memcpy(buf[pos.offset..][0..len], std.mem.asBytes(img)[0..len]);
     try self.writeStorage(pos.block, buf);
 }
+
+// =============================================================
+// Block Allocation
+
+/// Read block bitmap for the given block group.
+fn readBlockBitmap(self: *const Self, group: usize) fs.Error!Bitmap {
+    if (group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    errdefer self.allocator.free(buf);
+    try self.readStorage(self.gdts[group].blockBitmap(), buf);
+    return .{ .data = buf };
+}
+
+/// Write block bitmap for the given block group.
+fn writeBlockBitmap(self: *const Self, group: usize, bitmap: *const Bitmap) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    if (group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    try self.writeStorage(self.gdts[group].blockBitmap(), bitmap.data);
+}
+
+/// Allocate a block respecting the requested block group.
+///
+/// When the requested group has no free blocks, searches the remaining groups.
+///
+/// TODO: should prefer blocks adjacent to the existing last blocks.
+fn allocBlock(self: *Self, want_group: usize) fs.Error!u64 {
+    rtt.expect(self.lock.isLocked());
+
+    if (want_group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    for (0..self.gdts.len) |i| {
+        const group = (want_group + i) % self.gdts.len;
+        const gdt = &self.gdts[group];
+        if (gdt.freeBlocksCount() == 0) {
+            continue;
+        }
+
+        var bitmap = try self.readBlockBitmap(group);
+        defer bitmap.deinit(self.allocator);
+
+        if (bitmap.findFirstFree(null, self.groupBlockCount(group))) |index| {
+            // Update in-memory state.
+            bitmap.set(index);
+            gdt.setFreeBlocksCount(gdt.freeBlocksCount() - 1);
+            self.sb.setFreeBlocksCount(self.sb.freeBlocksCount() - 1);
+
+            // Sync to disk.
+            try self.writeBlockBitmap(group, &bitmap);
+            try self.writeGdt(group);
+            try self.writeSuperBlock();
+
+            return self.groupFirstBlock(group) + index;
+        }
+    }
+    return fs.Error.NoSpace;
+}
+
+/// Free a physical block.
+fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    if (pblk < self.info.first_data_block or pblk >= self.sb.blocksCount()) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    const group = self.blockGroup(pblk);
+    const index = self.blockIndex(pblk);
+    if (group >= self.gdts.len) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+    const gdt = &self.gdts[group];
+
+    var bitmap = try self.readBlockBitmap(group);
+    defer bitmap.deinit(self.allocator);
+    if (!bitmap.isset(index)) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    // Update in-memory state.
+    bitmap.unset(index);
+    gdt.setFreeBlocksCount(gdt.freeBlocksCount() + 1);
+    self.sb.setFreeBlocksCount(self.sb.freeBlocksCount() + 1);
+
+    // Sync to disk.
+    try self.writeBlockBitmap(group, &bitmap);
+    try self.writeGdt(group);
+    try self.writeSuperBlock();
+}
+
+// =============================================================
+// Extent Tree
+
+/// State of logical block to physical block mapping.
+const ExtentState = union(enum) {
+    /// The logical block is mapped to this physical block.
+    mapped: u64,
+    /// The logical block is mapped to an uninitialized extent.
+    uninit,
+    /// The logical block is not mapped.
+    hole,
+};
+
+/// Resolve a mapping of logical block within the inode to physical block number.
+fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!ExtentState {
+    if (!inode.flags.extents) {
+        @branchHint(.unlikely);
+        return fs.Error.Unsupported;
+    }
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+
+    const cap_block = ExtentHeader.capacity(.block, self.info.block_size);
+    const cap_inline = ExtentHeader.capacity(.inode, self.info.block_size);
+    var cap = cap_inline;
+
+    // Descend the extent tree to find the leaf containing the logical block.
+    var ehdr: *const ExtentHeader = @ptrCast(&inode.block);
+    var depth = ehdr.depth;
+    while (depth > 0) : (depth -= 1) {
+        if (ehdr.depth != depth) {
+            @branchHint(.unlikely);
+            return fs.Error.CorruptedData;
+        }
+
+        var cand: ?*const ExtentNode.Index = null;
+        var iter = try ehdr.iter(cap);
+        while (iter.next()) |entry| : (cand = &entry.index) {
+            // Expecting extents are sorted.
+            if (entry.index.block > lblk) break;
+        }
+        cap = cap_block;
+
+        if (cand) |idx| {
+            try self.readStorage(idx.next(), buf);
+            ehdr = @alignCast(std.mem.bytesAsValue(ExtentHeader, buf));
+        } else {
+            return .hole;
+        }
+    }
+    if (depth != 0 or ehdr.depth != 0) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    // Find the extent containing the logical block.
+    var iter = try ehdr.iter(cap);
+    while (iter.next()) |entry| {
+        const leaf = &entry.leaf;
+        const first: u64 = leaf.block;
+        const uninit = leaf.isuninit();
+        const len = leaf.length();
+        if (first <= lblk and lblk < first + len) {
+            return if (uninit)
+                .uninit
+            else
+                .{ .mapped = leaf.start() + (lblk - first) };
+        }
+    } else return .hole;
+}
+
+/// Append a logical-to-physical block mapping to the inode's extent tree.
+fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    const cap_inline = ExtentHeader.capacity(.inode, self.info.block_size);
+
+    const ehdr = inode.extentHeader();
+    try ehdr.validate(cap_inline);
+    if (ehdr.depth > 0) {
+        return fs.Error.Unsupported; // TODO
+    }
+    const leaves: [*]ExtentNode = util.ptradd([*]ExtentNode, ehdr, @sizeOf(ExtentHeader));
+
+    if (ehdr.entries > 0) {
+        const last = &leaves[ehdr.entries - 1].leaf;
+        const uninit = last.isuninit();
+        const last_len = last.length();
+
+        if (lblk < last.block + last_len) {
+            return fs.Error.Unsupported; // TODO
+        }
+
+        // Check if the last extent can be extended.
+        if (!uninit and
+            last.block + last.len == lblk and
+            last.start() + last.len == pblk and
+            last.len < ExtentNode.Leaf.max_len)
+        {
+            last.len += 1;
+            inode.setBlocks(inode.blocks() + self.info.block_size / 512);
+            return;
+        }
+    }
+
+    if (ehdr.entries >= @min(ehdr.max, cap_inline)) {
+        return fs.Error.Unsupported;
+    }
+
+    const new = &leaves[ehdr.entries].leaf;
+    new.* = .{
+        .block = lblk,
+        .len = 1,
+        .start_hi = @truncate(pblk >> 32),
+        .start_lo = @truncate(pblk),
+    };
+    ehdr.entries += 1;
+    inode.setBlocks(inode.blocks() + self.info.block_size / 512);
+}
+
+// =============================================================
+// File Size
+
+/// Physical block range.
+const Range = struct {
+    /// Start of the range.
+    start: u64,
+    /// Length of the range.
+    len: u32,
+};
 
 /// Update the size of the file and write it back to disk.
 fn updateSize(self: *Self, inode: *InodeImpl, new_size: usize) fs.Error!void {
@@ -781,292 +1104,9 @@ fn zeroTail(self: *const Self, inode: *const Inode, offset: usize) fs.Error!void
     }
 }
 
-/// Calculate the position of inode.
-fn inodePos(self: *const Self, inode: u32) fs.Error!Position {
-    if (inode == 0 or inode > self.sb.inodes_count) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-
-    const group = (inode - 1) / self.info.inodes_per_group;
-    if (group >= self.gdts.len) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-
-    const index = (inode - 1) % self.info.inodes_per_group;
-    const offset = index * self.info.inode_size;
-    const table = self.gdts[group].inodeTable();
-    return .{
-        .block = table + offset / self.info.block_size,
-        .offset = offset % self.info.block_size,
-    };
-}
-
-/// Read block bitmap for the given block group.
-fn readBlockBitmap(self: *const Self, group: usize) fs.Error!Bitmap {
-    if (group >= self.gdts.len) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-
-    const buf = try self.allocator.alloc(u8, self.info.block_size);
-    errdefer self.allocator.free(buf);
-    try self.readStorage(self.gdts[group].blockBitmap(), buf);
-    return .{ .data = buf };
-}
-
-/// Write block bitmap for the given block group.
-fn writeBlockBitmap(self: *const Self, group: usize, bitmap: *const Bitmap) fs.Error!void {
-    rtt.expect(self.lock.isLocked());
-
-    if (group >= self.gdts.len) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-
-    try self.writeStorage(self.gdts[group].blockBitmap(), bitmap.data);
-}
-
-/// Allocate a block respecting the requested block group.
-///
-/// When the requested group has no free blocks, searches the remaining groups.
-///
-/// TODO: should prefer blocks adjacent to the existing last blocks.
-fn allocBlock(self: *Self, want_group: usize) fs.Error!u64 {
-    rtt.expect(self.lock.isLocked());
-
-    if (want_group >= self.gdts.len) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-
-    for (0..self.gdts.len) |i| {
-        const group = (want_group + i) % self.gdts.len;
-        const group_start = self.sb.first_data_block + group * self.info.blocks_per_group;
-        const nblocks = @min(self.info.blocks_per_group, self.sb.blocksCount() - group_start);
-
-        const gdt = &self.gdts[group];
-        if (gdt.freeBlocksCount() == 0) {
-            continue;
-        }
-
-        var bitmap = try self.readBlockBitmap(group);
-        defer bitmap.deinit(self.allocator);
-
-        if (bitmap.findFirstFree(null, nblocks)) |index| {
-            // Update in-memory state.
-            bitmap.set(index);
-            gdt.setFreeBlocksCount(gdt.freeBlocksCount() - 1);
-            self.sb.setFreeBlocksCount(self.sb.freeBlocksCount() - 1);
-
-            // Sync to disk.
-            try self.writeBlockBitmap(group, &bitmap);
-            try self.writeGdts(group);
-            try self.writeSuperBlock();
-
-            return self.sb.first_data_block + group * self.info.blocks_per_group + index;
-        }
-    }
-    return fs.Error.NoSpace;
-}
-
-/// Append a logical-to-physical block mapping to the inode's extent tree.
-fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
-    rtt.expect(self.lock.isLocked());
-
-    const cap_inline = ExtentHeader.capacity(.inode, self.info.block_size);
-
-    const ehdr = inode.extentHeader();
-    try ehdr.validate(cap_inline);
-    if (ehdr.depth > 0) {
-        return fs.Error.Unsupported; // TODO
-    }
-    const leaves: [*]ExtentNode = util.ptradd([*]ExtentNode, ehdr, @sizeOf(ExtentHeader));
-
-    if (ehdr.entries > 0) {
-        const last = &leaves[ehdr.entries - 1].leaf;
-        const uninit = last.isuninit();
-        const last_len = last.length();
-
-        if (lblk < last.block + last_len) {
-            return fs.Error.Unsupported; // TODO
-        }
-
-        // Check if the last extent can be extended.
-        if (!uninit and
-            last.block + last.len == lblk and
-            last.start() + last.len == pblk and
-            last.len < ExtentNode.Leaf.max_len)
-        {
-            last.len += 1;
-            inode.setBlocks(inode.blocks() + self.info.block_size / 512);
-            return;
-        }
-    }
-
-    if (ehdr.entries >= @min(ehdr.max, cap_inline)) {
-        return fs.Error.Unsupported;
-    }
-
-    const new = &leaves[ehdr.entries].leaf;
-    new.* = .{
-        .block = lblk,
-        .len = 1,
-        .start_hi = @truncate(pblk >> 32),
-        .start_lo = @truncate(pblk),
-    };
-    ehdr.entries += 1;
-    inode.setBlocks(inode.blocks() + self.info.block_size / 512);
-}
-
-/// Free a physical block.
-fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
-    rtt.expect(self.lock.isLocked());
-
-    if (pblk < self.sb.first_data_block or pblk >= self.sb.blocksCount()) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-
-    const group: usize = @intCast((pblk - self.sb.first_data_block) / self.info.blocks_per_group);
-    const index: usize = @intCast((pblk - self.sb.first_data_block) % self.info.blocks_per_group);
-    if (group >= self.gdts.len) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-    const gdt = &self.gdts[group];
-
-    var bitmap = try self.readBlockBitmap(group);
-    defer bitmap.deinit(self.allocator);
-    if (!bitmap.isset(index)) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-
-    // Update in-memory state.
-    bitmap.unset(index);
-    gdt.setFreeBlocksCount(gdt.freeBlocksCount() + 1);
-    self.sb.setFreeBlocksCount(self.sb.freeBlocksCount() + 1);
-
-    // Sync to disk.
-    try self.writeBlockBitmap(group, &bitmap);
-    try self.writeGdts(group);
-    try self.writeSuperBlock();
-}
-
-/// Write the current in-memory superblock to disk.
-fn writeSuperBlock(self: *const Self) fs.Error!void {
-    const dblk_size = self.device.getBlockSize();
-    const start = group0_padding / dblk_size;
-    const len = @max(dblk_size, @sizeOf(SuperBlock));
-
-    const buf = try self.allocator.alloc(u8, len);
-    defer self.allocator.free(buf);
-    try self.device.readBlocks(start, buf);
-    @memcpy(
-        buf[group0_padding % dblk_size ..][0..@sizeOf(SuperBlock)],
-        std.mem.asBytes(self.sb),
-    );
-    try self.device.writeBlocks(start, buf);
-}
-
-/// Write the current in-memory group descriptor table to disk.
-fn writeGdts(self: *const Self, group: usize) fs.Error!void {
-    const goffset = group * self.info.desc_size;
-    const blk = self.sb.first_data_block + 1 + goffset / self.info.block_size;
-    const len = @min(self.info.desc_size, @sizeOf(BlockGroupDesc));
-
-    const buf = try self.allocator.alloc(u8, self.info.block_size);
-    defer self.allocator.free(buf);
-    try self.readStorage(blk, buf);
-    @memcpy(
-        buf[goffset % self.info.block_size ..][0..len],
-        std.mem.asBytes(&self.gdts[group])[0..len],
-    );
-    try self.writeStorage(blk, buf);
-}
-
-/// State of logical block to physical block mapping.
-const ExtentState = union(enum) {
-    /// The logical block is mapped to this physical block.
-    mapped: u64,
-    /// The logical block is mapped to an uninitialized extent.
-    uninit,
-    /// The logical block is not mapped.
-    hole,
-};
-
-/// Resolve a mapping of logical block within the inode to physical block number.
-fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!ExtentState {
-    if (!inode.flags.extents) {
-        @branchHint(.unlikely);
-        return fs.Error.Unsupported;
-    }
-
-    const buf = try self.allocator.alloc(u8, self.info.block_size);
-    defer self.allocator.free(buf);
-
-    const cap_block = ExtentHeader.capacity(.block, self.info.block_size);
-    const cap_inline = ExtentHeader.capacity(.inode, self.info.block_size);
-    var cap = cap_inline;
-
-    // Descend the extent tree to find the leaf containing the logical block.
-    var ehdr: *const ExtentHeader = @ptrCast(&inode.block);
-    var depth = ehdr.depth;
-    while (depth > 0) : (depth -= 1) {
-        if (ehdr.depth != depth) {
-            @branchHint(.unlikely);
-            return fs.Error.CorruptedData;
-        }
-
-        var cand: ?*const ExtentNode.Index = null;
-        var iter = try ehdr.iter(cap);
-        while (iter.next()) |entry| : (cand = &entry.index) {
-            // Expecting extents are sorted.
-            if (entry.index.block > lblk) break;
-        }
-        cap = cap_block;
-
-        if (cand) |idx| {
-            try self.readStorage(idx.next(), buf);
-            ehdr = @alignCast(std.mem.bytesAsValue(ExtentHeader, buf));
-        } else {
-            return .hole;
-        }
-    }
-    if (depth != 0 or ehdr.depth != 0) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    }
-
-    // Find the extent containing the logical block.
-    var iter = try ehdr.iter(cap);
-    while (iter.next()) |entry| {
-        const leaf = &entry.leaf;
-        const first: u64 = leaf.block;
-        const uninit = leaf.isuninit();
-        const len = leaf.length();
-        if (first <= lblk and lblk < first + len) {
-            return if (uninit)
-                .uninit
-            else
-                .{ .mapped = leaf.start() + (lblk - first) };
-        }
-    } else return .hole;
-}
-
 // =============================================================
 // Helpers
 // =============================================================
-
-/// Physical block range.
-const Range = struct {
-    /// Start of the range.
-    start: u64,
-    /// Length of the range.
-    len: u32,
-};
 
 /// Zero-clear the buffer.
 fn uzeroclear(buf: []u8) uaccess.Error!void {
