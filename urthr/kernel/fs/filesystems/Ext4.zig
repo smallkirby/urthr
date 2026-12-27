@@ -309,25 +309,33 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
         return fs.Error.ReadOnly;
     }
 
-    if (ftype != .regular) {
+    if (ftype != .regular and ftype != .directory) {
         return fs.Error.Unsupported; // TODO
     }
+    const is_dir = ftype == .directory;
 
     self.lock.lock();
     defer self.lock.unlock();
 
+    // dir_nlink feature is not supported.
+    if (is_dir and impl.img.links_count == std.math.maxInt(u16)) {
+        return fs.Error.Unsupported;
+    }
+
     // Allocate an inode number.
-    const target = try self.allocInode(self.inodeGroup(dir.number));
+    const dgroup = self.inodeGroup(dir.number);
+    const target = try self.allocInode(dgroup);
+    const igroup = self.inodeGroup(target);
     errdefer self.freeInode(target) catch {};
 
     // Create a new inode image.
     var img = std.mem.zeroInit(Inode, .{
         .mode = Inode.Mode.from(mode, ftype),
         .size_lo = 0,
-        .links_count = 1,
         .flags = std.mem.zeroInit(Inode.Flags, .{
             .extents = true,
         }),
+        .links_count = @as(u16, if (is_dir) 2 else 1), // 2 for "." and the entry in the parent
     });
 
     // Initialize extent header.
@@ -340,9 +348,46 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
         .generation = 0,
     };
 
+    // Initialize the first block for a new directory.
+    var dblk: ?u64 = null;
+    errdefer if (dblk) |b| self.freeBlock(b) catch {};
+    if (is_dir) {
+        const b = try self.allocBlock(dgroup);
+        dblk = b;
+
+        try self.initDirBlock(b, target, @intCast(dir.number));
+        try self.appendBlock(&img, 0, b);
+        img.setSize(self.info.block_size);
+    }
+
     // Initialize inode slot.
     try self.initInodeSlot(target, &img);
 
+    // ".." of the new directory references the parent.
+    const backup_pimg = impl.img;
+    var parent_updated = false;
+    var dirs_counted = false;
+    errdefer {
+        if (parent_updated) {
+            impl.store(&backup_pimg) catch {};
+        }
+        if (dirs_counted) {
+            self.updateDirCount(igroup, .dec) catch {};
+        }
+    }
+    if (is_dir) {
+        // Increase the reference to the parent.
+        var pimg = backup_pimg;
+        pimg.links_count += 1;
+        try impl.store(&pimg);
+        parent_updated = true;
+
+        // Update the directory count of the group.
+        try self.updateDirCount(igroup, .inc);
+        dirs_counted = true;
+    }
+
+    // Construct in-memory inode.
     const inode = try self.allocator.create(InodeImpl);
     errdefer self.allocator.destroy(inode);
     inode.init(self, img, target);
@@ -1294,6 +1339,48 @@ fn removeDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32) fs.E
     return fs.Error.NotFound;
 }
 
+/// Initialize a physical block at `pblk` for a new directory `ino`.
+///
+/// New directory entries for "." and ".." are initialized here.
+fn initDirBlock(self: *Self, pblk: u64, ino: u32, parent: u32) fs.Error!void {
+    const block_size = std.math.cast(u16, self.info.block_size) orelse {
+        return fs.Error.Unsupported;
+    };
+    const dot_len: u16 = @intCast(DirEntry.length("."));
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+    @memset(buf, 0);
+
+    const dot_entry = util.ptradd(*DirEntry, buf, 0);
+    const dotdot_entry = util.ptradd(*DirEntry, buf, dot_len);
+    dot_entry.init(ino, dot_len, ".", .dir);
+    dotdot_entry.init(parent, block_size - dot_len, "..", .dir);
+
+    try self.writeStorage(pblk, buf);
+}
+
+/// Update the number of directories in the group.
+fn updateDirCount(self: *Self, group: usize, comptime op: enum { inc, dec }) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    const gdt = &self.gdts[group];
+    const count = gdt.usedDirsCount();
+    switch (op) {
+        .inc => {
+            gdt.setUsedDirsCount(count + 1);
+        },
+        .dec => {
+            if (count == 0) {
+                @branchHint(.unlikely);
+                return fs.Error.CorruptedData;
+            }
+            gdt.setUsedDirsCount(count - 1);
+        },
+    }
+    try self.writeGroupDesc(group);
+}
+
 // =============================================================
 // Extent Tree
 
@@ -2066,6 +2153,15 @@ const BlockGroupDesc = extern struct {
     pub fn setFreeInodesCount(self: *BlockGroupDesc, count: u32) void {
         self.free_inodes_count_lo = @truncate(count);
         self.free_inodes_count_hi = @truncate(count >> 16);
+    }
+
+    pub fn usedDirsCount(self: *const BlockGroupDesc) u32 {
+        return bits.concat(u32, self.used_dirs_count_hi, self.used_dirs_count_lo);
+    }
+
+    pub fn setUsedDirsCount(self: *BlockGroupDesc, count: u32) void {
+        self.used_dirs_count_lo = @truncate(count);
+        self.used_dirs_count_hi = @truncate(count >> 16);
     }
 
     comptime {
