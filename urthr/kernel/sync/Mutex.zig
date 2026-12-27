@@ -32,7 +32,7 @@ pub fn unlock(self: *Self) void {
 ///
 /// Note that this does not guarantee that the mutex will remain unlocked after this function.
 /// Even if this mutex is locked by another thread, this function returns `true`.
-pub fn isLocked(self: *Self) bool {
+pub fn isLocked(self: *const Self) bool {
     return self._locked;
 }
 
