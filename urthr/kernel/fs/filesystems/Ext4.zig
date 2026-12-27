@@ -230,6 +230,9 @@ const InodeImpl = struct {
     /// Copy of the on-disk inode.
     img: Inode,
 
+    /// The last link to this inode has been removed.
+    unlinked: bool = false,
+
     pub fn from(inode: *fs.Inode) *InodeImpl {
         return @fieldParentPtr("common", inode);
     }
@@ -285,7 +288,7 @@ fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
 
         var iter = DirEntry.Iterator.init(buf);
         while (try iter.next()) |dent| {
-            if (std.mem.eql(u8, name, dent.name())) {
+            if (dent.isUsed() and std.mem.eql(u8, name, dent.name())) {
                 break :blk dent.inode;
             }
         }
@@ -360,9 +363,34 @@ fn irename(old_dir: *fs.Inode, _: []const u8, child: *fs.Inode, new_dir: *fs.Ino
 }
 
 fn iunlink(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
-    _ = dir;
-    _ = dchild;
-    return fs.Error.Unsupported; // TODO
+    const dimpl = InodeImpl.from(dir);
+    const self = dimpl.ext4;
+    const child = InodeImpl.from(dchild.getInode());
+    rtt.expectEqual(.directory, dir.ftype);
+    rtt.expect(child.common.ftype != .directory);
+
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    if (child.img.links_count == 0) {
+        @branchHint(.unlikely);
+        return fs.Error.CorruptedData;
+    }
+
+    // Remove the directory entry first.
+    try self.removeDirEntry(dimpl, dchild.name, @intCast(child.common.number));
+
+    // Then decrement the link count.
+    var img = child.img;
+    img.links_count -= 1;
+    try child.store(&img);
+    if (img.links_count == 0) {
+        child.unlinked = true;
+    }
 }
 
 fn irmdir(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
@@ -427,6 +455,17 @@ fn iutimes(inode: *fs.Inode) fs.Error!void {
 fn ideinit(inode: *fs.Inode) void {
     const impl = InodeImpl.from(inode);
     const self = impl.ext4;
+
+    // If there's no link left, release the inode and its blocks.
+    if (impl.unlinked) {
+        self.lock.lock();
+        defer self.lock.unlock();
+
+        self.releaseInode(impl) catch |err| {
+            log.err("Failed to release unlinked inode {d}: {t}", .{ inode.number, err });
+        };
+    }
+
     self.allocator.destroy(impl);
 }
 
@@ -498,7 +537,9 @@ fn fiterate(iter: *fs.File.Iterator, allocator: Allocator) fs.Error!?fs.File.Ite
                     .cur = off,
                     .data = tmp,
                 };
-                if (try diter.next()) |entry| {
+                while (try diter.next()) |entry| {
+                    if (!entry.isUsed()) continue;
+
                     iter.offset += diter.cur - off;
                     return .{
                         .name = try allocator.dupe(u8, entry.name()),
@@ -1052,7 +1093,7 @@ fn allocInode(self: *Self, want_group: usize) fs.Error!u32 {
     return fs.Error.NoSpace;
 }
 
-/// Free an inode.
+/// Free an inode and update the inode bitmap and free inode counts.
 fn freeInode(self: *Self, inode: u64) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
@@ -1116,6 +1157,39 @@ fn markInode(self: *Self, group: usize, bitmap: *Bitmap, index: usize, comptime 
     try self.writeSuperBlock();
 }
 
+/// Release all blocks and the inode of the unlinked file.
+fn releaseInode(self: *Self, inode: *InodeImpl) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+    rtt.expect(inode.unlinked);
+
+    var img = &inode.img;
+    var freed: [max_inline_extents]Range = undefined;
+    var nfreed: usize = 0;
+
+    // Drop extents and collect blocks to release.
+    if (img.flags.extents) {
+        nfreed = try self.truncateExtents(img, 0, &freed);
+    } else if (img.blocks() != 0) {
+        return fs.Error.Unsupported;
+    }
+
+    // Finalize the inode content.
+    img.setSize(0);
+    img.dtime = try secs(.now());
+    try inode.store(img);
+
+    // Release all collected blocks and the inode.
+    for (freed[0..nfreed]) |range| {
+        for (0..range.len) |i| {
+            try self.freeBlock(range.start + i);
+        }
+    }
+    try self.freeInode(inode.common.number);
+}
+
+// =============================================================
+// Directory Entry
+
 /// Append the inode to the directory.
 fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: fs.FileType) fs.Error!void {
     rtt.expect(self.lock.isLocked());
@@ -1177,6 +1251,47 @@ fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: 
     img.setSize(new_size);
     try dir.store(&img);
     dir.common.size = new_size;
+}
+
+/// Remove the directory entry that has the given name and points to `ino`.
+///
+/// The space of the removed entry is merged into the previous entry in the same block.
+/// If the entry is the first one in the block, it's just marked as unused.
+fn removeDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    if (dir.img.flags.hindex) {
+        return fs.Error.Unsupported;
+    }
+
+    const buf = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(buf);
+
+    const nblocks = dir.img.size() / self.info.block_size;
+    for (0..nblocks) |lblk| {
+        const pblk = switch (try self.getPhysBlock(&dir.img, lblk)) {
+            .mapped => |pblk| pblk,
+            .uninit, .hole => continue,
+        };
+        try self.readStorage(pblk, buf);
+
+        var prev: ?*DirEntry = null;
+        var iter = DirEntry.Iterator.init(buf);
+        while (try iter.next()) |entry| : (prev = entry) {
+            if (entry.inode != ino or !std.mem.eql(u8, name, entry.name())) {
+                continue;
+            }
+
+            if (prev) |p| {
+                p.reclen += entry.reclen;
+            } else {
+                entry.inode = ninode_noexist;
+            }
+            return self.writeStorage(pblk, buf);
+        }
+    }
+
+    return fs.Error.NotFound;
 }
 
 // =============================================================
@@ -2465,9 +2580,14 @@ const DirEntry = extern struct {
         return ptr + @sizeOf(DirEntry);
     }
 
+    /// Check if this entry points to an inode.
+    pub fn isUsed(self: *const DirEntry) bool {
+        return self.inode != ninode_noexist;
+    }
+
     /// Get the number of bytes used by this directory entry.
     pub fn used(self: *const DirEntry) usize {
-        return if (self.inode == ninode_noexist) 0 else length(self.name());
+        return if (self.isUsed()) length(self.name()) else 0;
     }
 
     /// Calculate the number of bytes needed to store a directory entry with the given name.
@@ -2485,29 +2605,21 @@ const DirEntry = extern struct {
             return .{ .data = data };
         }
 
-        pub fn next(self: *Iterator) fs.Error!?*const DirEntry {
-            while (self.cur + @sizeOf(DirEntry) <= self.data.len) {
-                const entry = util.ptradd(*const DirEntry, self.data, self.cur);
-                try self.verify(entry);
-                self.cur += entry.reclen;
-
-                if (entry.inode == ninode_noexist) {
-                    continue;
-                }
-
-                return entry;
+        /// Get the next entry including unused entries.
+        pub fn next(self: *Iterator) fs.Error!?*DirEntry {
+            if (self.cur + @sizeOf(DirEntry) > self.data.len) {
+                return null;
             }
 
-            return null;
+            const entry = util.ptradd(*DirEntry, self.data, self.cur);
+            try self.verify(entry);
+            self.cur += entry.reclen;
+            return entry;
         }
 
         /// Find an unused slot with enough space for `need` bytes.
         pub fn nextEmptySlot(self: *Iterator, need: usize) fs.Error!?*DirEntry {
-            while (self.cur + @sizeOf(DirEntry) <= self.data.len) {
-                const entry = util.ptradd(*DirEntry, self.data, self.cur);
-                try self.verify(entry);
-                self.cur += entry.reclen;
-
+            while (try self.next()) |entry| {
                 if (entry.reclen - entry.used() >= need) {
                     return entry;
                 }
