@@ -251,6 +251,14 @@ const InodeImpl = struct {
             .img = img,
         };
     }
+
+    /// Update self with the given inode image and write back to disk.
+    ///
+    /// The in-memory copy is updated only if the write succeeds.
+    pub fn store(self: *InodeImpl, img: *const Inode) fs.Error!void {
+        try self.ext4.writeInode(@intCast(self.common.number), img);
+        self.img = img.*;
+    }
 };
 
 fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
@@ -327,8 +335,7 @@ fn ichmod(inode: *fs.Inode, mode: fs.FileMode) fs.Error!void {
 
     var copy = impl.img;
     copy.mode.setMode(mode);
-    try self.writeInode(@intCast(impl.common.number), &copy);
-    impl.img = copy;
+    try impl.store(&copy);
 }
 
 fn iutimes(inode: *fs.Inode) fs.Error!void {
@@ -345,8 +352,7 @@ fn iutimes(inode: *fs.Inode) fs.Error!void {
     copy.atime = try secs(inode.times.atime);
     copy.ctime = try secs(inode.times.ctime);
     copy.mtime = try secs(inode.times.mtime);
-    try self.writeInode(@intCast(impl.common.number), &copy);
-    impl.img = copy;
+    try impl.store(&copy);
 }
 
 fn ideinit(inode: *fs.Inode) void {
@@ -552,11 +558,10 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
                     try self.freeBlock(pblk);
                     return if (nwritten > 0) nwritten else err;
                 };
-                self.writeInode(@intCast(inode.common.number), &img) catch |err| {
+                inode.store(&img) catch |err| {
                     try self.freeBlock(pblk);
                     return if (nwritten > 0) nwritten else err;
                 };
-                inode.img = img;
             },
 
             .uninit => {
@@ -605,8 +610,7 @@ fn ftruncate(file: *fs.File, new_size: usize) fs.Error!void {
     var freed: [max_inline_extents]Range = undefined;
     const nfreed = try self.truncateExtents(&img, new_size, &freed);
     img.setSize(new_size);
-    try self.writeInode(@intCast(inode.common.number), &img);
-    inode.img = img;
+    try inode.store(&img);
     inode.common.size = new_size;
 
     // Release physical blocks.
@@ -693,8 +697,7 @@ fn updateSize(self: *Self, inode: *InodeImpl, new_size: usize) fs.Error!void {
 
     var img = inode.img;
     img.setSize(new_size);
-    try self.writeInode(@intCast(inode.common.number), &img);
-    inode.img = img;
+    try inode.store(&img);
     inode.common.size = new_size;
 }
 
