@@ -1555,6 +1555,11 @@ const ExtentState = union(enum) {
     hole,
 };
 
+/// Calculate the maximum number of extents that fit in a block.
+fn blockExtentCap(self: *const Self) u16 {
+    return @intCast(ExtentHeader.capacity(.block, self.info.block_size));
+}
+
 /// Resolve a mapping of logical block within the inode to physical block number.
 fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!ExtentState {
     var path = try self.traverseExtents(inode, lblk);
@@ -1577,21 +1582,16 @@ fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!Ex
 fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
-    const ehdr = inode.extentHeader();
-    try ehdr.validate(max_inline_extents);
-    if (ehdr.depth != 0) {
-        return fs.Error.Unsupported;
-    }
-
     var path = try self.traverseExtents(inode, lblk);
     defer path.deinit();
 
     const next: u16 = if (path.nodes[path.depth].pos) |pos| pos + 1 else 0;
-    if (next != ehdr.entries) {
+    if (next != path.header(path.depth).entries) {
         return fs.Error.Unsupported; // TODO
     }
 
     // Check if the last extent can be extended.
+    const node = &path.nodes[path.depth];
     if (path.leaf()) |leaf| {
         if (lblk < leaf.block + leaf.length()) {
             return fs.Error.Unsupported;
@@ -1603,16 +1603,22 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
             leaf.length() < ExtentNode.Leaf.max_len)
         {
             leaf.len += 1;
+            if (node.pblk) |p| {
+                try self.writeStorage(p, node.buf);
+            }
             inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
             return;
         }
     }
 
-    if (ehdr.entries >= @min(ehdr.max, max_inline_extents)) {
+    const ehdr = path.header(path.depth);
+    const max = if (path.depth == 0) max_inline_extents else self.blockExtentCap();
+    if (ehdr.entries >= @min(ehdr.max, max)) {
         return fs.Error.Unsupported;
     }
 
-    const leaves = path.extents(0);
+    // Add new extent entry next to the last existing leaf extent.
+    const leaves = path.extents(path.depth);
     const new = &leaves[ehdr.entries].leaf;
     new.* = .{
         .block = lblk,
@@ -1621,6 +1627,9 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
         .start_lo = @truncate(pblk),
     };
     ehdr.entries += 1;
+    if (node.pblk) |p| {
+        try self.writeStorage(p, node.buf);
+    }
     inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
 }
 
@@ -1665,6 +1674,11 @@ const TraverseResult = struct {
     /// Get the array of extent entries at the given level. 0 is the root.
     pub fn extents(self: *const TraverseResult, level: u16) [*]ExtentNode {
         return util.ptradd([*]ExtentNode, self.nodes[level].buf, @sizeOf(ExtentHeader));
+    }
+
+    /// Get the extent header at the given level. 0 is the root.
+    pub fn header(self: *const TraverseResult, level: u16) *ExtentHeader {
+        return @ptrCast(@alignCast(self.nodes[level].buf.ptr));
     }
 };
 
