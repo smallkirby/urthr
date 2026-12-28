@@ -1566,54 +1566,123 @@ fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!Ex
 fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
-    var path = try self.traverseExtents(inode, lblk);
-    defer path.deinit();
+    while (true) {
+        var path = try self.traverseExtents(inode, lblk);
+        defer path.deinit();
 
-    const next: u16 = if (path.nodes[path.depth].pos) |pos| pos + 1 else 0;
-    if (next != path.header(path.depth).entries) {
-        return fs.Error.Unsupported; // TODO
-    }
-
-    // Check if the last extent can be extended.
-    const node = &path.nodes[path.depth];
-    if (path.leaf()) |leaf| {
-        if (lblk < leaf.block + leaf.length()) {
-            return fs.Error.Unsupported;
+        // Insert to middle is not supported yet.
+        const next: u16 = if (path.nodes[path.depth].pos) |pos| pos + 1 else 0;
+        if (next != path.header(path.depth).entries) {
+            return fs.Error.Unsupported; // TODO
         }
 
-        if (!leaf.isuninit() and
-            leaf.block + leaf.length() == lblk and
-            leaf.start() + leaf.length() == pblk and
-            leaf.length() < ExtentNode.Leaf.max_len)
-        {
-            leaf.len += 1;
+        // Check if the last leaf extent can be extended.
+        const node = &path.nodes[path.depth];
+        if (path.leaf()) |leaf| {
+            if (lblk < leaf.block + leaf.length()) {
+                return fs.Error.CorruptedData; // already mapped
+            }
+
+            if (!leaf.isuninit() and
+                leaf.block + leaf.length() == lblk and
+                leaf.start() + leaf.length() == pblk and
+                leaf.length() < ExtentNode.Leaf.max_len)
+            {
+                leaf.len += 1;
+                if (node.pblk) |p| {
+                    try self.writeStorage(p, node.buf);
+                }
+                inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
+                return;
+            }
+        }
+
+        // Add new extent entry next to the last existing leaf extent.
+        const ehdr = path.header(path.depth);
+        const max = if (path.depth == 0) max_inline_extents else self.blockExtentCap();
+        if (ehdr.entries < @min(ehdr.max, max)) {
+            const leaves = path.extents(path.depth);
+            const new = &leaves[ehdr.entries].leaf;
+            new.* = .{
+                .block = lblk,
+                .len = 1,
+                .start_hi = @truncate(pblk >> 32),
+                .start_lo = @truncate(pblk),
+            };
+            ehdr.entries += 1;
             if (node.pblk) |p| {
                 try self.writeStorage(p, node.buf);
             }
             inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
             return;
         }
+
+        // No room in leaf for new extent. Find non-leaves.
+        var level = path.depth;
+        const found = blk: while (level > 0) {
+            level -= 1;
+
+            const hdr = path.header(level);
+            const capacity = if (level == 0) max_inline_extents else self.blockExtentCap();
+            if (hdr.entries < @min(hdr.max, capacity)) {
+                break :blk true;
+            }
+        } else false;
+
+        // No room in any level. Grow the tree by one to make space in root.
+        if (!found) {
+            try self.growExtentTree(inode, self.blockGroup(pblk));
+            continue;
+        }
+
+        return fs.Error.Unsupported; // TODO: append to non-leaf
+    }
+}
+
+/// Grow the inode's extent tree.
+///
+/// All entries in the root are moved to a newly allocated block (in `group` if possible),
+/// and only one extent is placed in the root that points to the moved block extent.
+///
+/// Depth of the tree is increased by one.
+fn growExtentTree(self: *Self, inode: *Inode, group: usize) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    // Record the first logical block to cover.
+    const old_ehdr = inode.extentHeader();
+    rtt.expect(old_ehdr.entries > 0);
+    const first_lblk = inode.extents()[0].leaf.block;
+
+    if (old_ehdr.depth >= max_extent_depth) {
+        return fs.Error.NoSpace;
     }
 
-    const ehdr = path.header(path.depth);
-    const max = if (path.depth == 0) max_inline_extents else self.blockExtentCap();
-    if (ehdr.entries >= @min(ehdr.max, max)) {
-        return fs.Error.Unsupported;
-    }
+    // Allocate new block for the moved block extents.
+    const tmp = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(tmp);
+    const new = try self.allocBlock(group);
+    errdefer self.freeBlock(new) catch {};
 
-    // Add new extent entry next to the last existing leaf extent.
-    const leaves = path.extents(path.depth);
-    const new = &leaves[ehdr.entries].leaf;
-    new.* = .{
-        .block = lblk,
-        .len = 1,
-        .start_hi = @truncate(pblk >> 32),
-        .start_lo = @truncate(pblk),
+    // Copy the root inline extent to the newly allocated block.
+    const size_to_copy = inode.block.len * @sizeOf(u32);
+    @memcpy(tmp[0..size_to_copy], std.mem.asBytes(&inode.block)[0..size_to_copy]);
+    @memset(tmp[size_to_copy..], 0);
+
+    // Update maximum entries for the moved block extents.
+    const block_ehdr: *ExtentHeader = @ptrCast(@alignCast(tmp.ptr));
+    block_ehdr.max = @intCast(self.blockExtentCap());
+    try self.writeStorage(new, tmp);
+
+    // Place single inline extent that points to the new block extent.
+    const inline_ehdr = inode.extentHeader();
+    inline_ehdr.entries = 1;
+    inline_ehdr.depth += 1;
+    const inline_extents = util.ptradd([*]ExtentNode, &inode.block, @sizeOf(ExtentHeader));
+    inline_extents[0].index = .{
+        .block = first_lblk,
+        .leaf_lo = @truncate(new),
+        .leaf_hi = @truncate(new >> 32),
     };
-    ehdr.entries += 1;
-    if (node.pblk) |p| {
-        try self.writeStorage(p, node.buf);
-    }
     inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
 }
 
@@ -2739,6 +2808,10 @@ const Inode = extern struct {
         return @ptrCast(&self.block);
     }
 
+    pub fn extents(self: *Inode) [*]ExtentNode {
+        return util.ptradd([*]ExtentNode, &self.block, @sizeOf(ExtentHeader));
+    }
+
     comptime {
         std.debug.assert(@sizeOf(Inode) == 128);
     }
@@ -2843,7 +2916,7 @@ const ExtentNode = extern union {
         /// Upper 16-bits of the previous field.
         leaf_hi: u16,
         /// Not used.
-        unused: u16,
+        unused: u16 = 0,
 
         pub fn next(self: *const Index) u64 {
             return bits.concat(u64, @as(u32, self.leaf_hi), self.leaf_lo);
