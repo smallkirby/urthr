@@ -1598,7 +1598,7 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
         }
 
         // Add new extent entry next to the last existing leaf extent.
-        const ehdr = path.header(path.depth);
+        var ehdr = path.header(path.depth);
         const max = if (path.depth == 0) max_inline_extents else self.blockExtentCap();
         if (ehdr.entries < @min(ehdr.max, max)) {
             const leaves = path.extents(path.depth);
@@ -1621,10 +1621,10 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
         var level = path.depth;
         const found = blk: while (level > 0) {
             level -= 1;
+            ehdr = path.header(level);
 
-            const hdr = path.header(level);
             const capacity = if (level == 0) max_inline_extents else self.blockExtentCap();
-            if (hdr.entries < @min(hdr.max, capacity)) {
+            if (ehdr.entries < @min(ehdr.max, capacity)) {
                 break :blk true;
             }
         } else false;
@@ -1635,7 +1635,8 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
             continue;
         }
 
-        return fs.Error.Unsupported; // TODO: append to non-leaf
+        // Found available space in a non-leaf `level`.
+        return self.addExtentBranch(inode, &path, level, lblk, pblk);
     }
 }
 
@@ -1684,6 +1685,72 @@ fn growExtentTree(self: *Self, inode: *Inode, group: usize) fs.Error!void {
         .leaf_hi = @truncate(new >> 32),
     };
     inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
+}
+
+/// Add an extent branch to the tree at the given level that maps the logical block to physical block.
+///
+/// Caller must flush the inode inline extent when `level == 0`.
+fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, level: u16, lblk: u32, pblk: u64) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    const tmp = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(tmp);
+
+    var blocks: [max_extent_depth]u64 = undefined;
+    var nblocks: usize = 0;
+    errdefer for (0..nblocks) |i| self.freeBlock(blocks[i]) catch {};
+
+    // Construct from leaf to root direction.
+    var child: usize = undefined;
+    for (0..path.depth - level) |d| {
+        @memset(tmp, 0);
+
+        const ehdr: *ExtentHeader = @ptrCast(@alignCast(tmp.ptr));
+        ehdr.* = .{
+            .magic = ExtentHeader.magic_value,
+            .entries = 1,
+            .max = self.blockExtentCap(),
+            .depth = @intCast(d),
+            .generation = 0,
+        };
+
+        const extents = util.ptradd([*]ExtentNode, tmp, @sizeOf(ExtentHeader));
+        extents[0] = if (d == 0) .{ .leaf = .{
+            .block = lblk,
+            .len = 1,
+            .start_lo = @truncate(pblk),
+            .start_hi = @truncate(pblk >> 32),
+        } } else .{ .index = .{
+            .block = lblk,
+            .leaf_lo = @truncate(child),
+            .leaf_hi = @truncate(child >> 32),
+        } };
+
+        child = try self.allocBlock(self.blockGroup(pblk));
+        blocks[nblocks] = child;
+        nblocks += 1;
+        try self.writeStorage(child, tmp);
+    }
+
+    // Insert the constructed branch.
+    const ehdr = path.header(level);
+    const entries = path.extents(level);
+    const at: usize = if (path.nodes[level].pos) |pos| pos + 1 else 0;
+    @memmove(entries[at + 1 .. ehdr.entries + 1], entries[at..ehdr.entries]);
+    entries[at] = .{ .index = .{
+        .block = lblk,
+        .leaf_lo = @truncate(child),
+        .leaf_hi = @truncate(child >> 32),
+    } };
+    ehdr.entries += 1;
+
+    if (path.nodes[level].pblk) |p| {
+        try self.writeStorage(p, path.nodes[level].buf);
+    }
+
+    // Update inode block count.
+    const nadded = path.depth - level + 1;
+    inode.setBlocks(inode.blocks() + nadded * self.info.iblock_unit);
 }
 
 const TraverseNode = struct {
