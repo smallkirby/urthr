@@ -857,20 +857,10 @@ fn ftruncate(file: *fs.File, new_size: usize) fs.Error!void {
         return self.updateSize(inode, new_size);
     }
 
-    // Collect freed extents and update the inode.
-    var img = inode.img;
-    var freed: [max_inline_extents]Range = undefined;
-    const nfreed = try self.truncateExtents(&img, new_size, &freed);
-    img.setSize(new_size);
-    try inode.store(&img);
+    // Truncate extents and release associated blocks.
+    inode.img.setSize(new_size);
+    try self.truncateExtents(inode, new_size);
     inode.common.size = new_size;
-
-    // Release physical blocks.
-    for (freed[0..nfreed]) |range| {
-        for (0..range.len) |i| {
-            try self.freeBlock(range.start + i);
-        }
-    }
 
     // Clear the bytes beyond the new EOF in the last block.
     try self.zeroTail(&inode.img, new_size);
@@ -1120,7 +1110,7 @@ fn allocBlock(self: *Self, want_group: usize) fs.Error!u64 {
     return fs.Error.NoSpace;
 }
 
-/// Free a physical block.
+/// Free a physical block by updating block bitmap and free block counts.
 fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
@@ -1305,27 +1295,21 @@ fn releaseInode(self: *Self, inode: *InodeImpl) fs.Error!void {
     rtt.expect(inode.unlinked);
 
     var img = &inode.img;
-    var freed: [max_inline_extents]Range = undefined;
-    var nfreed: usize = 0;
 
-    // Drop extents and collect blocks to release.
-    if (img.flags.extents) {
-        nfreed = try self.truncateExtents(img, 0, &freed);
-    } else if (img.blocks() != 0) {
-        return fs.Error.Unsupported;
-    }
-
-    // Finalize the inode content.
+    // Update inode size and deletion time.
     img.setSize(0);
     img.dtime = try secs(.now());
-    try inode.store(img);
 
-    // Release all collected blocks and the inode.
-    for (freed[0..nfreed]) |range| {
-        for (0..range.len) |i| {
-            try self.freeBlock(range.start + i);
-        }
+    // Drop extents and release associated blocks.
+    if (img.flags.extents) {
+        try self.truncateExtents(inode, 0); // inode is flushed here
+    } else if (img.blocks() != 0) {
+        return fs.Error.Unsupported;
+    } else {
+        try inode.store(img);
     }
+
+    // Release inode.
     try self.freeInode(inode.common.number);
 
     // Update directory count.
@@ -1790,61 +1774,106 @@ fn updateSize(self: *Self, inode: *InodeImpl, new_size: usize) fs.Error!void {
 
 /// Drop the extents beyond the new size from the inode image.
 ///
-/// Physical blocks that are no longer referenced are stored to `freed`.
-/// Returns the number of the stored ranges.
+/// Physical blocks that are no longer referenced are released here,
+/// including blocks previously used as extents but now not referenced.
 ///
-/// Blocks are NOT released here.
-fn truncateExtents(self: *const Self, inode: *Inode, new_size: usize, freed: []Range) fs.Error!usize {
-    rtt.expect(freed.len >= max_inline_extents);
+/// The inode is flushed to disk.
+fn truncateExtents(self: *Self, inode: *InodeImpl, new_size: usize) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
 
-    const ehdr = inode.extentHeader();
-    try ehdr.validate(max_inline_extents);
-    if (ehdr.depth > 0) {
-        return fs.Error.Unsupported; // TODO
-    }
+    const img = &inode.img;
+    const keep = @divCeil(new_size, self.info.block_size);
 
-    const leaves: [*]ExtentNode = util.ptradd([*]ExtentNode, ehdr, @sizeOf(ExtentHeader));
-    const keep_blocks = @divCeil(new_size, self.info.block_size);
-    var nkept: u16 = 0;
-    var nfreed: usize = 0;
-    var nfreed_blocks: u64 = 0;
+    while (true) {
+        // Find the right-most extents.
+        var path = try self.traverseExtents(img, std.math.maxInt(usize));
+        defer path.deinit();
 
-    for (0..ehdr.entries) |i| {
-        const leaf = &leaves[i].leaf;
-        const uninit = leaf.isuninit();
-        const len = leaf.length();
+        const ehdr = path.header(path.depth);
+        const extents = path.extents(path.depth);
+        const old_entries = ehdr.entries;
 
-        // Entire extent is kept.
-        if (leaf.block >= keep_blocks) {
-            freed[nfreed] = .{ .start = leaf.start(), .len = len };
-            nfreed += 1;
-            nfreed_blocks += len;
-            continue;
+        // Drop an entire extent in the truncated region.
+        var new_entries = old_entries;
+        while (new_entries > 0 and extents[new_entries - 1].leaf.block >= keep) {
+            new_entries -= 1;
         }
 
-        nkept += 1;
+        // Find the last extent that overlaps the truncated region.
+        var partial: ?Range = null;
+        if (new_entries > 0) {
+            const last = &extents[new_entries - 1].leaf;
+            const len = last.length();
+            if (last.block + len > keep) {
+                const n: u16 = @intCast(keep - last.block);
+                partial = .{ .start = last.start() + n, .len = len - n };
+                last.len = if (last.isuninit()) n + ExtentNode.Leaf.max_len else n;
+            }
+        }
 
-        // Partial extent is kept.
-        if (@as(u64, leaf.block) + len > keep_blocks) {
-            const n: u16 = @intCast(keep_blocks - leaf.block);
-            freed[nfreed] = .{ .start = leaf.start() + n, .len = len - n };
-            nfreed += 1;
-            nfreed_blocks += len - n;
-            leaf.len = if (uninit) n + ExtentNode.Leaf.max_len else n;
+        if (new_entries == old_entries and partial == null) {
+            break;
+        }
+        ehdr.entries = new_entries;
+
+        // Detach the nodes that no longer contain extents.
+        var level = path.depth;
+        while (level > 0 and path.header(level).entries == 0) {
+            level -= 1;
+            path.header(level).entries -= 1;
+        }
+        if (path.header(0).entries == 0) {
+            path.header(0).depth = 0;
+        }
+
+        // Update the block count of inode.
+        var nfreed: u64 = path.depth - level;
+        if (partial) |range| {
+            nfreed += range.len;
+        }
+        for (new_entries..old_entries) |i| {
+            nfreed += extents[i].leaf.length();
+        }
+        const sectors = std.math.cast(u32, nfreed * self.info.iblock_unit) orelse {
+            return fs.Error.CorruptedData;
+        };
+        if (sectors > img.blocks()) {
+            return fs.Error.CorruptedData;
+        }
+        img.setBlocks(img.blocks() - sectors);
+
+        // Flush block extents and inode (including inline extents and block counts).
+        if (path.nodes[level].pblk) |pblk| {
+            try self.writeStorage(pblk, path.nodes[level].buf);
+        }
+        try inode.store(img);
+
+        // Release physical blocks pointed to by partial extent.
+        if (partial) |range| {
+            for (0..range.len) |i| {
+                try self.freeBlock(range.start + i);
+            }
+        }
+        // Release physical blocks pointed to by removed extents.
+        for (new_entries..old_entries) |i| {
+            const leaf = &extents[i].leaf;
+            for (0..leaf.length()) |j| {
+                try self.freeBlock(leaf.start() + j);
+            }
+        }
+        // Release physical blocks previously used as block extents.
+        for (level + 1..path.depth + 1) |i| {
+            if (path.nodes[i].pblk) |pblk| {
+                try self.freeBlock(pblk);
+            }
+        }
+
+        if (new_entries > 0) {
+            break;
         }
     }
-    ehdr.entries = nkept;
 
-    // Update inode content.
-    const sectors = std.math.cast(u32, nfreed_blocks * self.info.iblock_unit) orelse {
-        return fs.Error.CorruptedData;
-    };
-    if (sectors > inode.blocks()) {
-        return fs.Error.CorruptedData;
-    }
-    inode.setBlocks(inode.blocks() - sectors);
-
-    return nfreed;
+    try inode.store(img);
 }
 
 /// Zero clear the bytes beyond `offset`-th byte in the file.
