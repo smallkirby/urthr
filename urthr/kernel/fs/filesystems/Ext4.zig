@@ -816,8 +816,26 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
                 };
             },
 
-            .uninit => {
-                return fs.Error.Unsupported; // TODO
+            .uninit => |pblk| {
+                const lblk32 = std.math.cast(u32, lblk) orelse {
+                    return if (nwritten > 0) nwritten else fs.Error.InvalidArgument;
+                };
+
+                // Write data first.
+                @memset(tmp, 0);
+                uaccess.copy(tmp[off..], buf[nwritten..], n) catch {
+                    return if (nwritten > 0) nwritten else fs.Error.IoError;
+                };
+                try self.writeStorage(pblk, tmp);
+
+                // Convert the uninitialized block to an initialized state.
+                var img = inode.img;
+                self.convertExtentInit(&img, lblk32) catch |err| {
+                    return if (nwritten > 0) nwritten else err;
+                };
+                inode.store(&img) catch |err| {
+                    return if (nwritten > 0) nwritten else err;
+                };
             },
         }
 
@@ -1534,8 +1552,8 @@ fn updateDirCount(self: *Self, group: usize, comptime op: enum { inc, dec }) fs.
 const ExtentState = union(enum) {
     /// The logical block is mapped to this physical block.
     mapped: u64,
-    /// The logical block is mapped to an uninitialized extent.
-    uninit,
+    /// The logical block is mapped to this physical block, but data content is not initialized yet.
+    uninit: u64,
     /// The logical block is not mapped.
     hole,
 };
@@ -1557,7 +1575,7 @@ fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!Ex
         return .hole;
     }
     if (leaf.isuninit()) {
-        return .uninit;
+        return .{ .uninit = leaf.start() + offset };
     } else {
         return .{ .mapped = leaf.start() + offset };
     }
@@ -1835,6 +1853,50 @@ fn splitExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, le
 
     // Update inode block count.
     inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
+}
+
+/// Convert the uninitialized extent that maps `lblk` to initialized state.
+fn convertExtentInit(self: *Self, inode: *Inode, lblk: u32) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    var path = try self.traverseExtents(inode, lblk);
+    defer path.deinit();
+
+    const leaf = path.leaf() orelse unreachable;
+    const orig = leaf.*;
+    const offset = lblk - orig.block;
+    rtt.expect(leaf.isuninit());
+
+    // Update the first extent entry.
+    if (offset == 0) {
+        leaf.len = 1;
+        rtt.expect(!leaf.isuninit());
+    } else {
+        leaf.len = @intCast(offset + ExtentNode.Leaf.max_len);
+        rtt.expect(leaf.isuninit());
+    }
+    if (path.nodes[path.depth].pblk) |p| {
+        try self.writeStorage(p, path.nodes[path.depth].buf);
+    }
+
+    // Insert the rest of extent.
+    if (offset != 0) {
+        try self.insertExtent(inode, .init(
+            lblk,
+            orig.start() + offset,
+            1,
+            false,
+        ));
+    }
+    if (offset + 1 < orig.length()) {
+        const size = orig.length() - (offset + 1);
+        try self.insertExtent(inode, .init(
+            lblk + 1,
+            orig.start() + offset + 1,
+            @intCast(size),
+            true,
+        ));
+    }
 }
 
 const TraverseNode = struct {
