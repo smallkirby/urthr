@@ -354,7 +354,8 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
         dblk = b;
 
         try self.initDirBlock(b, target, @intCast(dir.number));
-        try self.mapBlock(&img, 0, b);
+        try self.insertExtent(&img, .init(0, b, 1, false));
+        img.setBlocks(img.blocks() + self.info.iblock_unit);
         img.setSize(self.info.block_size);
     }
 
@@ -804,10 +805,11 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
 
                 // Make it reachable from the inode.
                 var img = inode.img;
-                self.mapBlock(&img, lblk32, pblk) catch |err| {
+                self.insertExtent(&img, .init(lblk32, pblk, 1, false)) catch |err| {
                     try self.freeBlock(pblk);
                     return if (nwritten > 0) nwritten else err;
                 };
+                img.setBlocks(img.blocks() + self.info.iblock_unit);
                 inode.store(&img) catch |err| {
                     try self.freeBlock(pblk);
                     return if (nwritten > 0) nwritten else err;
@@ -1376,7 +1378,8 @@ fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: 
 
     // Then make it reachable from the directory inode.
     var img = dir.img;
-    try self.mapBlock(&img, lblk, pblk);
+    try self.insertExtent(&img, .init(lblk, pblk, 1, false));
+    img.setBlocks(img.blocks() + self.info.iblock_unit);
     const new_size = (nblocks + 1) * self.info.block_size;
     img.setSize(new_size);
     try dir.store(&img);
@@ -1560,9 +1563,14 @@ fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!Ex
     }
 }
 
-/// Create a logical-to-physical block mapping to the inode's extent tree.
-fn mapBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
+/// Insert the leaf extent into the inode's extent tree.
+///
+/// inode block count for the mapped data block is NOT updated.
+fn insertExtent(self: *Self, inode: *Inode, extent: ExtentNode.Leaf) fs.Error!void {
     rtt.expect(self.lock.isLocked());
+
+    const lblk = extent.block;
+    const pblk = extent.start();
 
     while (true) {
         var path = try self.traverseExtents(inode, lblk);
@@ -1575,16 +1583,15 @@ fn mapBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
                 return fs.Error.CorruptedData; // already mapped
             }
 
-            if (!leaf.isuninit() and
+            if (!leaf.isuninit() and !extent.isuninit() and
                 leaf.block + leaf.length() == lblk and
                 leaf.start() + leaf.length() == pblk and
-                leaf.length() < ExtentNode.Leaf.max_len)
+                leaf.length() <= ExtentNode.Leaf.max_len - extent.length())
             {
-                leaf.len += 1;
+                leaf.len += extent.length();
                 if (node.pblk) |p| {
                     try self.writeStorage(p, node.buf);
                 }
-                inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
                 return;
             }
         }
@@ -1599,13 +1606,7 @@ fn mapBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
             @memmove(leaves[next + 1 .. ehdr.entries + 1], leaves[next..ehdr.entries]);
 
             // Insert the new leaf.
-            const new = &leaves[next].leaf;
-            new.* = .{
-                .block = lblk,
-                .len = 1,
-                .start_hi = @truncate(pblk >> 32),
-                .start_lo = @truncate(pblk),
-            };
+            leaves[next].leaf = extent;
             ehdr.entries += 1;
             if (node.pblk) |p| {
                 try self.writeStorage(p, node.buf);
@@ -1621,8 +1622,6 @@ fn mapBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
                     }
                 }
             }
-
-            inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
             return;
         }
 
@@ -1654,7 +1653,7 @@ fn mapBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
         } else true;
         if (can_insert) {
             // All nodes in the path is at left. Just insert the new branch.
-            return self.addExtentBranch(inode, &path, level, lblk, pblk);
+            return self.addExtentBranch(inode, &path, level, extent);
         } else {
             // Split the extents.
             try self.splitExtentBranch(inode, &path, level, self.blockGroup(pblk));
@@ -1713,9 +1712,11 @@ fn growExtentTree(self: *Self, inode: *Inode, group: usize) fs.Error!void {
 /// Add an extent branch to the tree at the given level that maps the logical block to physical block.
 ///
 /// Caller must flush the inode inline extent when `level == 0`.
-fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, level: u16, lblk: u32, pblk: u64) fs.Error!void {
+fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, level: u16, extent: ExtentNode.Leaf) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
+    const lblk = extent.block;
+    const pblk = extent.start();
     const tmp = try self.allocator.alloc(u8, self.info.block_size);
     defer self.allocator.free(tmp);
 
@@ -1736,12 +1737,9 @@ fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, leve
         };
 
         const extents = util.ptradd([*]ExtentNode, tmp, @sizeOf(ExtentHeader));
-        extents[0] = if (d == 0) .{ .leaf = .{
-            .block = lblk,
-            .len = 1,
-            .start_lo = @truncate(pblk),
-            .start_hi = @truncate(pblk >> 32),
-        } } else .{ .index = .{
+        extents[0] = if (d == 0) .{
+            .leaf = extent,
+        } else .{ .index = .{
             .block = lblk,
             .leaf_lo = @truncate(child),
             .leaf_hi = @truncate(child >> 32),
@@ -1770,7 +1768,7 @@ fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, leve
     }
 
     // Update inode block count.
-    const nadded = path.depth - level + 1;
+    const nadded = path.depth - level;
     inode.setBlocks(inode.blocks() + nadded * self.info.iblock_unit);
 }
 
@@ -3092,6 +3090,15 @@ const ExtentNode = extern union {
 
         /// Maximum length of initialized extent.
         const max_len = 32768;
+
+        pub fn init(lblk: u32, pblk: u64, len: u16, uninit: bool) Leaf {
+            return .{
+                .block = lblk,
+                .len = if (uninit) len + max_len else len,
+                .start_hi = @truncate(pblk >> 32),
+                .start_lo = @truncate(pblk >> 0),
+            };
+        }
 
         pub fn start(self: *const Leaf) u64 {
             return bits.concat(u64, @as(u32, self.start_hi), self.start_lo);
