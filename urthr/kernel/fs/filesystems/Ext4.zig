@@ -356,7 +356,7 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
         dblk = b;
 
         try self.initDirBlock(b, target, @intCast(dir.number));
-        try self.appendBlock(&img, 0, b);
+        try self.mapBlock(&img, 0, b);
         img.setSize(self.info.block_size);
     }
 
@@ -806,7 +806,7 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
 
                 // Make it reachable from the inode.
                 var img = inode.img;
-                self.appendBlock(&img, lblk32, pblk) catch |err| {
+                self.mapBlock(&img, lblk32, pblk) catch |err| {
                     try self.freeBlock(pblk);
                     return if (nwritten > 0) nwritten else err;
                 };
@@ -1378,7 +1378,7 @@ fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: 
 
     // Then make it reachable from the directory inode.
     var img = dir.img;
-    try self.appendBlock(&img, lblk, pblk);
+    try self.mapBlock(&img, lblk, pblk);
     const new_size = (nblocks + 1) * self.info.block_size;
     img.setSize(new_size);
     try dir.store(&img);
@@ -1562,21 +1562,15 @@ fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!Ex
     }
 }
 
-/// Append a logical-to-physical block mapping to the inode's extent tree.
-fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
+/// Create a logical-to-physical block mapping to the inode's extent tree.
+fn mapBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
     while (true) {
         var path = try self.traverseExtents(inode, lblk);
         defer path.deinit();
 
-        // Insert to middle is not supported yet.
-        const next: u16 = if (path.nodes[path.depth].pos) |pos| pos + 1 else 0;
-        if (next != path.header(path.depth).entries) {
-            return fs.Error.Unsupported; // TODO
-        }
-
-        // Check if the last leaf extent can be extended.
+        // Check if the leaf extent can be extended.
         const node = &path.nodes[path.depth];
         if (path.leaf()) |leaf| {
             if (lblk < leaf.block + leaf.length()) {
@@ -1597,12 +1591,17 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
             }
         }
 
-        // Add new extent entry next to the last existing leaf extent.
+        // Add new leaf extent entry in the found space.
         var ehdr = path.header(path.depth);
         const max = if (path.depth == 0) max_inline_extents else self.blockExtentCap();
+        const next: u16 = if (path.nodes[path.depth].pos) |pos| pos + 1 else 0;
         if (ehdr.entries < @min(ehdr.max, max)) {
+            // Move the existing leaves to make space for the new one.
             const leaves = path.extents(path.depth);
-            const new = &leaves[ehdr.entries].leaf;
+            @memmove(leaves[next + 1 .. ehdr.entries + 1], leaves[next..ehdr.entries]);
+
+            // Insert the new leaf.
+            const new = &leaves[next].leaf;
             new.* = .{
                 .block = lblk,
                 .len = 1,
@@ -1613,8 +1612,25 @@ fn appendBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
             if (node.pblk) |p| {
                 try self.writeStorage(p, node.buf);
             }
+
+            // When inserting at the beginning, update the index extents.
+            if (next == 0) {
+                for (0..path.depth) |l| {
+                    const level: u16 = @intCast(l);
+                    path.extents(level)[0].index.block = lblk;
+                    if (path.nodes[level].pblk) |p| {
+                        try self.writeStorage(p, path.nodes[level].buf);
+                    }
+                }
+            }
+
             inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
             return;
+        }
+
+        // TODO: split a leaf
+        if (path.depth > 0 and next != ehdr.entries) {
+            return fs.Error.Unsupported;
         }
 
         // No room in leaf for new extent. Find non-leaves.
