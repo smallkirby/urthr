@@ -341,11 +341,9 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
     // Initialize extent header.
     const ehdr = img.extentHeader();
     ehdr.* = .{
-        .magic = ExtentHeader.magic_value,
         .entries = 0,
         .max = max_inline_extents,
         .depth = 0,
-        .generation = 0,
     };
 
     // Initialize the first block for a new directory.
@@ -1628,11 +1626,6 @@ fn mapBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
             return;
         }
 
-        // TODO: split a leaf
-        if (path.depth > 0 and next != ehdr.entries) {
-            return fs.Error.Unsupported;
-        }
-
         // No room in leaf for new extent. Find non-leaves.
         var level = path.depth;
         const found = blk: while (level > 0) {
@@ -1652,7 +1645,21 @@ fn mapBlock(self: *Self, inode: *Inode, lblk: u32, pblk: u64) fs.Error!void {
         }
 
         // Found available space in a non-leaf `level`.
-        return self.addExtentBranch(inode, &path, level, lblk, pblk);
+        rtt.expect(path.depth > 0);
+        const can_insert = for (level + 1..path.depth + 1) |l| {
+            const at = if (path.nodes[l].pos) |p| p + 1 else 0;
+            if (at != path.header(@intCast(l)).entries) {
+                break false;
+            }
+        } else true;
+        if (can_insert) {
+            // All nodes in the path is at left. Just insert the new branch.
+            return self.addExtentBranch(inode, &path, level, lblk, pblk);
+        } else {
+            // Split the extents.
+            try self.splitExtentBranch(inode, &path, level, self.blockGroup(pblk));
+            continue;
+        }
     }
 }
 
@@ -1723,11 +1730,9 @@ fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, leve
 
         const ehdr: *ExtentHeader = @ptrCast(@alignCast(tmp.ptr));
         ehdr.* = .{
-            .magic = ExtentHeader.magic_value,
             .entries = 1,
             .max = self.blockExtentCap(),
             .depth = @intCast(d),
-            .generation = 0,
         };
 
         const extents = util.ptradd([*]ExtentNode, tmp, @sizeOf(ExtentHeader));
@@ -1767,6 +1772,71 @@ fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, leve
     // Update inode block count.
     const nadded = path.depth - level + 1;
     inode.setBlocks(inode.blocks() + nadded * self.info.iblock_unit);
+}
+
+/// Split extents below `level` so that a new extent can be inserted to the leaf.
+///
+/// Physical block for new block extents are allocated from `group` if possible.
+/// Position to split the child at is not defined.
+fn splitExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, level: u16, group: usize) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+    rtt.expect(path.depth > level);
+
+    const tmp = try self.allocator.alloc(u8, self.info.block_size);
+    defer self.allocator.free(tmp);
+    @memset(tmp, 0);
+
+    var parent_updated = false;
+    const new = try self.allocBlock(group);
+    errdefer if (!parent_updated) self.freeBlock(new) catch {};
+
+    const new_ehdr: *ExtentHeader = @ptrCast(@alignCast(tmp.ptr));
+    const parent_ehdr = path.header(level);
+    const child_ehdr = path.header(level + 1);
+    const parent_at = (path.nodes[level].pos orelse 0) + 1;
+    const child_at = child_ehdr.entries / 2;
+    const new_extents = util.ptradd([*]ExtentNode, tmp, @sizeOf(ExtentHeader));
+    const parent_extents = path.extents(level);
+    const child_extents = path.extents(level + 1);
+    rtt.expect(child_at != 0 and child_at != child_ehdr.entries);
+
+    // Copy the child extent entries to the new block.
+    @memcpy(new_extents[0 .. child_ehdr.entries - child_at], child_extents[child_at..child_ehdr.entries]);
+
+    // Update new extent header.
+    new_ehdr.* = .{
+        .entries = @intCast(child_ehdr.entries - child_at),
+        .max = self.blockExtentCap(),
+        .depth = child_ehdr.depth,
+    };
+
+    // Update child extent header.
+    child_ehdr.entries = child_at;
+
+    // Insert new extent to parent that points to the new block.
+    @memmove(
+        parent_extents[parent_at + 1 .. parent_ehdr.entries + 1],
+        parent_extents[parent_at..parent_ehdr.entries],
+    );
+    parent_extents[parent_at] = .{ .index = .{
+        .block = new_extents[0].leaf.block,
+        .leaf_lo = @truncate(new >> 0),
+        .leaf_hi = @truncate(new >> 32),
+    } };
+    parent_ehdr.entries += 1;
+
+    // Flush modifications in order: new, parent, child.
+    try self.writeStorage(new, tmp);
+    if (path.nodes[level].pblk) |p| {
+        try self.writeStorage(p, path.nodes[level].buf);
+        parent_updated = true;
+    }
+    if (path.nodes[level + 1].pblk) |p| {
+        try self.writeStorage(p, path.nodes[level + 1].buf);
+    }
+
+    // Update inode block count.
+    inode.setBlocks(inode.blocks() + 1 * self.info.iblock_unit);
 }
 
 const TraverseNode = struct {
@@ -2908,7 +2978,7 @@ const max_extent_depth = 5;
 /// Extent tree header.
 const ExtentHeader = extern struct {
     /// Magic number.
-    magic: u16,
+    magic: u16 = magic_value,
     /// Number of valid entries following the header.
     entries: u16,
     /// Maximum number of entries that could follow the header.
@@ -2916,7 +2986,7 @@ const ExtentHeader = extern struct {
     /// Depth of this extent node in the extent tree.
     depth: u16,
     /// Generation of the tree.
-    generation: u32,
+    generation: u32 = 0,
 
     const magic_value = 0xF30A;
 
