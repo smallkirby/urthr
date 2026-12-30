@@ -974,12 +974,12 @@ pub fn renameAt(old_dir: Path, old_name: []const u8, new_dir: Path, new_name: []
     };
     defer if (dst_path) |d| d.put();
 
-    // Renaming an entry onto itself is a no-op.
-    if (dst_path) |d| {
-        if (d.dentry == old_path.dentry) return;
-    }
     if (noreplace and dst_path != null) {
         return Error.AlreadyExists;
+    }
+    // Renaming onto another name of the same file is a no-op.
+    if (dst_path) |d| {
+        if (d.dentry.getInode() == old_path.dentry.getInode()) return;
     }
 
     // Check file type consistency.

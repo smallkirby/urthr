@@ -207,6 +207,38 @@ test "renameat onto itself is a no-op and succeeds" {
     try testing.expectEqualSlices(u8, content_a, read);
 }
 
+test "renameat between hard links of the same file is a no-op" {
+    try utest.skipUnlessExt4(Test.base_dir);
+    const a = Test.base_dir ++ "rnlnka";
+    const b = Test.base_dir ++ "rnlnkb";
+
+    _ = linux.close(try fs.createfd(a));
+    defer _ = linux.unlink(a);
+    try utest.expectSuccess(linux.link(a, b));
+    defer _ = linux.unlink(b);
+
+    try utest.expectSuccess(linux.renameat(linux.AT.FDCWD, a, linux.AT.FDCWD, b));
+
+    // Both names remain.
+    try testing.expectEqual(2, (try fs.statx(a, 0)).nlink);
+    try testing.expectEqual(2, (try fs.statx(b, 0)).nlink);
+}
+
+test "renameat2 with RENAME_NOREPLACE fails with EEXIST on a hard link of the source" {
+    try utest.skipUnlessExt4(Test.base_dir);
+    const a = Test.base_dir ++ "rnlnka";
+    const b = Test.base_dir ++ "rnlnkb";
+
+    _ = linux.close(try fs.createfd(a));
+    defer _ = linux.unlink(a);
+    try utest.expectSuccess(linux.link(a, b));
+    defer _ = linux.unlink(b);
+
+    try utest.expectErrno(.EXIST, linux.renameat2(linux.AT.FDCWD, a, linux.AT.FDCWD, b, .{
+        .NOREPLACE = true,
+    }));
+}
+
 test "renameat can rename a directory" {
     const init = utest.getInit();
 
@@ -510,4 +542,5 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
-const Test = utest.fs.Test;
+const fs = utest.fs;
+const Test = fs.Test;
