@@ -219,6 +219,7 @@ const inode_vtable = fs.Inode.Ops{
     .unlink = &iunlink,
     .rmdir = &irmdir,
     .symlink = &isymlink,
+    .link = &ilink,
     .readlink = &ireadlink,
     .chmod = &ichmod,
     .chown = &ichown,
@@ -601,6 +602,36 @@ fn isymlink(dir: *fs.Inode, name: []const u8, target: []const u8, _: Allocator) 
     try self.addDirEntry(dimpl, name, inum, .symlink);
 
     return &inode.common;
+}
+
+fn ilink(dir: *fs.Inode, name: []const u8, target: *fs.Inode) fs.Error!void {
+    const dimpl = InodeImpl.from(dir);
+    const self = dimpl.ext4;
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    const impl = InodeImpl.from(target);
+    var img = impl.img;
+    if (img.links_count == 0) {
+        return fs.Error.NotFound;
+    }
+    if (img.links_count >= std.math.maxInt(@TypeOf(img.links_count))) {
+        return fs.Error.TooManyLinks;
+    }
+
+    img.links_count += 1;
+    try impl.store(&img);
+    errdefer {
+        img.links_count -= 1;
+        impl.store(&img) catch {};
+    }
+
+    const ino: u32 = @intCast(target.number);
+    try self.addDirEntry(dimpl, name, ino, target.ftype);
 }
 
 fn ireadlink(inode: *fs.Inode, buf: []u8) fs.Error!usize {

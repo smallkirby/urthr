@@ -28,6 +28,13 @@ pub fn skipUnlessFat32(dir: []const u8) !void {
     if (buf[0] != 0x4D44) return error.SkipZigTest;
 }
 
+/// Skip the test unless the directory is ext4.
+pub fn skipUnlessExt4(dir: []const u8) !void {
+    var buf: [15]u64 = undefined;
+    try expectSuccess(linux.syscall2(.statfs, @intFromPtr(dir.ptr), @intFromPtr(&buf)));
+    if (buf[0] != 0xEF53) return error.SkipZigTest;
+}
+
 /// The path of this binary.
 pub const myname = "/bin/utest";
 

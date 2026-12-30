@@ -8,6 +8,7 @@ comptime {
     _ = @import("fs/fcntl.zig");
     _ = @import("fs/flock.zig");
     _ = @import("fs/ioctl.zig");
+    _ = @import("fs/link.zig");
     _ = @import("fs/lseek.zig");
     _ = @import("fs/mkdir.zig");
     _ = @import("fs/mode.zig");

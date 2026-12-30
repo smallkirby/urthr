@@ -120,6 +120,8 @@ pub const ErrorEnum = enum(i64) {
     spipe = -29,
     /// Read-only filesystem.
     rofs = -30,
+    /// Too many links.
+    mlink = -31,
     /// Broken pipe.
     pipe = -32,
     /// Result too large.

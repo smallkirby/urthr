@@ -290,9 +290,13 @@ pub fn link(self: *Self, name: []const u8, target: *Inode) Error!void {
     if (self.iops.link) |f| {
         try f(self, name, target);
         // Update in-memory state.
-        target.times.ctime = .now();
+        const now: fs.Timestamp = .now();
+        target.times.ctime = now;
+        self.times.ctime = now;
+        self.times.mtime = now;
         // Update on-disk timestamps.
         try target.persistTimes();
+        try self.persistTimes();
     } else {
         return Error.Unsupported;
     }

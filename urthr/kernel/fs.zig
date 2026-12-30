@@ -80,6 +80,8 @@ pub const Error = error{
     NoPermission,
     /// Operation not permitted.
     NotPermitted,
+    /// Too many links to a file.
+    TooManyLinks,
 } || block.Error;
 
 pub const max_fds: usize = FdTable.max_fds;

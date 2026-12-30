@@ -62,6 +62,7 @@ pub fn maperror(err: anyerror) ReturnType {
         Error.ReadOnly => .rofs,
         Error.NoPermission => .nacces,
         Error.NotPermitted => .perm,
+        Error.TooManyLinks => .mlink,
         else => .io,
     });
 }
