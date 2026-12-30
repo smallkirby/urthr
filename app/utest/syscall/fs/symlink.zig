@@ -2,6 +2,8 @@
 // symlink / symlinkat
 
 test "symlinkat a new name on the FAT32 root fails with EPERM" {
+    try utest.skipUnlessFat32(Test.base_dir);
+
     const ret = linux.symlinkat(
         "target1",
         linux.AT.FDCWD,
@@ -11,6 +13,8 @@ test "symlinkat a new name on the FAT32 root fails with EPERM" {
 }
 
 test "symlink (cwd-relative) also fails with EPERM on the FAT32 root" {
+    try utest.skipUnlessFat32(Test.base_dir);
+
     const ret = linux.symlink("target1", Test.base_dir ++ "symlnk2");
     try utest.expectErrno(.PERM, ret);
 }

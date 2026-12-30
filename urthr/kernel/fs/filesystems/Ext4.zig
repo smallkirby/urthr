@@ -214,6 +214,8 @@ const inode_vtable = fs.Inode.Ops{
     .create = &icreate,
     .unlink = &iunlink,
     .rmdir = &irmdir,
+    .symlink = &isymlink,
+    .readlink = &ireadlink,
     .chmod = &ichmod,
     .chown = &ichown,
     .rename = &irename,
@@ -538,6 +540,78 @@ fn irmdir(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
         dimg.links_count -= 1;
         try dimpl.store(&dimg);
     }
+}
+
+fn isymlink(dir: *fs.Inode, name: []const u8, target: []const u8, _: Allocator) fs.Error!*fs.Inode {
+    const dimpl = InodeImpl.from(dir);
+    const self = dimpl.ext4;
+    if (self.readonly) {
+        return fs.Error.ReadOnly;
+    }
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    // Allocate an inode number.
+    const dgroup = self.inodeGroup(dir.number);
+    const inum = try self.allocInode(dgroup);
+    const igroup = self.inodeGroup(inum);
+    errdefer self.freeInode(inum) catch {};
+
+    // Create a new inode image.
+    var img = std.mem.zeroInit(Inode, .{
+        .mode = Inode.Mode.from(.{}, .symlink),
+        .size_lo = 0,
+        .flags = std.mem.zeroInit(Inode.Flags, .{
+            .extents = true,
+        }),
+        .links_count = 1,
+    });
+    try self.setInodeSymlink(&img, target, igroup);
+    errdefer if (img.blocks() != 0) {
+        self.freeBlock(img.extents()[0].leaf.start()) catch {};
+    };
+
+    // Initialize inode slot.
+    try self.initInodeSlot(inum, &img);
+
+    // Construct in-memory inode.
+    const inode = try self.allocator.create(InodeImpl);
+    errdefer self.allocator.destroy(inode);
+    inode.init(self, img, inum);
+
+    // Append to directory entry.
+    try self.addDirEntry(dimpl, name, inum, .symlink);
+
+    return &inode.common;
+}
+
+fn ireadlink(inode: *fs.Inode, buf: []u8) fs.Error!usize {
+    const impl = InodeImpl.from(inode);
+    const self = impl.ext4;
+
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    const img = &impl.img;
+    const len = @min(buf.len, img.size());
+
+    if (img.size() < @sizeOf(@TypeOf(img.block))) {
+        @memcpy(buf[0..len], std.mem.asBytes(&img.block)[0..len]);
+    } else if (img.size() < self.info.block_size) {
+        const pblk = switch (try self.getPhysBlock(img, 0)) {
+            .mapped => |pblk| pblk,
+            .uninit, .hole => return fs.Error.CorruptedData,
+        };
+        const tmp = try self.allocator.alloc(u8, self.info.block_size);
+        defer self.allocator.free(tmp);
+        try self.readStorage(pblk, tmp);
+        @memcpy(buf[0..len], tmp[0..len]);
+    } else {
+        return fs.Error.CorruptedData;
+    }
+
+    return len;
 }
 
 fn ichmod(inode: *fs.Inode, mode: fs.FileMode) fs.Error!void {
@@ -1068,6 +1142,51 @@ fn initInodeSlot(self: *const Self, inode: u32, img: *const Inode) fs.Error!void
     }
 
     try self.writeStorage(pos.block, buf);
+}
+
+/// Set the target of a symlink for the inode.
+///
+/// When the target string does not fit inline, new data block is allocated, in `group` if possible.
+fn setInodeSymlink(self: *Self, inode: *Inode, target: []const u8, group: usize) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    const inline_max_len = @sizeOf(@TypeOf(inode.block));
+    const len = target.len;
+    if (len >= self.info.block_size) {
+        return fs.Error.Unsupported;
+    }
+
+    if (len < inline_max_len) {
+        @memcpy(std.mem.asBytes(&inode.block)[0..len], target[0..len]);
+        inode.setBlocks(0);
+        inode.flags.extents = false;
+    } else {
+        const tmp = try self.allocator.alloc(u8, self.info.block_size);
+        defer self.allocator.free(tmp);
+        @memset(tmp, 0);
+        const data = try self.allocBlock(group);
+        errdefer self.freeBlock(data) catch {};
+        @memcpy(tmp[0..len], target[0..len]);
+        try self.writeStorage(data, tmp);
+
+        const ehdr = inode.extentHeader();
+        ehdr.* = .{
+            .entries = 1,
+            .max = max_inline_extents,
+            .depth = 0,
+        };
+        const extents = inode.extents();
+        extents[0] = .{ .leaf = .{
+            .block = 0,
+            .len = 1,
+            .start_hi = @truncate(data >> 32),
+            .start_lo = @truncate(data >> 0),
+        } };
+
+        inode.setBlocks(1 * self.info.iblock_unit);
+    }
+
+    inode.setSize(len);
 }
 
 // =============================================================
