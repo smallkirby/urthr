@@ -311,10 +311,11 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
         return fs.Error.ReadOnly;
     }
 
-    if (ftype != .regular and ftype != .directory) {
+    if (ftype != .regular and ftype != .directory and ftype != .socket) {
         return fs.Error.Unsupported; // TODO
     }
     const is_dir = ftype == .directory;
+    const is_socket = ftype == .socket;
 
     self.lock.lock();
     defer self.lock.unlock();
@@ -335,18 +336,20 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
         .mode = Inode.Mode.from(mode, ftype),
         .size_lo = 0,
         .flags = std.mem.zeroInit(Inode.Flags, .{
-            .extents = true,
+            .extents = !is_socket,
         }),
         .links_count = @as(u16, if (is_dir) 2 else 1), // 2 for "." and the entry in the parent
     });
 
     // Initialize extent header.
-    const ehdr = img.extentHeader();
-    ehdr.* = .{
-        .entries = 0,
-        .max = max_inline_extents,
-        .depth = 0,
-    };
+    if (!is_socket) {
+        const ehdr = img.extentHeader();
+        ehdr.* = .{
+            .entries = 0,
+            .max = max_inline_extents,
+            .depth = 0,
+        };
+    }
 
     // Initialize the first block for a new directory.
     var dblk: ?u64 = null;
