@@ -845,7 +845,7 @@ fn rmdirImpl(path: Path, s: []const u8, allocator: Allocator) Error!void {
     }
 
     try parent_dentry.getInode().rmdir(path.dentry);
-    dcache.remove(parent_dentry, basename, isCaseInsensitive(path.mount));
+    dcache.removeDirectory(path.dentry, isCaseInsensitive(path.mount));
 }
 
 /// Check whether a directory has no entries.

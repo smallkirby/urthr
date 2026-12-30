@@ -12,6 +12,9 @@ name: []const u8,
 parent: ?*Dentry,
 /// If this dentry is a mount point, the mount attached to this dentry.
 mount: ?*Mount = null,
+/// Set when this dentry refers to a directory and the directory has been removed.
+/// No dentry is cached under a removed directory.
+removed: bool = false,
 /// Reference count.
 refcnt: std.atomic.Value(usize) = .init(1),
 /// Memory allocator.
@@ -211,6 +214,50 @@ pub const Cache = struct {
         return removed != null;
     }
 
+    /// Remove dentry of removed directory and dentries cached under it.
+    ///
+    /// The directory must be cached and empty.
+    /// No dentry can be cached under it afterwards.
+    pub fn removeDirectory(self: *Cache, dir: *Dentry, case_insensitive: bool) void {
+        // Mark this directory as removed.
+        {
+            self._lock.lock();
+            defer self._lock.unlock();
+            dir.removed = true;
+        }
+
+        // Iterate all cached dentries under this directory to remove one by one.
+        while (true) {
+            const child: ?*Dentry = blk: {
+                self._lock.lock();
+                defer self._lock.unlock();
+
+                var iter = self._map.iterator();
+                while (iter.next()) |kv| {
+                    const child = kv.value_ptr.*;
+                    if (child.parent != dir) {
+                        continue;
+                    }
+
+                    // Directory must be empty so only negative dentry is allowed.
+                    rtt.expect(child.isNegative());
+
+                    // Remove the child from the cache.
+                    self._map.removeByPtr(kv.key_ptr);
+                    self.mayRehash();
+                    break :blk child;
+                }
+                break :blk null;
+            };
+
+            // Release the reference outside the lock.
+            if (child) |c| c.unref() else break;
+        }
+
+        // Remove the directory's dentry.
+        self.remove(dir.parent, dir.name, case_insensitive);
+    }
+
     /// Remove all cached dentries that are descendants of the given dentry.
     ///
     /// Releases the references held by the cache.
@@ -252,7 +299,7 @@ pub const Cache = struct {
 
     /// Insert the dentry to the cache.
     ///
-    /// Returns the cached dentry.
+    /// Returns the cached dentry except when the parent directory has been removed.
     /// When a dentry with the same key is already cached:
     ///   - If the dentry is a negative dentry, it's modified to point to the given inode.
     ///   - Otherwise, it is kept and `entry` is not inserted.
@@ -261,6 +308,11 @@ pub const Cache = struct {
     pub fn insert(self: *Cache, entry: *Dentry, case_insensitive: bool) *Dentry {
         self._lock.lock();
         defer self._lock.unlock();
+
+        if (entry.parent) |p| if (p.removed) {
+            entry.ref(); // +1 for the caller
+            return entry;
+        };
 
         const result = self._map.getOrPut(.{
             .parent = entry.parent,

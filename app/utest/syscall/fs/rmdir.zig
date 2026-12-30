@@ -101,6 +101,32 @@ test "cwd inside a removed directory tree keeps working" {
     _ = linux.getcwd(&buf, buf.len);
 }
 
+test "rmdir releases the inode of a directory" {
+    const dir = Test.base_dir ++ "rmdir2";
+    const before = try getFreeInodes();
+
+    // Cache negative dentry and then remove.
+    try utest.expectSuccess(linux.mkdirat(linux.AT.FDCWD, dir, 0o755));
+    try utest.expectErrno(.NOENT, linux.access(dir ++ "/" ++ noexist_name, linux.F_OK));
+    try utest.expectSuccess(linux.rmdir(dir));
+
+    try testing.expectEqual(before, try getFreeInodes());
+}
+
+test "lookup in a removed directory does not keep its inode" {
+    const dir = Test.base_dir ++ "rmdir3";
+    const before = try getFreeInodes();
+
+    try utest.expectSuccess(linux.mkdirat(linux.AT.FDCWD, dir, 0o755));
+    try utest.expectSuccess(linux.chdir(dir));
+    defer _ = linux.chdir(Test.base_dir);
+    try utest.expectSuccess(linux.rmdir(dir));
+    try utest.expectErrno(.NOENT, linux.access(noexist_name, linux.F_OK));
+    try utest.expectSuccess(linux.chdir(Test.base_dir));
+
+    try testing.expectEqual(before, try getFreeInodes());
+}
+
 test "unlinkat with AT_REMOVEDIR removes an empty directory relative to a directory fd" {
     const init = utest.getInit();
     const dir = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
@@ -121,6 +147,17 @@ test "unlinkat with AT_REMOVEDIR removes an empty directory relative to a direct
 test "unlinkat with AT_REMOVEDIR and an unopened dirfd fails with EBADF" {
     const ret = linux.unlinkat(999, dir_name, linux.AT.REMOVEDIR);
     try utest.expectErrno(.BADF, ret);
+}
+
+// =============================================================
+// Helpers
+// =============================================================
+
+/// Get the number of free inodes of the filesystem under test.
+fn getFreeInodes() !u64 {
+    var buf: [15]u64 = undefined;
+    try utest.expectSuccess(linux.syscall2(.statfs, @intFromPtr(Test.base_dir), @intFromPtr(&buf)));
+    return buf[6]; // f_ffree
 }
 
 // =============================================================
