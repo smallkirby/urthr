@@ -113,6 +113,8 @@ uid: u32 = 0,
 gid: u32 = 0,
 /// Access, modification, and status-change timestamps.
 times: fs.Times = .{},
+/// Number of hard links to this inode.
+nlinks: u32 = 1,
 
 /// Inode operations.
 iops: Ops,

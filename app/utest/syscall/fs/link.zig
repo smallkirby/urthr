@@ -70,6 +70,45 @@ test "link updates the modification time of the parent directory" {
     try testing.expect((try fs.statx(dir, 0)).mtime.sec != 0);
 }
 
+test "st_nlink counts the hard links of a file" {
+    try utest.skipUnlessExt4(Test.base_dir);
+    const a = Test.base_dir ++ "lnka";
+    const b = Test.base_dir ++ "lnkb";
+
+    const afd = try fs.createfd(a);
+    defer _ = linux.close(afd);
+    defer _ = linux.unlink(a);
+    try testing.expectEqual(1, (try fs.statxfd(afd)).nlink);
+
+    try utest.expectSuccess(linux.link(a, b));
+    defer _ = linux.unlink(b);
+    try testing.expectEqual(2, (try fs.statx(a, 0)).nlink);
+    try testing.expectEqual(2, (try fs.statx(b, 0)).nlink);
+
+    try utest.expectSuccess(linux.unlink(b));
+    try testing.expectEqual(1, (try fs.statx(a, 0)).nlink);
+
+    try utest.expectSuccess(linux.unlink(a));
+    try testing.expectEqual(0, (try fs.statxfd(afd)).nlink);
+}
+
+test "st_nlink of a directory counts its subdirectories" {
+    try utest.skipUnlessExt4(Test.base_dir);
+    const dir = Test.base_dir ++ "lnkdir";
+    const sub = dir ++ "/sub";
+
+    try utest.expectSuccess(linux.mkdir(dir, 0o755));
+    defer _ = linux.rmdir(dir);
+    try testing.expectEqual(2, (try fs.statx(dir, 0)).nlink);
+
+    try utest.expectSuccess(linux.mkdir(sub, 0o755));
+    defer _ = linux.rmdir(sub);
+    try testing.expectEqual(3, (try fs.statx(dir, 0)).nlink);
+
+    try utest.expectSuccess(linux.rmdir(sub));
+    try testing.expectEqual(2, (try fs.statx(dir, 0)).nlink);
+}
+
 test "link over an existing name fails with EEXIST" {
     const a = Test.base_dir ++ "lnka";
     const b = Test.base_dir ++ "lnkb";

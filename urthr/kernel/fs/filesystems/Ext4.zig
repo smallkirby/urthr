@@ -257,6 +257,7 @@ const InodeImpl = struct {
                 .mtime = timestamp(img.mtime),
                 .ctime = timestamp(img.ctime),
             },
+            .nlinks = img.links_count,
             .iops = inode_vtable,
             .fops = file_vtable,
         };
@@ -273,6 +274,7 @@ const InodeImpl = struct {
     pub fn store(self: *InodeImpl, img: *const Inode) fs.Error!void {
         try self.ext4.writeInode(@intCast(self.common.number), img);
         self.img = img.*;
+        self.common.nlinks = img.links_count;
     }
 };
 

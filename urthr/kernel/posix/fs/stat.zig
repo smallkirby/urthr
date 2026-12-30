@@ -35,7 +35,7 @@ fn statFromFile(file: *fs.File) Stat {
         .st_dev = 0,
         .st_ino = file.path.dentry.getInode().number,
         .st_mode = @bitCast(Mode.from(file)),
-        .st_nlink = 1,
+        .st_nlink = file.path.dentry.getInode().nlinks,
         .st_uid = file.getUid(),
         .st_gid = file.getGid(),
         .st_rdev = 0,
@@ -135,7 +135,7 @@ fn statxFromFile(file: *fs.File) Statx {
         .mask = 0x7FF,
         .blksize = 512,
         .attributes = 0, // TODO
-        .nlink = 1, // TODO
+        .nlink = file.path.dentry.getInode().nlinks,
         .uid = file.getUid(),
         .gid = file.getGid(),
         .mode = @truncate(@as(u32, @bitCast(Mode.from(file)))),
