@@ -96,6 +96,8 @@ pub const FileType = enum {
     symlink,
     /// Socket.
     socket,
+    /// Named pipe or FIFO.
+    fifo,
 };
 
 /// Location in the filesystem tree.

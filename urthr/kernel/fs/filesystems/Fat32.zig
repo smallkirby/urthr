@@ -473,7 +473,7 @@ fn ideinit(inode: *fs.Inode) void {
             };
         },
 
-        .symlink, .socket => unreachable,
+        .symlink, .socket, .fifo => unreachable,
     };
 
     ctx.fat32.allocator.destroy(ctx);
@@ -586,7 +586,7 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
     const ctx = InodeImpl.from(dir);
     const self = ctx.fat32;
 
-    if (ftype == .socket) {
+    if (ftype == .socket or ftype == .fifo) {
         return fs.Error.Unsupported;
     }
     if (name.len > LongNameEntry.max_name_len) {
@@ -1189,7 +1189,7 @@ fn fpoll(file: *fs.File) fs.Error!fs.PollResult {
             .out = true,
         } },
         .directory => .{ .events = .none },
-        .symlink, .socket => unreachable,
+        .symlink, .socket, .fifo => unreachable,
     };
 }
 

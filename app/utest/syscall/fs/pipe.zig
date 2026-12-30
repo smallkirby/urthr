@@ -38,6 +38,19 @@ test "pipe2 creates a working read/write pair" {
     try testing.expectEqualSlices(u8, content, &buf);
 }
 
+test "both ends of a pipe are reported as FIFO" {
+    var fds: [2]i32 = undefined;
+    try utest.expectSuccess(linux.pipe2(&fds, .{}));
+    defer _ = linux.close(fds[0]);
+    defer _ = linux.close(fds[1]);
+
+    for (fds) |fd| {
+        var statx: linux.Statx = undefined;
+        try utest.expectSuccess(linux.statx(fd, "", linux.AT.EMPTY_PATH, linux.STATX.BASIC_STATS, &statx));
+        try testing.expect(linux.S.ISFIFO(statx.mode));
+    }
+}
+
 test "reading from the write-end of a pipe fails with EBADF" {
     var fds: [2]i32 = undefined;
     const ret = linux.pipe2(&fds, .{});

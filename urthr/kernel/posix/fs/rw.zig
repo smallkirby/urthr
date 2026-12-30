@@ -136,7 +136,7 @@ pub fn sysSendfile(out_fd: i32, in_fd: i32, offset: ?*align(1) i64, count: usize
         return .err(.spipe);
     }
     // Pipes and sockets are not supported as the input of sendfile.
-    if (fs.PipeFs.isPipe(in_file) or in_file.getType() == .socket) {
+    if (in_file.getType() == .fifo or in_file.getType() == .socket) {
         return .err(.inval);
     }
 
@@ -198,7 +198,7 @@ pub fn sysCopyFileRange(
     if (file_in.getType() == .directory or file_out.getType() == .directory) {
         return .err(.isdir);
     }
-    if (file_in.getType() != .regular or file_out.getType() != .regular or fs.PipeFs.isPipe(file_in)) {
+    if (file_in.getType() != .regular or file_out.getType() != .regular) {
         return .err(.inval);
     }
 

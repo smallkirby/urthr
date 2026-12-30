@@ -576,7 +576,7 @@ fn fpoll(file: *fs.File) fs.Error!fs.PollResult {
             .out = true,
         } },
         .directory, .symlink => .{ .events = .none },
-        .socket => unreachable,
+        .socket, .fifo => unreachable,
     };
 }
 

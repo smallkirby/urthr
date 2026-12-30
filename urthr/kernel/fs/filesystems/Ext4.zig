@@ -1015,6 +1015,7 @@ fn fpoll(file: *fs.File) fs.Error!fs.PollResult {
             .out = true,
         } },
         .directory => .{ .events = .none },
+        .fifo => unreachable,
     };
 }
 
@@ -3087,6 +3088,7 @@ const Inode = extern struct {
                 .regular => .reg,
                 .symlink => .lnk,
                 .socket => .sock,
+                .fifo => .fifo,
             };
         }
     };
@@ -3403,6 +3405,7 @@ const DirEntry = extern struct {
                 .directory => .dir,
                 .symlink => .lnk,
                 .socket => .sock,
+                .fifo => .fifo,
             };
         }
     };

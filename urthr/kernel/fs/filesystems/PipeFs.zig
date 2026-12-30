@@ -91,7 +91,7 @@ pub fn createPipe(self: *Self) fs.Error!PipePair {
         .common = .{
             .number = 0,
             .size = 0,
-            .ftype = .regular,
+            .ftype = .fifo,
             .iops = pipe_iops,
             .fops = undefined,
         },
@@ -160,11 +160,6 @@ pub fn createPipe(self: *Self) fs.Error!PipePair {
     };
 
     return .{ .read = read_file, .write = write_file };
-}
-
-/// Whether the file is an end of a pipe.
-pub fn isPipe(file: *const fs.File) bool {
-    return file.ops.close == &fClose;
 }
 
 // =============================================================

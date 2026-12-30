@@ -227,6 +227,7 @@ pub const FileType = enum(u4) {
             .directory => .dir,
             .symlink => .symlink,
             .socket => .socket,
+            .fifo => .fifo,
         };
     }
 };
