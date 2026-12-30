@@ -877,6 +877,7 @@ pub fn build(b: *std.Build) !void {
                 "scripts/merge_rootfs.bash",
                 rootfs_dir,
                 bootfs_boot_dir,
+                @tagName(rootfs_type),
             });
             run.has_side_effects = true;
             run.step.dependOn(&merge_rootfs.step);
@@ -972,6 +973,7 @@ pub fn build(b: *std.Build) !void {
                 rootfs_dir,
             });
             merge_rootfs.addDirectoryArg(iu.getInstallPath(.target, .esp));
+            merge_rootfs.addArg(@tagName(rootfs_type));
             merge_rootfs.step.dependOn(&cp_remote.step);
             for (app_artifact_steps) |s| merge_rootfs.step.dependOn(s);
             run.step.dependOn(&merge_rootfs.step);

@@ -128,6 +128,7 @@ echo_normal "Setting up $fstype contents"
 root_size_mib=$((root_end_mib - root_start_mib))
 case $fstype in
   fat32)
+    find "$cpsrc" -type l -delete
     format_fat32 "$root_label" "$root_start_mib" "$root_size_mib" "$cpsrc"/*
     ;;
   ext4)
