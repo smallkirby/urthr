@@ -98,6 +98,20 @@ test "unlinkat resolves relative to a directory fd" {
     ));
 }
 
+test "unlink updates the times of the parent directory" {
+    const dir = Test.base_dir ++ "tmsdir";
+    const file = dir ++ "/file";
+
+    try utest.expectSuccess(linux.mkdir(dir, 0o755));
+    defer _ = linux.rmdir(dir);
+    _ = linux.close(try fs.createfd(file));
+    defer _ = linux.unlink(file);
+
+    const before = try fs.resetDirTimes(dir);
+    try utest.expectSuccess(linux.unlink(file));
+    try fs.expectDirTimesUpdated(dir, before);
+}
+
 // =============================================================
 // Imports
 // =============================================================
@@ -106,4 +120,5 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
-const Test = utest.fs.Test;
+const fs = utest.fs;
+const Test = fs.Test;

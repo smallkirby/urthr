@@ -292,13 +292,10 @@ pub fn link(self: *Self, name: []const u8, target: *Inode) Error!void {
     if (self.iops.link) |f| {
         try f(self, name, target);
         // Update in-memory state.
-        const now: fs.Timestamp = .now();
-        target.times.ctime = now;
-        self.times.ctime = now;
-        self.times.mtime = now;
+        target.times.ctime = .now();
         // Update on-disk timestamps.
         try target.persistTimes();
-        try self.persistTimes();
+        try self.touchDir();
     } else {
         return Error.Unsupported;
     }
@@ -336,6 +333,10 @@ pub fn rename(self: *Self, old_name: []const u8, child: *Inode, new_dir: *Inode,
         child.times.ctime = .now();
         // Update on-disk timestamps.
         try child.persistTimes();
+        try self.touchDir();
+        if (new_dir != self) {
+            try new_dir.touchDir();
+        }
     } else {
         return Error.Unsupported;
     }
@@ -346,7 +347,8 @@ pub fn unlink(self: *Self, child: *Dentry) Error!void {
     if (self.ftype != .directory) return Error.NotDirectory;
 
     if (self.iops.unlink) |f| {
-        return f(self, child);
+        try f(self, child);
+        try self.touchDir();
     } else {
         return Error.Unsupported;
     }
@@ -359,7 +361,8 @@ pub fn rmdir(self: *Self, child: *Dentry) Error!void {
     if (self.ftype != .directory) return Error.NotDirectory;
 
     if (self.iops.rmdir) |f| {
-        return f(self, child);
+        try f(self, child);
+        try self.touchDir();
     } else {
         return Error.Unsupported;
     }
@@ -434,6 +437,14 @@ fn completeCreation(self: *Self, child: *Self) Error!void {
     };
     try child.persistTimes();
 
+    self.times.mtime = now;
+    self.times.ctime = now;
+    try self.persistTimes();
+}
+
+/// Record that the entries of this directory have been modified.
+fn touchDir(self: *Self) Error!void {
+    const now = fs.Timestamp.now();
     self.times.mtime = now;
     self.times.ctime = now;
     try self.persistTimes();

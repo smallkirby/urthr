@@ -160,6 +160,20 @@ fn getFreeInodes() !u64 {
     return buf[6]; // f_ffree
 }
 
+test "rmdir updates the times of the parent directory" {
+    const dir = Test.base_dir ++ "tmsdir";
+    const sub = dir ++ "/sub";
+
+    try utest.expectSuccess(linux.mkdir(dir, 0o755));
+    defer _ = linux.rmdir(dir);
+    try utest.expectSuccess(linux.mkdir(sub, 0o755));
+    defer _ = linux.rmdir(sub);
+
+    const before = try fs.resetDirTimes(dir);
+    try utest.expectSuccess(linux.rmdir(sub));
+    try fs.expectDirTimesUpdated(dir, before);
+}
+
 // =============================================================
 // Imports
 // =============================================================
@@ -168,4 +182,5 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
-const Test = utest.fs.Test;
+const fs = utest.fs;
+const Test = fs.Test;

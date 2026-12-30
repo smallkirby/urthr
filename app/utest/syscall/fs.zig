@@ -126,6 +126,24 @@ pub fn createfd(path: [*:0]const u8) !i32 {
     });
 }
 
+/// Reset the modification time of the directory and return its status.
+///
+/// Waits a while so that a later status change gets a different time.
+pub fn resetDirTimes(path: [*:0]const u8) !linux.Statx {
+    const epoch: [2]linux.timespec = @splat(.{ .sec = 0, .nsec = 0 });
+    try utest.expectSuccess(linux.utimensat(linux.AT.FDCWD, path, &epoch, 0));
+    const stx = try statx(path, 0);
+    utest.sleepMs(10);
+    return stx;
+}
+
+/// Expect that the modification and status change times of the directory are updated since `before`.
+pub fn expectDirTimesUpdated(path: [*:0]const u8, before: linux.Statx) !void {
+    const after = try statx(path, 0);
+    try testing.expect(after.mtime.sec != before.mtime.sec);
+    try testing.expect(!std.meta.eql(after.ctime, before.ctime));
+}
+
 /// Helper to mount a fresh tmpfs for a test.
 pub const Tmpfs = struct {
     /// Mount point for the tmpfs.

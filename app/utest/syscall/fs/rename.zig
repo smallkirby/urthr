@@ -534,6 +534,43 @@ fn readAll(init: anytype, name: []const u8, buf: []u8) ![]u8 {
     return buf[0..n];
 }
 
+test "rename updates the times of the directory" {
+    const dir = Test.base_dir ++ "tmsdir";
+    const a = dir ++ "/a";
+    const b = dir ++ "/b";
+
+    try utest.expectSuccess(linux.mkdir(dir, 0o755));
+    defer _ = linux.rmdir(dir);
+    _ = linux.close(try fs.createfd(a));
+    defer _ = linux.unlink(a);
+
+    const before = try fs.resetDirTimes(dir);
+    try utest.expectSuccess(linux.rename(a, b));
+    defer _ = linux.unlink(b);
+    try fs.expectDirTimesUpdated(dir, before);
+}
+
+test "rename across directories updates the times of both directories" {
+    const src = Test.base_dir ++ "tmssrc";
+    const dst = Test.base_dir ++ "tmsdst";
+    const a = src ++ "/a";
+    const b = dst ++ "/b";
+
+    try utest.expectSuccess(linux.mkdir(src, 0o755));
+    defer _ = linux.rmdir(src);
+    try utest.expectSuccess(linux.mkdir(dst, 0o755));
+    defer _ = linux.rmdir(dst);
+    _ = linux.close(try fs.createfd(a));
+    defer _ = linux.unlink(a);
+
+    const src_before = try fs.resetDirTimes(src);
+    const dst_before = try fs.resetDirTimes(dst);
+    try utest.expectSuccess(linux.rename(a, b));
+    defer _ = linux.unlink(b);
+    try fs.expectDirTimesUpdated(src, src_before);
+    try fs.expectDirTimesUpdated(dst, dst_before);
+}
+
 // =============================================================
 // Imports
 // =============================================================
