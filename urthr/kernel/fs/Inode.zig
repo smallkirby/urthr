@@ -120,6 +120,10 @@ iops: Ops,
 fops: File.Ops,
 /// Reference count.
 refcnt: std.atomic.Value(usize) = .init(1),
+/// Inode cache this inode belongs.
+///
+/// null if the filesystem does not cache its inodes.
+icache: ?*fs.InodeCache = null,
 /// Advisory lock for user-level synchronization shared by all open files of this inode.
 ///
 /// This lock is completely for advisory purposes for users.
@@ -153,6 +157,22 @@ pub fn ref(self: *Self) void {
     _ = self.refcnt.fetchAdd(1, .acq_rel);
 }
 
+/// Increment the reference count of this inode.
+///
+/// If the reference count is already zero, just returns false.
+pub fn tryref(self: *Self) bool {
+    var cur = self.refcnt.load(.acquire);
+    while (cur != 0) {
+        cur = self.refcnt.cmpxchgWeak(
+            cur,
+            cur + 1,
+            .acq_rel,
+            .acquire,
+        ) orelse return true;
+    }
+    return false;
+}
+
 /// Decrement the reference count of this inode.
 ///
 /// If the count reaches zero, the inode is deallocated and its resources are released.
@@ -160,6 +180,7 @@ pub fn unref(self: *Self) void {
     const prev = self.refcnt.fetchSub(1, .acq_rel);
     rtt.expect(prev != 0);
     if (prev == 1) {
+        if (self.icache) |c| c.remove(self);
         if (self.cacheable) fs.page_cache.dropInode(self);
         self.iops.deinit(self);
     }

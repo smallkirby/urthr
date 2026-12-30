@@ -3,6 +3,7 @@ pub const FdTable = @import("fs/FdTable.zig");
 pub const File = @import("fs/File.zig");
 pub const FileSystem = @import("fs/FileSystem.zig");
 pub const Inode = @import("fs/Inode.zig");
+pub const InodeCache = @import("fs/InodeCache.zig");
 pub const Mount = @import("fs/Mount.zig");
 pub const page_cache = @import("fs/page_cache.zig");
 

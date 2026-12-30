@@ -26,6 +26,8 @@ root: *InodeImpl,
 readonly: bool,
 /// Backing block device.
 device: block.Device,
+/// Cache of in-memory inodes.
+icache: fs.InodeCache,
 /// Serializes access to the filesystem.
 lock: Mutex = .{},
 /// Managed memory allocator.
@@ -122,6 +124,7 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
         .readonly = ro,
         .allocator = allocator,
         .root = root,
+        .icache = .{ .allocator = allocator },
     };
 
     // Save in-memory copy of GDTs.
@@ -142,6 +145,7 @@ pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
         return fs.Error.CorruptedData;
     }
     root.init(self, iroot, ninode_root);
+    try self.icache.insert(&root.common);
 
     return self;
 }
@@ -296,10 +300,16 @@ fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
         }
     } else return null;
 
-    const img = try self.readInode(target);
+    return self.icache.getOrLoad(target, self, loadInode);
+}
+
+/// Construct in-memory inode from the on-disk inode.
+fn loadInode(self: *Self, number: fs.Inode.Number) fs.Error!*fs.Inode {
+    const ino: u32 = @intCast(number);
+    const img = try self.readInode(ino);
     const inode = try self.allocator.create(InodeImpl);
     errdefer self.allocator.destroy(inode);
-    inode.init(self, img, target);
+    inode.init(self, img, ino);
 
     return &inode.common;
 }
@@ -395,6 +405,8 @@ fn icreate(dir: *fs.Inode, name: []const u8, ftype: fs.FileType, mode: fs.FileMo
     const inode = try self.allocator.create(InodeImpl);
     errdefer self.allocator.destroy(inode);
     inode.init(self, img, target);
+    try self.icache.insert(&inode.common);
+    errdefer self.icache.remove(&inode.common);
 
     // Append to directory entry.
     try self.addDirEntry(impl, name, target, ftype);
@@ -582,6 +594,8 @@ fn isymlink(dir: *fs.Inode, name: []const u8, target: []const u8, _: Allocator) 
     const inode = try self.allocator.create(InodeImpl);
     errdefer self.allocator.destroy(inode);
     inode.init(self, img, inum);
+    try self.icache.insert(&inode.common);
+    errdefer self.icache.remove(&inode.common);
 
     // Append to directory entry.
     try self.addDirEntry(dimpl, name, inum, .symlink);
