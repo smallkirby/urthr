@@ -147,6 +147,64 @@ test "readlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
 }
 
 // =============================================================
+// open through a dangling symlink
+
+test "open with O_CREAT creates the target of a dangling symlink" {
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
+
+    try utest.expectSuccess(linux.mkdir(mnt ++ "/d", 0o755));
+    try utest.expectSuccess(linux.symlink("t", mnt ++ "/d/l"));
+
+    const fd = try utest.fs.openfd(mnt ++ "/d/l", .{ .ACCMODE = .WRONLY, .CREAT = true });
+    defer _ = linux.close(fd);
+    try testing.expectEqual(1, linux.write(fd, "x", 1));
+
+    const stx = try utest.fs.statx(mnt ++ "/d/t", linux.AT.SYMLINK_NOFOLLOW);
+    try testing.expect(linux.S.ISREG(stx.mode));
+    try testing.expectEqual(1, stx.size);
+}
+
+test "open with O_CREAT follows a chain of symlinks to a missing file" {
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
+
+    try utest.expectSuccess(linux.symlink(mnt ++ "/t", mnt ++ "/l1"));
+    try utest.expectSuccess(linux.symlink("l1", mnt ++ "/l2"));
+
+    const fd = try utest.fs.openfd(mnt ++ "/l2", .{ .ACCMODE = .WRONLY, .CREAT = true });
+    _ = linux.close(fd);
+
+    const stx = try utest.fs.statx(mnt ++ "/t", linux.AT.SYMLINK_NOFOLLOW);
+    try testing.expect(linux.S.ISREG(stx.mode));
+}
+
+test "open with O_CREAT and O_EXCL on a dangling symlink fails with EEXIST" {
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
+
+    try utest.expectSuccess(linux.symlink("t", mnt ++ "/l"));
+    try utest.expectErrno(.EXIST, linux.open(
+        mnt ++ "/l",
+        .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true },
+        0o644,
+    ));
+    try utest.expectErrno(.NOENT, linux.access(mnt ++ "/t", linux.F_OK));
+}
+
+test "open with O_CREAT fails with ENOENT when the target directory is missing" {
+    try Tmpfs.setup();
+    defer Tmpfs.deinit();
+
+    try utest.expectSuccess(linux.symlink("nodir/t", mnt ++ "/l"));
+    try utest.expectErrno(.NOENT, linux.open(
+        mnt ++ "/l",
+        .{ .ACCMODE = .WRONLY, .CREAT = true },
+        0o644,
+    ));
+}
+
+// =============================================================
 // Imports
 // =============================================================
 
@@ -155,3 +213,5 @@ const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
 const Test = utest.fs.Test;
+const Tmpfs = utest.fs.Tmpfs;
+const mnt = Tmpfs.mnt;

@@ -364,7 +364,7 @@ pub fn createSocketNode(s: []const u8, mode: FileMode, allocator: Allocator) Err
     const cwd = getCwd();
     defer cwd.put();
 
-    return createNodeAt(cwd, s, .socket, mode, allocator);
+    return createNodeAt(cwd, s, .socket, mode, allocator, false);
 }
 
 /// Mount a filesystem to the specified path.
@@ -430,7 +430,7 @@ pub fn checkWritable(mnt: ?*Mount) Error!void {
 
 /// Create a directory under the given directory with the given name.
 pub fn mkdirAt(dir: Path, path: []const u8, mode: FileMode, allocator: Allocator) Error!void {
-    const created = try createNodeAt(dir, path, .directory, mode, allocator);
+    const created = try createNodeAt(dir, path, .directory, mode, allocator, false);
     created.put();
 }
 
@@ -549,27 +549,37 @@ pub fn linkAt(old_dir: Path, old_name: []const u8, new_dir: Path, new_name: []co
 }
 
 /// Create a new regular file under the specified directory and open it.
-pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.AccessMode, allocator: Allocator) Error!*File {
-    const created = try createNodeAt(dir, path, .regular, mode, allocator);
+///
+/// If `follow` is true and the final component is a symbolic link, the file is created at its target.
+pub fn createAt(dir: Path, path: []const u8, mode: FileMode, access: File.AccessMode, allocator: Allocator, follow: bool) Error!*File {
+    const created = try createNodeAt(dir, path, .regular, mode, allocator, follow);
     defer created.put();
 
     return File.open(created, access, allocator);
 }
 
 /// Create a new regular file at the specified path and open it.
-pub fn create(s: []const u8, mode: FileMode, access: File.AccessMode, allocator: Allocator) Error!*File {
+///
+/// If `follow` is true and the final component is a symbolic link, the file is created at its target.
+pub fn create(s: []const u8, mode: FileMode, access: File.AccessMode, allocator: Allocator, follow: bool) Error!*File {
     const cwd = getCwd();
     defer cwd.put();
 
-    return createAt(cwd, s, mode, access, allocator);
+    return createAt(cwd, s, mode, access, allocator, follow);
 }
 
 /// Create a node of the given type under the given directory with the given name.
 ///
 /// Caller owns the returned path.
-fn createNodeAt(dir: Path, path: []const u8, ftype: FileType, mode: FileMode, allocator: Allocator) Error!Path {
+fn createNodeAt(dir: Path, path: []const u8, ftype: FileType, mode: FileMode, allocator: Allocator, follow: bool) Error!Path {
     glock.lock();
     defer glock.unlock();
+
+    return createNodeImpl(dir, path, ftype, mode, allocator, follow, 0);
+}
+
+fn createNodeImpl(dir: Path, path: []const u8, ftype: FileType, mode: FileMode, allocator: Allocator, follow: bool, depth: usize) Error!Path {
+    rtt.expect(glock.isLocked());
 
     const parent, const basename = try resolveParent(
         dir,
@@ -583,6 +593,35 @@ fn createNodeAt(dir: Path, path: []const u8, ftype: FileType, mode: FileMode, al
         return Error.NotDirectory;
     }
 
+    // Follow the symlink if the final component is a link.
+    if (follow) blk: {
+        const existing = resolvePath(
+            cur,
+            basename,
+            allocator,
+            false,
+        ) catch |err| switch (err) {
+            Error.NotFound => break :blk,
+            else => return err,
+        };
+        defer existing.put();
+
+        const link = existing.dentry.getInode();
+        if (link.ftype != .symlink) {
+            break :blk;
+        }
+        if (depth >= max_symlink_depth) {
+            return Error.Loop;
+        }
+
+        const buf = try allocator.alloc(u8, symlink_max_len);
+        defer allocator.free(buf);
+        const n = try link.readlink(buf);
+
+        return createNodeImpl(cur, buf[0..n], ftype, mode, allocator, follow, depth + 1);
+    }
+
+    // Permission is checked for the actual directory (symlink is already followed).
     try cur.dentry.checkAccess(credential(), .wx);
     try checkWritable(cur.mount);
 
@@ -1020,6 +1059,8 @@ fn isAncestorOrSelf(self: *Dentry, candidate: *Dentry) bool {
 
 /// Upper bound on the number of symlinks followed while resolving a single path.
 const max_symlink_depth = 40;
+/// Upper bound on the length of a symlink target.
+const symlink_max_len = 4096;
 
 /// Resolve a file path to a `Path`.
 ///
@@ -1197,7 +1238,6 @@ fn followSymlink(dir: Path, link: *Dentry, allocator: Allocator, depth: usize) E
         return Error.Loop;
     }
 
-    const symlink_max_len = 4096;
     const buf = try allocator.alloc(u8, symlink_max_len);
     defer allocator.free(buf);
     const n = try link.getInode().readlink(buf);
@@ -1280,6 +1320,7 @@ const log = std.log.scoped(.fs);
 const Allocator = std.mem.Allocator;
 const common = @import("common");
 const block = common.block;
+const rtt = common.rtt;
 const urd = @import("urthr");
 const sched = urd.sched;
 const Credential = urd.task.Credential;

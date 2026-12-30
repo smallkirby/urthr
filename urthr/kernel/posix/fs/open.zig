@@ -265,6 +265,7 @@ fn resolveOpenFile(
             effectiveMode(mode),
             access,
             allocator,
+            !flags.excl,
         ) catch |e| {
             // File has been concurrently created by another thread.
             return if (e == Error.AlreadyExists and !flags.excl) openFileAt(

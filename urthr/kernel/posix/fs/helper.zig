@@ -188,8 +188,8 @@ pub fn openFileAt(dirfd: i32, pathname: []const u8, access: AccessMode, allocato
     return callAt(fs.openAt, fs.open, dirfd, pathname, .{ access, allocator, follow });
 }
 
-pub fn createFileAt(dirfd: i32, pathname: []const u8, mode: fs.FileMode, access: AccessMode, allocator: Allocator) Error!*fs.File {
-    return callAt(fs.createAt, fs.create, dirfd, pathname, .{ mode, access, allocator });
+pub fn createFileAt(dirfd: i32, pathname: []const u8, mode: fs.FileMode, access: AccessMode, allocator: Allocator, follow: bool) Error!*fs.File {
+    return callAt(fs.createAt, fs.create, dirfd, pathname, .{ mode, access, allocator, follow });
 }
 
 pub fn mkdirFileAt(dirfd: i32, pathname: []const u8, mode: fs.FileMode, allocator: Allocator) Error!void {

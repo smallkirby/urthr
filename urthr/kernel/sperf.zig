@@ -102,6 +102,7 @@ pub fn dump() fs.Error!void {
             .{ .user = .rw },
             .write_only,
             allocator,
+            true,
         ),
         else => return err,
     };
