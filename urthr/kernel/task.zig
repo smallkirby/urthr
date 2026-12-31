@@ -528,6 +528,10 @@ pub fn exit(status: thread.ExitStatus) noreturn {
 
         if (urd.allow_init_exit) {
             log.info("Init process exited with {}", .{status});
+
+            urd.fs.syncAll() catch |err| {
+                log.warn("Failed to sync FS: {t}", .{err});
+            };
             urd.eol(switch (status) {
                 .code => |c| @intCast(c),
                 .signal => 1,
