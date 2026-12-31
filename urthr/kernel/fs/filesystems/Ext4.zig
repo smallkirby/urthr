@@ -870,7 +870,7 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
     const inode = InodeImpl.from(file.path.dentry.getInode());
     const self = fimpl.ext4;
 
-    if (buf.len == 0 and offset <= inode.common.size) {
+    if (buf.len == 0) {
         return 0;
     }
     if (self.readonly) {
@@ -879,102 +879,136 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
     _ = std.math.add(usize, offset, buf.len) catch {
         return fs.Error.InvalidArgument;
     };
+    if (offset + buf.len > std.math.maxInt(i32) and !self.sb.feature_ro_compat.large_file) {
+        return fs.Error.Unsupported;
+    }
 
-    const tmp = try self.allocator.alloc(u8, self.info.block_size);
+    const tmp_max_blocks = 32;
+    const tmp_blocks = @min(tmp_max_blocks, @divCeil(buf.len, self.info.block_size));
+    const tmp = try self.allocator.alloc(u8, tmp_blocks * self.info.block_size);
     defer self.allocator.free(tmp);
 
     self.lock.lock();
     defer self.lock.unlock();
 
+    var img = inode.img;
+    const group = self.inodeGroup(inode.common.number);
+
+    // Write data until error happens.
     var nwritten: usize = 0;
+    var failure: ?fs.Error = null;
     while (nwritten < buf.len) {
-        const lblk = (offset + nwritten) / self.info.block_size;
-        const off = (offset + nwritten) % self.info.block_size;
-        const n = @min(buf.len - nwritten, self.info.block_size - off);
-        switch (try self.getPhysBlock(&inode.img, lblk)) {
-            .mapped => |pblk| {
-                if (n == self.info.block_size) {
-                    // Entire block write.
-                    uaccess.copy(tmp, buf[nwritten..], n) catch {
-                        return if (nwritten > 0) nwritten else fs.Error.IoError;
-                    };
-                    try self.writeStorage(pblk, tmp);
-                } else {
-                    // Read modify write.
-                    try self.readStorage(pblk, tmp);
-                    uaccess.copy(tmp[off..], buf[nwritten..], n) catch {
-                        return if (nwritten > 0) nwritten else fs.Error.IoError;
-                    };
-                    try self.writeStorage(pblk, tmp);
-                }
-            },
+        nwritten += self.writeSingle(
+            &img,
+            group,
+            buf[nwritten..],
+            offset + nwritten,
+            tmp,
+        ) catch |err| {
+            failure = err;
+            break;
+        };
+    }
 
-            .hole => {
-                // Allocate a new physical block.
-                const lblk32 = std.math.cast(u32, lblk) orelse {
-                    return if (nwritten > 0) nwritten else fs.Error.InvalidArgument;
-                };
-                const group = self.inodeGroup(inode.common.number);
-                const pblk = self.allocBlock(group) catch |err| {
-                    return if (nwritten > 0) nwritten else err;
-                };
+    // Extend the file size if needed.
+    const cur_end = offset + nwritten;
+    if (nwritten > 0 and cur_end > inode.common.size) {
+        img.setSize(cur_end);
+    }
+    // Flush inode to storage.
+    if (!std.meta.eql(img, inode.img)) {
+        try inode.store(&img);
+        inode.common.size = img.size();
+    }
 
-                // Write data first.
-                @memset(tmp, 0);
-                uaccess.copy(tmp[off..], buf[nwritten..], n) catch {
-                    try self.freeBlock(pblk);
-                    return if (nwritten > 0) nwritten else fs.Error.IoError;
-                };
-                try self.writeStorage(pblk, tmp);
-
-                // Make it reachable from the inode.
-                var img = inode.img;
-                self.insertExtent(&img, .init(lblk32, pblk, 1, false)) catch |err| {
-                    try self.freeBlock(pblk);
-                    return if (nwritten > 0) nwritten else err;
-                };
-                img.setBlocks(img.blocks() + self.info.iblock_unit);
-                inode.store(&img) catch |err| {
-                    try self.freeBlock(pblk);
-                    return if (nwritten > 0) nwritten else err;
-                };
-            },
-
-            .uninit => |pblk| {
-                const lblk32 = std.math.cast(u32, lblk) orelse {
-                    return if (nwritten > 0) nwritten else fs.Error.InvalidArgument;
-                };
-
-                // Write data first.
-                @memset(tmp, 0);
-                uaccess.copy(tmp[off..], buf[nwritten..], n) catch {
-                    return if (nwritten > 0) nwritten else fs.Error.IoError;
-                };
-                try self.writeStorage(pblk, tmp);
-
-                // Convert the uninitialized block to an initialized state.
-                var img = inode.img;
-                self.convertExtentInit(&img, lblk32) catch |err| {
-                    return if (nwritten > 0) nwritten else err;
-                };
-                inode.store(&img) catch |err| {
-                    return if (nwritten > 0) nwritten else err;
-                };
-            },
-        }
-
-        nwritten += n;
-
-        // Extend the file size if needed.
-        const cur_end = offset + nwritten;
-        if (cur_end > inode.common.size) {
-            self.updateSize(inode, cur_end) catch |err| {
-                return if (nwritten > 0) nwritten else err;
-            };
-        }
+    if (nwritten == 0) {
+        if (failure) |err| return err;
     }
 
     return nwritten;
+}
+
+/// Write `data` to single contiguous physical blocks.
+///
+/// `pos` is the offset within the file `data` belongs to.
+/// `tmp` is used as a temporary bounce buffer.
+/// When new physical block is needed, it will be allocated from `group` if possible.
+///
+/// Returns the number of bytes written.
+fn writeSingle(self: *Self, img: *Inode, group: usize, data: []const u8, pos: usize, tmp: []u8) fs.Error!usize {
+    const lblk = pos / self.info.block_size;
+    const off = pos % self.info.block_size;
+    const want = @divCeil(off + data.len, self.info.block_size);
+    const region = try self.getMapState(img, lblk);
+    const nblocks = if (region.state == .uninit) 1 else @min(want, tmp.len / self.info.block_size, region.len);
+
+    switch (region.state) {
+        .mapped => |pblk| {
+            const n = @min(data.len, nblocks * self.info.block_size - off);
+            const bounce = tmp[0 .. nblocks * self.info.block_size];
+
+            // Read partial blocks.
+            const is_head = off != 0;
+            const is_tail = (off + n) % self.info.block_size != 0;
+            if (is_head) {
+                try self.readStorage(pblk, bounce[0..self.info.block_size]);
+            }
+            if (is_tail and !(is_head and nblocks == 1)) {
+                try self.readStorage(pblk + nblocks - 1, bounce[bounce.len - self.info.block_size ..]);
+            }
+
+            // Copy the data to the bounce buffer.
+            uaccess.copy(bounce[off..], data, n) catch {
+                return fs.Error.IoError;
+            };
+
+            // Write the data.
+            try self.writeStorage(pblk, bounce);
+
+            return n;
+        },
+
+        .hole => {
+            // Allocate physical blocks.
+            const blocks = try self.allocBlocks(group, @intCast(nblocks));
+            errdefer self.freeBlocks(blocks.start, blocks.len) catch {};
+            const n = @min(data.len, blocks.len * self.info.block_size - off);
+            const bounce = tmp[0 .. blocks.len * self.info.block_size];
+
+            // Write data first.
+            @memset(bounce[0..off], 0);
+            @memset(bounce[off + n ..], 0);
+            uaccess.copy(bounce[off..], data, n) catch {
+                return fs.Error.IoError;
+            };
+            try self.writeStorage(blocks.start, bounce);
+
+            // Make it reachable from the inode.
+            try self.insertExtent(img, .init(@intCast(lblk), blocks.start, @intCast(blocks.len), false));
+            img.setBlocks(img.blocks() + blocks.len * self.info.iblock_unit);
+
+            return n;
+        },
+
+        // TODO: multiple blocks write at once.
+        .uninit => |pblk| {
+            // Write data first.
+            const n = @min(data.len, nblocks * self.info.block_size - off);
+            const bounce = tmp[0..self.info.block_size];
+            @memset(bounce, 0);
+            uaccess.copy(bounce[off..], data, n) catch {
+                return fs.Error.IoError;
+            };
+            try self.writeStorage(pblk, bounce);
+
+            // Convert the uninitialized block to an initialized state.
+            var copy = img.*;
+            try self.convertExtentInit(&copy, @intCast(lblk));
+            img.* = copy;
+
+            return n;
+        },
+    }
 }
 
 fn ftruncate(file: *fs.File, new_size: usize) fs.Error!void {
@@ -1323,6 +1357,15 @@ fn allocBlocks(self: *Self, want_group: usize, max: u32) fs.Error!Range {
 fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
+    return self.freeBlocks(pblk, 1);
+}
+
+/// Free physical blocks by updating block bitmap and free block counts.
+///
+/// Caller must ensure that the blocks are in the same block group.
+fn freeBlocks(self: *Self, pblk: u64, count: u32) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
     if (pblk < self.info.first_data_block or pblk >= self.sb.blocksCount()) {
         @branchHint(.unlikely);
         return fs.Error.CorruptedData;
@@ -1337,12 +1380,12 @@ fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
 
     var bitmap = try self.readBlockBitmap(group);
     defer bitmap.deinit(self.allocator);
-    if (!bitmap.isset(index)) {
+    for (0..count) |i| if (!bitmap.isset(index + i)) {
         @branchHint(.unlikely);
         return fs.Error.CorruptedData;
-    }
+    };
 
-    try self.markBlocks(group, &bitmap, index, 1, .free);
+    try self.markBlocks(group, &bitmap, index, count, .free);
 }
 
 /// Change the state of the blocks in the bitmap, and sync the bitmap and free block counts to disk.
