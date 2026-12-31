@@ -203,6 +203,7 @@ fn fsSync(ctx: *anyopaque) fs.Error!void {
     }
 
     try self.writeBackMeta();
+    try self.cache.flush();
 
     return self.device.flush() catch fs.Error.IoError;
 }
@@ -1080,21 +1081,21 @@ fn fpoll(file: *fs.File) fs.Error!fs.PollResult {
 // =============================================================
 // Storage
 
-/// Read a physical block from storage.
+/// Read a physical block from storage bypassing cache.
 fn readStorage(self: *const Self, pblk: u64, buf: []u8) fs.Error!void {
     const block_size = self.device.getBlockSize();
     rtt.expectEqual(0, buf.len % block_size);
     try self.device.readBlocks(pblk * self.info.block_size / block_size, buf);
 }
 
-/// Write data to a physical block on storage.
+/// Write data to a physical block on storage bypassing cache.
 fn writeStorage(self: *const Self, pblk: u64, buf: []const u8) fs.Error!void {
     const block_size = self.device.getBlockSize();
     rtt.expectEqual(0, buf.len % block_size);
     try self.device.writeBlocks(pblk * self.info.block_size / block_size, buf);
 }
 
-/// Write the current in-memory superblock to disk.
+/// Write the current in-memory superblock to disk bypassing cache.
 fn writeSuperBlock(self: *const Self) fs.Error!void {
     const dblk_size = self.device.getBlockSize();
     const start = sb_offset / dblk_size;
@@ -1110,7 +1111,7 @@ fn writeSuperBlock(self: *const Self) fs.Error!void {
     try self.device.writeBlocks(start, buf);
 }
 
-/// Write the current in-memory group descriptor to disk.
+/// Write the current in-memory group descriptor to disk bypassing cache.
 fn writeGroupDesc(self: *const Self, group: usize) fs.Error!void {
     const goffset = group * self.info.desc_size;
     const blk = self.sb.first_data_block + 1 + goffset / self.info.block_size;
@@ -1205,6 +1206,8 @@ const BlockCache = struct {
     const nsets = 256;
     /// Number of cache slots.
     const nslots = nsets * nways;
+    /// Number of dirty slots until write-back.
+    const flush_threshold = nslots / 4;
 
     comptime {
         std.debug.assert(std.math.isPowerOfTwo(nsets));
@@ -1257,6 +1260,8 @@ const BlockCache = struct {
     }
 
     /// Write one block at the given physical block from the given buffer.
+    ///
+    /// The block is cached and marked dirty to be written back later.
     pub fn write(self: *BlockCache, pblk: u64, data: []const u8) fs.Error!void {
         self.mutex.lock();
         defer self.mutex.unlock();
@@ -1264,16 +1269,53 @@ const BlockCache = struct {
         const index = self.find(pblk) orelse try self.reserve(pblk);
         @memcpy(self.dataof(index), data);
 
-        // TODO: should be write-back.
-        self.device.writeBlocks(
-            self.lbaof(pblk),
-            self.dataof(index),
-        ) catch |err| {
-            self.slots[index].pblk = null;
-            return err;
-        };
-        self.slots[index].dirty = false;
+        if (!self.slots[index].dirty) {
+            self.slots[index].dirty = true;
+            self.ndirty += 1;
+        }
         self.touch(index);
+
+        // Failed blocks are kept dirty and errors are not reported.
+        if (self.ndirty >= flush_threshold) {
+            self.flushLocked() catch {};
+        }
+    }
+
+    /// Write back all dirty blocks to the device.
+    ///
+    /// Failed blocks are kept dirty.
+    pub fn flush(self: *BlockCache) fs.Error!void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+
+        return self.flushLocked();
+    }
+
+    /// Write back all dirty blocks to the device.
+    ///
+    /// Failed blocks are kept dirty.
+    /// Caller must hold the mutex.
+    fn flushLocked(self: *BlockCache) fs.Error!void {
+        rtt.expect(self.mutex.isLocked());
+
+        if (self.ndirty == 0) {
+            return;
+        }
+
+        var failed = false;
+        for (self.slots, 0..) |*slot, i| {
+            if (!slot.dirty) continue;
+
+            self.device.writeBlocks(self.lbaof(slot.pblk.?), self.dataof(i)) catch |err| {
+                log.err("failed to flush dirty block: {t}", .{err});
+                failed = true;
+                continue; // keep it dirty
+            };
+            slot.dirty = false;
+            self.ndirty -= 1;
+        }
+
+        if (failed) return fs.Error.IoError;
     }
 
     /// Discard cached blocks in the given range without writing them back.
