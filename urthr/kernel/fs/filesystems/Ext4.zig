@@ -12,13 +12,11 @@ const Self = @This();
 /// Filesystem information.
 info: Info,
 /// In-memory copy of the superblock.
-///
-/// Must be synced to the backing device when modified.
 sb: *SuperBlock,
 /// In-memory copy of GDT.
-///
-/// Must be synced to the backing device when modified.
 gdts: []BlockGroupDesc,
+/// Metadata state.
+meta: MetaState,
 
 /// Root directory inode.
 root: *InodeImpl,
@@ -49,6 +47,17 @@ const Info = struct {
     first_data_block: u32,
     /// Size in bytes of block group descriptors.
     desc_size: u32,
+};
+
+/// Metadata state.
+///
+/// These data is lazily written back to the backing device on sync.
+/// Even when failed to write back, they can be re-calculated from the on-disk data.
+const MetaState = struct {
+    /// Superblock has dirty data.
+    sb_dirty: bool = false,
+    /// Group descriptors that have dirty data.
+    dirty_gdts: std.DynamicBitSetUnmanaged,
 };
 
 /// Probe and initialize ext4 filesystem.
@@ -116,10 +125,13 @@ pub fn init(device: common.block.Device, allocator: Allocator) fs.Error!*Self {
     errdefer allocator.destroy(root);
     const gdts = try allocator.alloc(BlockGroupDesc, group_count);
     errdefer allocator.free(gdts);
+    var dirty_gdts = try std.DynamicBitSetUnmanaged.initEmpty(allocator, group_count);
+    errdefer dirty_gdts.deinit(allocator);
     self.* = .{
         .info = info,
         .sb = sb,
         .gdts = gdts,
+        .meta = .{ .dirty_gdts = dirty_gdts },
         .device = device,
         .readonly = ro,
         .allocator = allocator,
@@ -183,6 +195,8 @@ fn fsSync(ctx: *anyopaque) fs.Error!void {
     if (self.readonly) {
         return;
     }
+
+    try self.writeBackMeta();
 
     return self.device.flush() catch fs.Error.IoError;
 }
@@ -1106,6 +1120,32 @@ fn writeGroupDesc(self: *const Self, group: usize) fs.Error!void {
     try self.writeStorage(blk, buf);
 }
 
+/// Mark the group descriptor and the superblock to be written back on the next sync.
+fn markMetaDirty(self: *Self, group: usize) void {
+    rtt.expect(self.lock.isLocked());
+
+    self.meta.dirty_gdts.set(group);
+    self.meta.sb_dirty = true;
+}
+
+/// Write back all the dirty group descriptors and superblock.
+///
+/// Data that failed to be written back stay dirty.
+fn writeBackMeta(self: *Self) fs.Error!void {
+    rtt.expect(self.lock.isLocked());
+
+    var iter = self.meta.dirty_gdts.iterator(.{});
+    while (iter.next()) |group| {
+        try self.writeGroupDesc(group);
+        self.meta.dirty_gdts.unset(group);
+    }
+
+    if (self.meta.sb_dirty) {
+        try self.writeSuperBlock();
+        self.meta.sb_dirty = false;
+    }
+}
+
 // =============================================================
 // Block Groups
 
@@ -1419,8 +1459,7 @@ fn markBlocks(self: *Self, group: usize, bitmap: *Bitmap, index: usize, size: us
 
     // Sync to disk.
     try self.writeBlockBitmap(group, bitmap);
-    try self.writeGroupDesc(group);
-    try self.writeSuperBlock();
+    self.markMetaDirty(group);
 }
 
 // =============================================================
@@ -1537,8 +1576,7 @@ fn markInode(self: *Self, group: usize, bitmap: *Bitmap, index: usize, comptime 
 
     // Sync to disk.
     try self.writeInodeBitmap(group, bitmap);
-    try self.writeGroupDesc(group);
-    try self.writeSuperBlock();
+    self.markMetaDirty(group);
 }
 
 /// Release all blocks and the inode of the unlinked file.
@@ -1776,7 +1814,7 @@ fn updateDirCount(self: *Self, group: usize, comptime op: enum { inc, dec }) fs.
             gdt.setUsedDirsCount(count - 1);
         },
     }
-    try self.writeGroupDesc(group);
+    self.meta.dirty_gdts.set(group);
 }
 
 // =============================================================
