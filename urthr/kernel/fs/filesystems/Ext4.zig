@@ -24,6 +24,9 @@ root: *InodeImpl,
 readonly: bool,
 /// Backing block device.
 device: common.block.Device,
+
+/// Block cache for metadata.
+cache: BlockCache,
 /// Cache of in-memory inodes.
 icache: fs.InodeCache,
 /// Serializes access to the filesystem.
@@ -127,6 +130,8 @@ pub fn init(device: common.block.Device, allocator: Allocator) fs.Error!*Self {
     errdefer allocator.free(gdts);
     var dirty_gdts = try std.DynamicBitSetUnmanaged.initEmpty(allocator, group_count);
     errdefer dirty_gdts.deinit(allocator);
+    var cache = try BlockCache.init(device, info.block_size, allocator);
+    errdefer cache.deinit();
     self.* = .{
         .info = info,
         .sb = sb,
@@ -136,6 +141,7 @@ pub fn init(device: common.block.Device, allocator: Allocator) fs.Error!*Self {
         .readonly = ro,
         .allocator = allocator,
         .root = root,
+        .cache = cache,
         .icache = .{ .allocator = allocator },
     };
 
@@ -307,7 +313,7 @@ fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
             .mapped => |pblk| pblk,
             .uninit, .hole => continue,
         };
-        try self.readStorage(pblk, buf);
+        try self.cache.read(pblk, buf);
 
         var iter = DirEntry.Iterator.init(buf);
         while (try iter.next()) |dent| {
@@ -669,7 +675,7 @@ fn ireadlink(inode: *fs.Inode, buf: []u8) fs.Error!usize {
         };
         const tmp = try self.allocator.alloc(u8, self.info.block_size);
         defer self.allocator.free(tmp);
-        try self.readStorage(pblk, tmp);
+        try self.cache.read(pblk, tmp);
         @memcpy(buf[0..len], tmp[0..len]);
     } else {
         return fs.Error.CorruptedData;
@@ -810,7 +816,7 @@ fn fiterate(iter: *fs.File.Iterator, allocator: Allocator) fs.Error!?fs.File.Ite
 
         switch (try self.getPhysBlock(&dir.img, lblk)) {
             .mapped => |pblk| {
-                try self.readStorage(pblk, tmp);
+                try self.cache.read(pblk, tmp);
 
                 var diter = DirEntry.Iterator{
                     .cur = off,
@@ -1146,6 +1152,218 @@ fn writeBackMeta(self: *Self) fs.Error!void {
     }
 }
 
+/// Storage cache for blocks.
+///
+/// TODO: can be merged with FAT32.
+const BlockCache = struct {
+    /// Per-slot metadata.
+    slots: []Slot,
+    /// Block data for all cached entries.
+    data: []u8,
+    /// Monotonic access counter.
+    clock: u64 = 0,
+    /// Number of dirty cache slots.
+    ndirty: usize = 0,
+    /// Cache statistics.
+    stats: Stats = .{},
+
+    /// Block size in bytes.
+    block_size: usize,
+    /// Serializes access to the cache.
+    mutex: Mutex = .{},
+    /// Owned memory allocator.
+    allocator: Allocator,
+    /// Block device instance.
+    device: common.block.Device,
+
+    /// Single cache slot.
+    const Slot = struct {
+        /// Physical block number.
+        /// null if this cache slot is not used.
+        pblk: ?u64 = null,
+        /// Whether the cached block has dirty data.
+        dirty: bool = false,
+        /// Timestamp of the last access.
+        stamp: u64 = 0,
+
+        pub inline fn isused(self: *Slot) bool {
+            return self.pblk != null;
+        }
+    };
+
+    /// Cache statistics.
+    const Stats = struct {
+        /// The number of cache hits.
+        hits: u64 = 0,
+        /// The number of cache misses.
+        misses: u64 = 0,
+    };
+
+    /// Number of ways in a set.
+    const nways = 4;
+    /// Number of sets.
+    const nsets = 256;
+    /// Number of cache slots.
+    const nslots = nsets * nways;
+
+    comptime {
+        std.debug.assert(std.math.isPowerOfTwo(nsets));
+    }
+
+    pub fn init(device: common.block.Device, block_size: usize, allocator: Allocator) Allocator.Error!BlockCache {
+        const slots = try allocator.alloc(Slot, nslots);
+        errdefer allocator.free(slots);
+        @memset(slots, .{});
+        const data = try allocator.alloc(u8, nslots * block_size);
+        errdefer allocator.free(data);
+
+        return .{
+            .slots = slots,
+            .data = data,
+            .block_size = block_size,
+            .allocator = allocator,
+            .device = device,
+        };
+    }
+
+    pub fn deinit(self: *BlockCache) void {
+        self.allocator.free(self.slots);
+        self.allocator.free(self.data);
+    }
+
+    /// Read a block at the given physical block into the given buffer.
+    ///
+    /// If the block is cached, just returns the cached data.
+    /// If the block is not cached, the block is read from the device into the cache.
+    pub fn read(self: *BlockCache, pblk: u64, buf: []u8) fs.Error!void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+
+        const index = if (self.find(pblk)) |i| blk: {
+            self.stats.hits += 1;
+            break :blk i;
+        } else blk: {
+            const slot = try self.reserve(pblk);
+            self.device.readBlocks(self.lbaof(pblk), self.dataof(slot)) catch |err| {
+                self.slots[slot].pblk = null;
+                return err;
+            };
+            self.stats.misses += 1;
+            break :blk slot;
+        };
+        @memcpy(buf, self.dataof(index));
+
+        self.touch(index);
+    }
+
+    /// Write one block at the given physical block from the given buffer.
+    pub fn write(self: *BlockCache, pblk: u64, data: []const u8) fs.Error!void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+
+        const index = self.find(pblk) orelse try self.reserve(pblk);
+        @memcpy(self.dataof(index), data);
+
+        // TODO: should be write-back.
+        self.device.writeBlocks(
+            self.lbaof(pblk),
+            self.dataof(index),
+        ) catch |err| {
+            self.slots[index].pblk = null;
+            return err;
+        };
+        self.slots[index].dirty = false;
+        self.touch(index);
+    }
+
+    /// Discard cached blocks in the given range without writing them back.
+    ///
+    /// Can be used when the range is about to be overwritten bypassing the cache.
+    pub fn discard(self: *BlockCache, pblk: u64, count: usize) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+
+        for (self.slots) |*slot| {
+            const p = slot.pblk orelse continue;
+            if (p < pblk or p >= pblk + count) continue;
+
+            if (slot.dirty) {
+                slot.dirty = false;
+                self.ndirty -= 1;
+            }
+            slot.pblk = null;
+        }
+    }
+
+    /// Reserve a cache slot for the given physical block,
+    ///
+    /// When cache slots are full, the least-recently-used slot is evicted to the device.
+    /// Returns the index of the reserved cache slot.
+    fn reserve(self: *BlockCache, pblk: u64) fs.Error!usize {
+        const base = getBaseOfSet(pblk);
+        var victim: usize = base;
+        var oldest: u64 = std.math.maxInt(u64);
+        for (self.slots[base .. base + nways], base..) |*slot, i| {
+            if (slot.isused()) {
+                if (slot.stamp < oldest) {
+                    oldest = slot.stamp;
+                    victim = i;
+                }
+            } else {
+                victim = i;
+                break;
+            }
+        }
+
+        const slot = &self.slots[victim];
+        if (slot.dirty) {
+            try self.device.writeBlocks(self.lbaof(slot.pblk.?), self.dataof(victim));
+            slot.dirty = false;
+            self.ndirty -= 1;
+        }
+        slot.pblk = pblk;
+        self.touch(victim);
+
+        return victim;
+    }
+
+    /// Get a reference to the block cache.
+    fn dataof(self: *BlockCache, index: usize) []u8 {
+        return self.data[index * self.block_size ..][0..self.block_size];
+    }
+
+    /// Get an LBA of the physiical block for the block device.
+    fn lbaof(self: *BlockCache, pblk: u64) u64 {
+        return pblk * self.block_size / self.device.getBlockSize();
+    }
+
+    /// Find a cache slot containing the specified physical block.
+    fn find(self: *BlockCache, pblk: u64) ?usize {
+        const base = getBaseOfSet(pblk);
+        for (self.slots[base .. base + nways], base..) |*slot, i| {
+            if (slot.pblk == pblk) return i;
+        }
+        return null;
+    }
+
+    /// Get the index of the first slot in the set that the given block maps to.
+    fn getBaseOfSet(pblk: u64) usize {
+        // Number of bits to index a set.
+        const set_bits = std.math.log2(nsets);
+        // Multiplier of the Fibonacci hashing.
+        const hash_multiplier = 0x9E3779B97F4A7C15;
+
+        const set = (pblk *% hash_multiplier) >> (64 - set_bits);
+        return set * nways;
+    }
+
+    /// Update the access timestamp for the given cache slot.
+    fn touch(self: *BlockCache, index: usize) void {
+        self.clock +%= 1;
+        self.slots[index].stamp = self.clock;
+    }
+};
+
 // =============================================================
 // Block Groups
 
@@ -1207,11 +1425,11 @@ fn inodePos(self: *const Self, inode: u32) fs.Error!Position {
 }
 
 /// Read inode from disk.
-fn readInode(self: *const Self, inode: u32) fs.Error!Inode {
+fn readInode(self: *Self, inode: u32) fs.Error!Inode {
     const buf = try self.allocator.alloc(u8, self.info.block_size);
     defer self.allocator.free(buf);
     const pos = try self.inodePos(inode);
-    try self.readStorage(pos.block, buf);
+    try self.cache.read(pos.block, buf);
 
     var node = std.mem.zeroes(Inode);
     const len = @min(self.info.inode_size, @sizeOf(Inode));
@@ -1220,28 +1438,28 @@ fn readInode(self: *const Self, inode: u32) fs.Error!Inode {
 }
 
 /// Write inode to disk.
-fn writeInode(self: *const Self, inode: u32, img: *const Inode) fs.Error!void {
+fn writeInode(self: *Self, inode: u32, img: *const Inode) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
     const buf = try self.allocator.alloc(u8, self.info.block_size);
     defer self.allocator.free(buf);
     const pos = try self.inodePos(inode);
-    try self.readStorage(pos.block, buf);
+    try self.cache.read(pos.block, buf);
 
     rtt.expect(@sizeOf(Inode) <= 128); // don't overwrite extended field of inode
     const len = @min(self.info.inode_size, @sizeOf(Inode));
     @memcpy(buf[pos.offset..][0..len], std.mem.asBytes(img)[0..len]);
-    try self.writeStorage(pos.block, buf);
+    try self.cache.write(pos.block, buf);
 }
 
 /// Initialize an inode slot on disk.
-fn initInodeSlot(self: *const Self, inode: u32, img: *const Inode) fs.Error!void {
+fn initInodeSlot(self: *Self, inode: u32, img: *const Inode) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
     const buf = try self.allocator.alloc(u8, self.info.block_size);
     defer self.allocator.free(buf);
     const pos = try self.inodePos(inode);
-    try self.readStorage(pos.block, buf);
+    try self.cache.read(pos.block, buf);
 
     const slot = buf[pos.offset..][0..self.info.inode_size];
     @memset(slot, 0);
@@ -1266,7 +1484,7 @@ fn initInodeSlot(self: *const Self, inode: u32, img: *const Inode) fs.Error!void
         @memcpy(slot[@sizeOf(Inode)..][0..n], std.mem.asBytes(&extra)[0..n]);
     }
 
-    try self.writeStorage(pos.block, buf);
+    try self.cache.write(pos.block, buf);
 }
 
 /// Set the target of a symlink for the inode.
@@ -1292,7 +1510,7 @@ fn setInodeSymlink(self: *Self, inode: *Inode, target: []const u8, group: usize)
         const data = try self.allocBlock(group);
         errdefer self.freeBlock(data) catch {};
         @memcpy(tmp[0..len], target[0..len]);
-        try self.writeStorage(data, tmp);
+        try self.cache.write(data, tmp);
 
         const ehdr = inode.extentHeader();
         ehdr.* = .{
@@ -1318,7 +1536,7 @@ fn setInodeSymlink(self: *Self, inode: *Inode, target: []const u8, group: usize)
 // Block Allocation
 
 /// Read block bitmap for the given block group.
-fn readBlockBitmap(self: *const Self, group: usize) fs.Error!Bitmap {
+fn readBlockBitmap(self: *Self, group: usize) fs.Error!Bitmap {
     if (group >= self.gdts.len) {
         @branchHint(.unlikely);
         return fs.Error.CorruptedData;
@@ -1326,12 +1544,12 @@ fn readBlockBitmap(self: *const Self, group: usize) fs.Error!Bitmap {
 
     const buf = try self.allocator.alloc(u8, self.info.block_size);
     errdefer self.allocator.free(buf);
-    try self.readStorage(self.gdts[group].blockBitmap(), buf);
+    try self.cache.read(self.gdts[group].blockBitmap(), buf);
     return .{ .data = buf };
 }
 
 /// Write block bitmap for the given block group.
-fn writeBlockBitmap(self: *const Self, group: usize, bitmap: *const Bitmap) fs.Error!void {
+fn writeBlockBitmap(self: *Self, group: usize, bitmap: *const Bitmap) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
     if (group >= self.gdts.len) {
@@ -1339,7 +1557,7 @@ fn writeBlockBitmap(self: *const Self, group: usize, bitmap: *const Bitmap) fs.E
         return fs.Error.CorruptedData;
     }
 
-    try self.writeStorage(self.gdts[group].blockBitmap(), bitmap.data);
+    try self.cache.write(self.gdts[group].blockBitmap(), bitmap.data);
 }
 
 /// Allocate a block respecting the requested block group.
@@ -1430,6 +1648,7 @@ fn freeBlocks(self: *Self, pblk: u64, count: u32) fs.Error!void {
             return fs.Error.CorruptedData;
         };
         try self.markBlocks(group, &bitmap, index, n, .free);
+        self.cache.discard(pblk + done, n);
 
         remaining -= n;
     }
@@ -1473,7 +1692,7 @@ fn markBlocks(self: *Self, group: usize, bitmap: *Bitmap, index: usize, size: us
 // inode Allocation
 
 /// Read inode bitmap for the given block group.
-fn readInodeBitmap(self: *const Self, group: usize) fs.Error!Bitmap {
+fn readInodeBitmap(self: *Self, group: usize) fs.Error!Bitmap {
     if (group >= self.gdts.len) {
         @branchHint(.unlikely);
         return fs.Error.CorruptedData;
@@ -1481,18 +1700,18 @@ fn readInodeBitmap(self: *const Self, group: usize) fs.Error!Bitmap {
 
     const buf = try self.allocator.alloc(u8, self.info.block_size);
     errdefer self.allocator.free(buf);
-    try self.readStorage(self.gdts[group].inodeBitmap(), buf);
+    try self.cache.read(self.gdts[group].inodeBitmap(), buf);
     return .{ .data = buf };
 }
 
 /// Write inode bitmap for the given block group.
-fn writeInodeBitmap(self: *const Self, group: usize, bitmap: *const Bitmap) fs.Error!void {
+fn writeInodeBitmap(self: *Self, group: usize, bitmap: *const Bitmap) fs.Error!void {
     if (group >= self.gdts.len) {
         @branchHint(.unlikely);
         return fs.Error.CorruptedData;
     }
 
-    try self.writeStorage(self.gdts[group].inodeBitmap(), bitmap.data);
+    try self.cache.write(self.gdts[group].inodeBitmap(), bitmap.data);
 }
 
 /// Allocate an inode in the given block group.
@@ -1641,7 +1860,7 @@ fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: 
             .mapped => |pblk| pblk,
             .uninit, .hole => continue,
         };
-        try self.readStorage(pblk, buf);
+        try self.cache.read(pblk, buf);
 
         var iter = DirEntry.Iterator.init(buf);
         if (try iter.nextEmptySlot(needed)) |entry| {
@@ -1653,7 +1872,7 @@ fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: 
             };
             new.init(ino, @intCast(total - used), name, .from(ftype));
 
-            return self.writeStorage(pblk, buf);
+            return self.cache.write(pblk, buf);
         }
     }
 
@@ -1671,7 +1890,7 @@ fn addDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, ftype: 
     @memset(buf, 0);
     const dent = util.ptradd(*DirEntry, buf, 0);
     dent.init(ino, reclen, name, .from(ftype));
-    try self.writeStorage(pblk, buf);
+    try self.cache.write(pblk, buf);
 
     // Then make it reachable from the directory inode.
     var img = dir.img;
@@ -1703,7 +1922,7 @@ fn removeDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32) fs.E
             .mapped => |pblk| pblk,
             .uninit, .hole => continue,
         };
-        try self.readStorage(pblk, buf);
+        try self.cache.read(pblk, buf);
 
         var prev: ?*DirEntry = null;
         var iter = DirEntry.Iterator.init(buf);
@@ -1717,7 +1936,7 @@ fn removeDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32) fs.E
             } else {
                 entry.inode = ninode_noexist;
             }
-            return self.writeStorage(pblk, buf);
+            return self.cache.write(pblk, buf);
         }
     }
 
@@ -1741,7 +1960,7 @@ fn replaceDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, new
             .mapped => |pblk| pblk,
             .uninit, .hole => continue,
         };
-        try self.readStorage(pblk, buf);
+        try self.cache.read(pblk, buf);
 
         var iter = DirEntry.Iterator.init(buf);
         while (try iter.next()) |entry| {
@@ -1751,7 +1970,7 @@ fn replaceDirEntry(self: *Self, dir: *InodeImpl, name: []const u8, ino: u32, new
 
             entry.inode = new_ino;
             entry.filetype = .from(ftype);
-            return self.writeStorage(pblk, buf);
+            return self.cache.write(pblk, buf);
         }
     }
 
@@ -1769,13 +1988,13 @@ fn setParentEntry(self: *Self, dir: *InodeImpl, parent: u32) fs.Error!void {
     };
     const buf = try self.allocator.alloc(u8, self.info.block_size);
     defer self.allocator.free(buf);
-    try self.readStorage(pblk, buf);
+    try self.cache.read(pblk, buf);
 
     var iter = DirEntry.Iterator.init(buf);
     while (try iter.next()) |entry| {
         if (entry.isUsed() and std.mem.eql(u8, "..", entry.name())) {
             entry.inode = parent;
-            return self.writeStorage(pblk, buf);
+            return self.cache.write(pblk, buf);
         }
     }
 
@@ -1800,7 +2019,7 @@ fn initDirBlock(self: *Self, pblk: u64, ino: u32, parent: u32) fs.Error!void {
     dot_entry.init(ino, dot_len, ".", .dir);
     dotdot_entry.init(parent, block_size - dot_len, "..", .dir);
 
-    try self.writeStorage(pblk, buf);
+    try self.cache.write(pblk, buf);
 }
 
 /// Update the number of directories in the group.
@@ -1850,13 +2069,13 @@ fn blockExtentCap(self: *const Self) u16 {
 }
 
 /// Resolve a mapping of a single logical block to physical block number.
-fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!ExtentState {
+fn getPhysBlock(self: *Self, inode: *const Inode, lblk: usize) fs.Error!ExtentState {
     const result = try self.getMapState(inode, lblk);
     return result.state;
 }
 
 /// Resolve a mapping of logical block and get the contiguous range state.
-fn getMapState(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!ExtentStateRange {
+fn getMapState(self: *Self, inode: *const Inode, lblk: usize) fs.Error!ExtentStateRange {
     if (lblk > std.math.maxInt(u32)) {
         @branchHint(.unlikely);
         return fs.Error.InvalidArgument;
@@ -1918,7 +2137,7 @@ fn insertExtent(self: *Self, inode: *Inode, extent: ExtentNode.Leaf) fs.Error!vo
             {
                 leaf.len += extent.length();
                 if (node.pblk) |p| {
-                    try self.writeStorage(p, node.buf);
+                    try self.cache.write(p, node.buf);
                 }
                 return;
             }
@@ -1937,7 +2156,7 @@ fn insertExtent(self: *Self, inode: *Inode, extent: ExtentNode.Leaf) fs.Error!vo
             leaves[next].leaf = extent;
             ehdr.entries += 1;
             if (node.pblk) |p| {
-                try self.writeStorage(p, node.buf);
+                try self.cache.write(p, node.buf);
             }
 
             // When inserting at the beginning, update the index extents.
@@ -1946,7 +2165,7 @@ fn insertExtent(self: *Self, inode: *Inode, extent: ExtentNode.Leaf) fs.Error!vo
                     const level: u16 = @intCast(l);
                     path.extents(level)[0].index.block = lblk;
                     if (path.nodes[level].pblk) |p| {
-                        try self.writeStorage(p, path.nodes[level].buf);
+                        try self.cache.write(p, path.nodes[level].buf);
                     }
                 }
             }
@@ -2022,7 +2241,7 @@ fn growExtentTree(self: *Self, inode: *Inode, group: usize) fs.Error!void {
     // Update maximum entries for the moved block extents.
     const block_ehdr: *ExtentHeader = @ptrCast(@alignCast(tmp.ptr));
     block_ehdr.max = @intCast(self.blockExtentCap());
-    try self.writeStorage(new, tmp);
+    try self.cache.write(new, tmp);
 
     // Place single inline extent that points to the new block extent.
     const inline_ehdr = inode.extentHeader();
@@ -2076,7 +2295,7 @@ fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, leve
         child = try self.allocBlock(self.blockGroup(pblk));
         blocks[nblocks] = child;
         nblocks += 1;
-        try self.writeStorage(child, tmp);
+        try self.cache.write(child, tmp);
     }
 
     // Insert the constructed branch.
@@ -2092,7 +2311,7 @@ fn addExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, leve
     ehdr.entries += 1;
 
     if (path.nodes[level].pblk) |p| {
-        try self.writeStorage(p, path.nodes[level].buf);
+        try self.cache.write(p, path.nodes[level].buf);
     }
 
     // Update inode block count.
@@ -2152,13 +2371,13 @@ fn splitExtentBranch(self: *Self, inode: *Inode, path: *const TraverseResult, le
     parent_ehdr.entries += 1;
 
     // Flush modifications in order: new, parent, child.
-    try self.writeStorage(new, tmp);
+    try self.cache.write(new, tmp);
     if (path.nodes[level].pblk) |p| {
-        try self.writeStorage(p, path.nodes[level].buf);
+        try self.cache.write(p, path.nodes[level].buf);
         parent_updated = true;
     }
     if (path.nodes[level + 1].pblk) |p| {
-        try self.writeStorage(p, path.nodes[level + 1].buf);
+        try self.cache.write(p, path.nodes[level + 1].buf);
     }
 
     // Update inode block count.
@@ -2186,7 +2405,7 @@ fn convertExtentInit(self: *Self, inode: *Inode, lblk: u32) fs.Error!void {
         rtt.expect(leaf.isuninit());
     }
     if (path.nodes[path.depth].pblk) |p| {
-        try self.writeStorage(p, path.nodes[path.depth].buf);
+        try self.cache.write(p, path.nodes[path.depth].buf);
     }
 
     // Insert the rest of extent.
@@ -2272,7 +2491,7 @@ const TraverseResult = struct {
 };
 
 /// Traverse the extent tree of the inode.
-fn traverseExtents(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!TraverseResult {
+fn traverseExtents(self: *Self, inode: *const Inode, lblk: usize) fs.Error!TraverseResult {
     if (!inode.flags.extents) {
         @branchHint(.unlikely);
         return fs.Error.Unsupported;
@@ -2341,7 +2560,7 @@ fn traverseExtents(self: *const Self, inode: *const Inode, lblk: usize) fs.Error
         // Read the next level of the extent tree.
         buf = try self.allocator.alloc(u8, self.info.block_size);
         errdefer self.allocator.free(buf);
-        try self.readStorage(pblk.?, buf);
+        try self.cache.read(pblk.?, buf);
         ehdr = @alignCast(std.mem.bytesAsValue(ExtentHeader, buf));
     }
 
@@ -2449,7 +2668,7 @@ fn truncateExtents(self: *Self, inode: *InodeImpl, new_size: usize) fs.Error!voi
 
         // Flush block extents and inode (including inline extents and block counts).
         if (path.nodes[level].pblk) |pblk| {
-            try self.writeStorage(pblk, path.nodes[level].buf);
+            try self.cache.write(pblk, path.nodes[level].buf);
         }
         try inode.store(img);
 
@@ -2480,7 +2699,7 @@ fn truncateExtents(self: *Self, inode: *InodeImpl, new_size: usize) fs.Error!voi
 /// Zero clear the bytes beyond `offset`-th byte in the file.
 ///
 /// If `offset` is block-aligned, this function does nothing.
-fn zeroTail(self: *const Self, inode: *const Inode, offset: usize) fs.Error!void {
+fn zeroTail(self: *Self, inode: *const Inode, offset: usize) fs.Error!void {
     const off = offset % self.info.block_size;
     if (off == 0) {
         return;
