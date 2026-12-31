@@ -1402,30 +1402,37 @@ fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
 
 /// Free physical blocks by updating block bitmap and free block counts.
 ///
-/// Caller must ensure that the blocks are in the same block group.
+/// Blocks can cross different block groups.
 fn freeBlocks(self: *Self, pblk: u64, count: u32) fs.Error!void {
     rtt.expect(self.lock.isLocked());
+    rtt.expect(count > 0);
 
-    if (pblk < self.info.first_data_block or pblk >= self.sb.blocksCount()) {
+    if (pblk < self.info.first_data_block or pblk + count > self.sb.blocksCount()) {
         @branchHint(.unlikely);
         return fs.Error.CorruptedData;
     }
 
-    const group = self.blockGroup(pblk);
-    const index = self.blockIndex(pblk);
-    if (group >= self.gdts.len) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
+    var remaining = count;
+    while (remaining > 0) {
+        const done = count - remaining;
+        const group = self.blockGroup(pblk + done);
+        if (group >= self.gdts.len) {
+            @branchHint(.unlikely);
+            return fs.Error.CorruptedData;
+        }
+        const index = self.blockIndex(pblk + done);
+        const n = @min(remaining, self.groupBlockCount(group) - index);
+
+        var bitmap = try self.readBlockBitmap(group);
+        defer bitmap.deinit(self.allocator);
+        for (0..n) |i| if (!bitmap.isset(index + i)) {
+            @branchHint(.unlikely);
+            return fs.Error.CorruptedData;
+        };
+        try self.markBlocks(group, &bitmap, index, n, .free);
+
+        remaining -= n;
     }
-
-    var bitmap = try self.readBlockBitmap(group);
-    defer bitmap.deinit(self.allocator);
-    for (0..count) |i| if (!bitmap.isset(index + i)) {
-        @branchHint(.unlikely);
-        return fs.Error.CorruptedData;
-    };
-
-    try self.markBlocks(group, &bitmap, index, count, .free);
 }
 
 /// Change the state of the blocks in the bitmap, and sync the bitmap and free block counts to disk.
@@ -2448,16 +2455,12 @@ fn truncateExtents(self: *Self, inode: *InodeImpl, new_size: usize) fs.Error!voi
 
         // Release physical blocks pointed to by partial extent.
         if (partial) |range| {
-            for (0..range.len) |i| {
-                try self.freeBlock(range.start + i);
-            }
+            try self.freeBlocks(range.start, range.len);
         }
         // Release physical blocks pointed to by removed extents.
         for (new_entries..old_entries) |i| {
             const leaf = &extents[i].leaf;
-            for (0..leaf.length()) |j| {
-                try self.freeBlock(leaf.start() + j);
-            }
+            try self.freeBlocks(leaf.start(), leaf.length());
         }
         // Release physical blocks previously used as block extents.
         for (level + 1..path.depth + 1) |i| {
