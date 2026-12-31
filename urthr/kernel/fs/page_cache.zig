@@ -368,11 +368,19 @@ fn flushLocked(inode: *Inode) Error!?*File {
             }
 
             // Perform write back to the filesystem.
-            if (total != 0) _ = try writer(
-                file,
-                scratch[0..total],
-                dpages[i].index * page_size,
-            );
+            // A short write is retried so that the writer reports its cause of error.
+            var written: usize = 0;
+            while (written < total) {
+                const n = try writer(
+                    file,
+                    scratch[written..total],
+                    dpages[i].index * page_size + written,
+                );
+                if (n == 0) {
+                    return Error.IoError;
+                }
+                written += n;
+            }
             for (dpages[i..j]) |p| {
                 p.setClean();
             }
