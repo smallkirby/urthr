@@ -25,7 +25,7 @@ root: *InodeImpl,
 /// This filesystem is read-only.
 readonly: bool,
 /// Backing block device.
-device: block.Device,
+device: common.block.Device,
 /// Cache of in-memory inodes.
 icache: fs.InodeCache,
 /// Serializes access to the filesystem.
@@ -52,7 +52,7 @@ const Info = struct {
 };
 
 /// Probe and initialize ext4 filesystem.
-pub fn init(device: block.Device, allocator: Allocator) fs.Error!*Self {
+pub fn init(device: common.block.Device, allocator: Allocator) fs.Error!*Self {
     const self = try allocator.create(Self);
     errdefer allocator.destroy(self);
 
@@ -1271,10 +1271,25 @@ fn writeBlockBitmap(self: *const Self, group: usize, bitmap: *const Bitmap) fs.E
 /// Allocate a block respecting the requested block group.
 ///
 /// When the requested group has no free blocks, searches the remaining groups.
-///
-/// TODO: should prefer blocks adjacent to the existing last blocks.
 fn allocBlock(self: *Self, want_group: usize) fs.Error!u64 {
     rtt.expect(self.lock.isLocked());
+
+    const blocks = try self.allocBlocks(want_group, 1);
+    return blocks.start;
+}
+
+/// Allocate contiguous physical blocks respecting the requested block group.
+///
+/// When the requested group has no free blocks, searches the remaining groups.
+///
+/// Returns the range of allocated physical blocks.
+/// Range can be shorter than the requested block count,
+/// but ensures at least one block is allocated if available.
+///
+/// TODO: should prefer blocks adjacent to the existing last blocks.
+fn allocBlocks(self: *Self, want_group: usize, max: u32) fs.Error!Range {
+    rtt.expect(self.lock.isLocked());
+    rtt.expect(max > 0);
 
     if (want_group >= self.gdts.len) {
         @branchHint(.unlikely);
@@ -1290,9 +1305,15 @@ fn allocBlock(self: *Self, want_group: usize) fs.Error!u64 {
         var bitmap = try self.readBlockBitmap(group);
         defer bitmap.deinit(self.allocator);
 
-        if (bitmap.findFirstFree(null, self.groupBlockCount(group))) |index| {
-            try self.markBlock(group, &bitmap, index, .alloc);
-            return self.groupFirstBlock(group) + index;
+        const limit = self.groupBlockCount(group);
+        if (bitmap.findFirstFree(null, limit)) |index| {
+            var count: u32 = 1;
+            while (count < max and index + count < limit and !bitmap.isset(index + count)) {
+                count += 1;
+            }
+            try self.markBlocks(group, &bitmap, index, count, .alloc);
+
+            return .{ .start = self.groupFirstBlock(group) + index, .len = count };
         }
     }
     return fs.Error.NoSpace;
@@ -1321,13 +1342,13 @@ fn freeBlock(self: *Self, pblk: u64) fs.Error!void {
         return fs.Error.CorruptedData;
     }
 
-    try self.markBlock(group, &bitmap, index, .free);
+    try self.markBlocks(group, &bitmap, index, 1, .free);
 }
 
-/// Change the state of the block in the bitmap, and sync the bitmap and free block counts to disk.
+/// Change the state of the blocks in the bitmap, and sync the bitmap and free block counts to disk.
 ///
 /// The counts are updated in the block group descriptor and the superblock.
-fn markBlock(self: *Self, group: usize, bitmap: *Bitmap, index: usize, comptime op: enum { alloc, free }) fs.Error!void {
+fn markBlocks(self: *Self, group: usize, bitmap: *Bitmap, index: usize, size: usize, comptime op: enum { alloc, free }) fs.Error!void {
     rtt.expect(self.lock.isLocked());
 
     const gdt = &self.gdts[group];
@@ -1336,20 +1357,20 @@ fn markBlock(self: *Self, group: usize, bitmap: *Bitmap, index: usize, comptime 
     // Update in-memory state.
     switch (op) {
         .alloc => {
-            if (gdt.freeBlocksCount() == 0 or sb.freeBlocksCount() == 0) {
+            if (gdt.freeBlocksCount() < size or sb.freeBlocksCount() < size) {
                 @branchHint(.unlikely);
                 return fs.Error.CorruptedData;
             }
-            rtt.expect(!bitmap.isset(index));
-            bitmap.set(index);
-            gdt.setFreeBlocksCount(gdt.freeBlocksCount() - 1);
-            sb.setFreeBlocksCount(sb.freeBlocksCount() - 1);
+            for (0..size) |i| rtt.expect(!bitmap.isset(index + i));
+            for (0..size) |i| bitmap.set(index + i);
+            gdt.setFreeBlocksCount(gdt.freeBlocksCount() - size);
+            sb.setFreeBlocksCount(sb.freeBlocksCount() - size);
         },
         .free => {
-            rtt.expect(bitmap.isset(index));
-            bitmap.unset(index);
-            gdt.setFreeBlocksCount(gdt.freeBlocksCount() + 1);
-            sb.setFreeBlocksCount(sb.freeBlocksCount() + 1);
+            for (0..size) |i| rtt.expect(bitmap.isset(index + i));
+            for (0..size) |i| bitmap.unset(index + i);
+            gdt.setFreeBlocksCount(gdt.freeBlocksCount() + size);
+            sb.setFreeBlocksCount(sb.freeBlocksCount() + size);
         },
     }
 
@@ -1728,26 +1749,57 @@ const ExtentState = union(enum) {
     hole,
 };
 
+const ExtentStateRange = struct {
+    /// State of the logical to physical mapping.
+    state: ExtentState,
+    /// Length of the blocks starting from the queried logical block.
+    len: usize,
+};
+
 /// Calculate the maximum number of extents that fit in a block.
 fn blockExtentCap(self: *const Self) u16 {
     return @intCast(ExtentHeader.capacity(.block, self.info.block_size));
 }
 
-/// Resolve a mapping of logical block within the inode to physical block number.
+/// Resolve a mapping of a single logical block to physical block number.
 fn getPhysBlock(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!ExtentState {
+    const result = try self.getMapState(inode, lblk);
+    return result.state;
+}
+
+/// Resolve a mapping of logical block and get the contiguous range state.
+fn getMapState(self: *const Self, inode: *const Inode, lblk: usize) fs.Error!ExtentStateRange {
+    if (lblk > std.math.maxInt(u32)) {
+        @branchHint(.unlikely);
+        return fs.Error.InvalidArgument;
+    }
+
     var path = try self.traverseExtents(inode, lblk);
     defer path.deinit();
 
-    const leaf = path.leaf() orelse return .hole;
+    const ncont_max: usize = std.math.maxInt(u32) + 1;
+    const leaf = path.leaf() orelse return .{
+        .state = .hole,
+        .len = (path.nextMappedBlock() orelse ncont_max) - lblk,
+    };
     const offset = lblk - leaf.block;
 
     if (offset >= leaf.length()) {
-        return .hole;
+        return .{
+            .state = .hole,
+            .len = (path.nextMappedBlock() orelse ncont_max) - lblk,
+        };
     }
     if (leaf.isuninit()) {
-        return .{ .uninit = leaf.start() + offset };
+        return .{
+            .state = .{ .uninit = leaf.start() + offset },
+            .len = leaf.length() - offset,
+        };
     } else {
-        return .{ .mapped = leaf.start() + offset };
+        return .{
+            .state = .{ .mapped = leaf.start() + offset },
+            .len = leaf.length() - offset,
+        };
     }
 }
 
@@ -2105,6 +2157,19 @@ const TraverseResult = struct {
         const pos = node.pos orelse return null;
         const entries = util.ptradd([*]ExtentNode, node.buf, @sizeOf(ExtentHeader));
         return &entries[pos].leaf;
+    }
+
+    /// Get the logical block number of the next mapped block after the given path.
+    pub fn nextMappedBlock(self: *const TraverseResult) ?u32 {
+        var level = self.depth + 1;
+        while (level > 0) {
+            level -= 1;
+            const next: u16 = if (self.nodes[level].pos) |pos| pos + 1 else 0;
+            if (next < self.header(level).entries) {
+                return self.extents(level)[next].block();
+            }
+        }
+        return null;
     }
 
     /// Get the array of extent entries at the given level. 0 is the root.
@@ -3292,6 +3357,10 @@ const ExtentNode = extern union {
     /// Leaf nodes of the extent tree.
     leaf: Leaf,
 
+    pub fn block(self: *const ExtentNode) u32 {
+        return self.index.block; // Leaf and Index have same layout for block
+    }
+
     const Index = extern struct {
         /// This index node covers file blocks from `block` onward.
         block: u32,
@@ -3558,7 +3627,6 @@ const log = std.log.scoped(.ext4);
 const Allocator = std.mem.Allocator;
 const common = @import("common");
 const bits = common.bits;
-const block = common.block;
 const util = common.util;
 const rtt = common.rtt;
 const urd = @import("urthr");
