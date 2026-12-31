@@ -15,6 +15,8 @@ info: Info,
 sb: *SuperBlock,
 /// In-memory copy of GDT.
 gdts: []BlockGroupDesc,
+/// Where to start the search for a free inode or block in each block group.
+hints: []SearchHint,
 /// Metadata state.
 meta: MetaState,
 
@@ -50,6 +52,16 @@ const Info = struct {
     first_data_block: u32,
     /// Size in bytes of block group descriptors.
     desc_size: u32,
+};
+
+/// Hint for free entries in inode and block bitmaps within a block group.
+///
+/// All entries below the hint are in use.
+const SearchHint = struct {
+    /// Index in the block bitmap.
+    block: usize = 0,
+    /// Index in the inode bitmap.
+    inode: usize = 0,
 };
 
 /// Metadata state.
@@ -128,6 +140,9 @@ pub fn init(device: common.block.Device, allocator: Allocator) fs.Error!*Self {
     errdefer allocator.destroy(root);
     const gdts = try allocator.alloc(BlockGroupDesc, group_count);
     errdefer allocator.free(gdts);
+    const hints = try allocator.alloc(SearchHint, group_count);
+    errdefer allocator.free(hints);
+    @memset(hints, .{});
     var dirty_gdts = try std.DynamicBitSetUnmanaged.initEmpty(allocator, group_count);
     errdefer dirty_gdts.deinit(allocator);
     var cache = try BlockCache.init(device, info.block_size, allocator);
@@ -136,6 +151,7 @@ pub fn init(device: common.block.Device, allocator: Allocator) fs.Error!*Self {
         .info = info,
         .sb = sb,
         .gdts = gdts,
+        .hints = hints,
         .meta = .{ .dirty_gdts = dirty_gdts },
         .device = device,
         .readonly = ro,
@@ -1640,12 +1656,13 @@ fn allocBlocks(self: *Self, want_group: usize, max: u32) fs.Error!Range {
         defer bitmap.deinit(self.allocator);
 
         const limit = self.groupBlockCount(group);
-        if (bitmap.findFirstFree(null, limit)) |index| {
+        if (bitmap.findFirstFree(self.hints[group].block, limit)) |index| {
             var count: u32 = 1;
             while (count < max and index + count < limit and !bitmap.isset(index + count)) {
                 count += 1;
             }
             try self.markBlocks(group, &bitmap, index, count, .alloc);
+            self.hints[group].block = index + count;
 
             return .{ .start = self.groupFirstBlock(group) + index, .len = count };
         }
@@ -1718,6 +1735,7 @@ fn markBlocks(self: *Self, group: usize, bitmap: *Bitmap, index: usize, size: us
             sb.setFreeBlocksCount(sb.freeBlocksCount() - size);
         },
         .free => {
+            self.hints[group].block = @min(self.hints[group].block, index);
             for (0..size) |i| rtt.expect(bitmap.isset(index + i));
             for (0..size) |i| bitmap.unset(index + i);
             gdt.setFreeBlocksCount(gdt.freeBlocksCount() + size);
@@ -1776,8 +1794,9 @@ fn allocInode(self: *Self, want_group: usize) fs.Error!u32 {
         var bitmap = try self.readInodeBitmap(group);
         defer bitmap.deinit(self.allocator);
 
-        if (bitmap.findFirstFree(null, self.info.inodes_per_group)) |index| {
+        if (bitmap.findFirstFree(self.hints[group].inode, self.info.inodes_per_group)) |index| {
             try self.markInode(group, &bitmap, index, .alloc);
+            self.hints[group].inode = index + 1;
             return @intCast(group * self.info.inodes_per_group + index + 1);
         }
     }
@@ -1836,6 +1855,7 @@ fn markInode(self: *Self, group: usize, bitmap: *Bitmap, index: usize, comptime 
         },
         .free => {
             rtt.expect(bitmap.isset(index));
+            self.hints[group].inode = @min(self.hints[group].inode, index);
             bitmap.unset(index);
             gdt.setFreeInodesCount(gdt.freeInodesCount() + 1);
             sb.setFreeInodesCount(sb.freeInodesCount() + 1);
@@ -3932,24 +3952,28 @@ const Bitmap = struct {
         allocator.free(self.data);
     }
 
+    /// Check if the bit at `index` is set.
     pub fn isset(self: *const Bitmap, index: usize) bool {
         const byte = self.data[index / unit_size];
         const mask: U = @as(U, 1) << @intCast(index % unit_size);
         return byte & mask != 0;
     }
 
+    /// Set the bit at `index`.
     pub fn set(self: *Bitmap, index: usize) void {
         const byte = &self.data[index / unit_size];
         const mask: U = @as(U, 1) << @intCast(index % unit_size);
         byte.* |= mask;
     }
 
+    /// Unset the bit at `index`.
     pub fn unset(self: *Bitmap, index: usize) void {
         const byte = &self.data[index / unit_size];
         const mask: U = @as(U, 1) << @intCast(index % unit_size);
         byte.* &= ~mask;
     }
 
+    /// Find the first unset bit in the range `[start, end)`.
     pub fn findFirstFree(self: *const Bitmap, start: ?usize, end: ?usize) ?usize {
         var index = start orelse 0;
         const limit = end orelse self.data.len * unit_size;
