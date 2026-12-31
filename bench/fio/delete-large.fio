@@ -1,0 +1,8 @@
+[global]
+directory=/root/fio
+ioengine=filedelete
+thread
+
+[delete-large]
+filesize=256m
+nrfiles=1
