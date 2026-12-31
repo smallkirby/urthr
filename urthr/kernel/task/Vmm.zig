@@ -819,6 +819,14 @@ pub fn extendProgramBreak(self: *Self, addr: usize) Error!usize {
     return self.brk;
 }
 
+/// Whether the virtual address belongs to a mapping shared across processes.
+pub fn isShared(self: *Self, va: usize) bool {
+    self.lock.lock();
+    defer self.lock.unlock();
+
+    return if (self.tree.find(va)) |n| n.container().shared else false;
+}
+
 // =============================================================
 // Statistics
 

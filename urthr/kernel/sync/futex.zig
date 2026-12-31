@@ -21,11 +21,17 @@ pub const WaitResult = enum {
 ///
 /// `deadline_ns` is absolute time in nanoseconds by which the wait should time out.
 pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) Error!WaitResult {
-    const linear = try toLinear(addr, vmm);
+    const id = try toId(addr, vmm);
 
     // Lock the futex entry list.
-    const eptr = map.get(linear);
+    const eptr = map.get(id);
     const ie = eptr.lock.lockDisableIrq();
+
+    // Translate under the lock.
+    const linear = toLinear(addr, vmm) catch |err| {
+        eptr.lock.unlockRestoreIrq(ie);
+        return err;
+    };
 
     // Check if the futex value matches the expected value.
     const fptr: *std.atomic.Value(FutexValue) = @ptrFromInt(linear);
@@ -35,8 +41,7 @@ pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) E
     }
 
     // Push the futex key into the entry list.
-    const key = try eptr.keys.getOrAppend(linear);
-    rtt.expectEqual(fptr, key.addr);
+    const key = try eptr.keys.getOrAppend(id);
 
     // Add this thread to the futex waiters list.
     var waiter: FutexWaiter = .{
@@ -82,12 +87,12 @@ pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) E
 ///
 /// Returns the number of threads that were woken up.
 pub fn wake(addr: FutexAddress, vmm: *Vmm, max: usize) Error!usize {
-    const linear = try toLinear(addr, vmm);
+    const id = try toId(addr, vmm);
 
-    const eptr = map.get(linear);
+    const eptr = map.get(id);
     const ie = eptr.lock.lockDisableIrq();
     defer eptr.lock.unlockRestoreIrq(ie);
-    const key = eptr.keys.get(linear) orelse return 0;
+    const key = eptr.keys.get(id) orelse return 0;
 
     var woken: usize = 0;
     while (woken < max) : (woken += 1) {
@@ -106,10 +111,10 @@ pub fn wake(addr: FutexAddress, vmm: *Vmm, max: usize) Error!usize {
 ///
 /// Returns the number of threads that were woken up or moved.
 pub fn requeue(addr: FutexAddress, addr2: FutexAddress, vmm: *Vmm, max_wake: usize, max_requeue: usize, expected: ?FutexValue) Error!usize {
-    const linear = try toLinear(addr, vmm);
-    const linear2 = try toLinear(addr2, vmm);
-    const src = map.get(linear);
-    const dst = map.get(linear2);
+    const id = try toId(addr, vmm);
+    const id2 = try toId(addr2, vmm);
+    const src = map.get(id);
+    const dst = map.get(id2);
 
     // Lock must be taken in address order not to deadlock in concurrent opposite direction requeue.
     const first, const second =
@@ -120,14 +125,15 @@ pub fn requeue(addr: FutexAddress, addr2: FutexAddress, vmm: *Vmm, max_wake: usi
     defer if (first != second) second.lock.unlock();
 
     if (expected) |value| {
+        const linear = try toLinear(addr, vmm);
         const fptr: *std.atomic.Value(FutexValue) = @ptrFromInt(linear);
         if (fptr.load(.acquire) != value) {
             return Error.NotExpected;
         }
     }
 
-    const key = src.keys.get(linear) orelse return 0;
-    const key2 = try dst.keys.getOrAppend(linear2);
+    const key = src.keys.get(id) orelse return 0;
+    const key2 = try dst.keys.getOrAppend(id2);
 
     // Wake up to `max_wake` threads.
     var woken: usize = 0;
@@ -160,10 +166,18 @@ pub fn requeue(addr: FutexAddress, addr2: FutexAddress, vmm: *Vmm, max_wake: usi
 /// Futex hash table instance.
 var map: FutexMap = .{};
 
-/// Address of a futex in the kernel's linear address space.
+/// Address of a futex.
 const FutexAddress = usize;
 /// Value of a futex.
 const FutexValue = u32;
+
+/// ID of a futex.
+const FutexId = struct {
+    /// Address space of a private futex, or null for a shared futex.
+    space: ?*const Vmm,
+    /// User address for a private futex, or kernel linear address for a shared one.
+    addr: FutexAddress,
+};
 
 /// Futex hash table type.
 const FutexMap = struct {
@@ -171,8 +185,8 @@ const FutexMap = struct {
 
     entries: [capacity]Entry = @splat(.{}),
 
-    pub fn get(self: *FutexMap, addr: FutexAddress) *Entry {
-        const key = FutexKey{ .addr = @ptrFromInt(addr) };
+    pub fn get(self: *FutexMap, id: FutexId) *Entry {
+        const key = FutexKey{ .id = id };
         const hash = key.hash();
         const index = hash % capacity;
         return &self.entries[index];
@@ -188,13 +202,13 @@ const FutexMap = struct {
 
 /// Key of a futex.
 const FutexKey = struct {
-    /// Kernel linear address of the futex.
-    addr: *std.atomic.Value(FutexValue),
+    /// ID of the futex.
+    id: FutexId,
     /// Threads waiting on this futex.
     waiters: FutexWaiter.List = .{},
 
     pub fn hash(self: FutexKey) usize {
-        return std.hash.Wyhash.hash(0, std.mem.asBytes(&self.addr));
+        return std.hash.Wyhash.hash(0, std.mem.asBytes(&self.id));
     }
 };
 
@@ -220,20 +234,20 @@ const FutexWaiter = struct {
 const KeyList = struct {
     _items: std.array_list.Aligned(*FutexKey, null) = .empty,
 
-    pub fn get(self: *KeyList, addr: FutexAddress) ?*FutexKey {
+    pub fn get(self: *KeyList, id: FutexId) ?*FutexKey {
         for (self._items.items) |k| {
-            if (@intFromPtr(k.addr) == addr) return k;
+            if (std.meta.eql(k.id, id)) return k;
         } else return null;
     }
 
-    pub fn getOrAppend(self: *KeyList, addr: FutexAddress) Error!*FutexKey {
+    pub fn getOrAppend(self: *KeyList, id: FutexId) Error!*FutexKey {
         for (self._items.items) |k| {
-            if (@intFromPtr(k.addr) == addr) return k;
+            if (std.meta.eql(k.id, id)) return k;
         }
 
         const key = try mem.bin.create(FutexKey);
         key.* = .{
-            .addr = @ptrFromInt(addr),
+            .id = id,
             .waiters = .{},
         };
         try self._items.append(mem.bin, key);
@@ -253,11 +267,20 @@ fn toLinear(addr: FutexAddress, vmm: *Vmm) Error!FutexAddress {
     return phys + mem.vmap.linear.start;
 }
 
+/// Get the ID of the futex at the given user address.
+fn toId(addr: FutexAddress, vmm: *Vmm) Error!FutexId {
+    const linear = try toLinear(addr, vmm);
+    return if (vmm.isShared(addr))
+        .{ .space = null, .addr = linear }
+    else
+        .{ .space = vmm, .addr = addr };
+}
+
 /// Lock the hash table entry the waiter currently belongs to.
 fn lockEntryOf(waiter: *FutexWaiter) struct { entry: *FutexMap.Entry, ie: u64 } {
     while (true) {
         const key = @atomicLoad(*FutexKey, &waiter.key, .acquire);
-        const entry = map.get(@intFromPtr(key.addr));
+        const entry = map.get(key.id);
         const ie = entry.lock.lockDisableIrq();
 
         // Check if the waiter has not been requeued to another futex key under lock.

@@ -361,6 +361,44 @@ test "FUTEX_CMP_REQUEUE fails with EAGAIN if the futex value differs" {
     });
 }
 
+const Cow = struct {
+    /// Page shared with the parent as COW after fork.
+    var page: extern struct {
+        word: std.atomic.Value(u32),
+        other: std.atomic.Value(u32),
+        _pad: [page_size - 8]u8,
+    } align(page_size) = .{
+        .word = .init(0),
+        .other = .init(0),
+        ._pad = @splat(0),
+    };
+
+    const page_size = 4096;
+
+    fn waiterThread(_: usize) callconv(.c) u8 {
+        _ = linux.futex_4arg(&page.word.raw, .{ .cmd = .WAIT, .private = false }, 0, null);
+        return 0;
+    }
+
+    fn breakCow() void {
+        page.other.store(1, .release);
+    }
+};
+
+test "FUTEX_WAKE finds a waiter after its page is copied on write" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            _ = try utest.task.spawnThread(Cow.waiterThread, 0);
+            utest.sleepMs(50);
+
+            Cow.breakCow();
+
+            const ret = linux.futex_3arg(&Cow.page.word.raw, .{ .cmd = .WAKE, .private = false }, 1);
+            try testing.expectEqual(@as(usize, 1), ret);
+        }
+    });
+}
+
 // =============================================================
 // Imports
 // =============================================================
