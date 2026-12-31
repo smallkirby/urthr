@@ -1,5 +1,5 @@
 /// syscall: futex
-pub fn sysFutex(uaddr: *u32, op: FutexOp, val: i32, timeout: ?*align(1) const Timespec, _: ?*align(1) u32, _: i32) ReturnType {
+pub fn sysFutex(uaddr: *u32, op: FutexOp, val: i32, timeout: ?*align(1) const Timespec, uaddr2: ?*align(1) u32, val3: i32) ReturnType {
     const current = urd.sched.getCurrent();
 
     if (!urd.uaccess.accessOk(@intFromPtr(uaddr), @sizeOf(u32))) {
@@ -47,9 +47,36 @@ pub fn sysFutex(uaddr: *u32, op: FutexOp, val: i32, timeout: ?*align(1) const Ti
             return .success(@intCast(woken));
         },
 
+        .requeue, .cmp_requeue => {
+            const val2: i32 = if (timeout) |t| @bitCast(@as(u32, @truncate(@intFromPtr(t)))) else 0;
+            if (val < 0 or val2 < 0) {
+                return .err(.inval);
+            }
+
+            const addr2 = @intFromPtr(uaddr2);
+            if (!urd.uaccess.accessOk(addr2, @sizeOf(u32))) {
+                return .err(.fault);
+            }
+
+            const count = sync.futex.requeue(
+                @intFromPtr(uaddr),
+                addr2,
+                current.vmm,
+                @intCast(val),
+                @intCast(val2),
+                if (op.command() == .cmp_requeue) @bitCast(val3) else null,
+            ) catch |e| return switch (e) {
+                error.InvalidAddress => .err(.inval),
+                error.OutOfMemory => .err(.nomem),
+                error.NotExpected => .err(.again),
+            };
+
+            return .success(@intCast(count));
+        },
+
         _ => {
-            std.log.err("Unsupported futex operation: {d}", .{op});
-            @panic("Unsupported futex operation");
+            log.warn("Unsupported futex operation: {d}", .{op});
+            return .err(.nosys);
         },
     }
 }
@@ -61,6 +88,12 @@ const FutexOp = enum(i32) {
     wait = 0,
     /// Wakes at most `val` processes waiting on the futex address.
     wake = 1,
+    /// Wakes at most `val` waiters, and moves at most `val2` of the remaining waiters to the futex at `uaddr2`.
+    /// Does not check the current value of the futex at `uaddr`.
+    requeue = 3,
+    /// Wakes at most `val` waiters, and moves at most `val2` of the remaining waiters to the futex at `uaddr2`.
+    /// Before operation, checks whether the futex still contains `val3`.
+    cmp_requeue = 4,
 
     _,
 
@@ -81,6 +114,7 @@ const FutexOp = enum(i32) {
 // =============================================================
 
 const std = @import("std");
+const log = std.log.scoped(.posix);
 const common = @import("common");
 const urd = @import("urthr");
 const sync = urd.sync;

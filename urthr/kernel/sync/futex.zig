@@ -21,18 +21,11 @@ pub const WaitResult = enum {
 ///
 /// `deadline_ns` is absolute time in nanoseconds by which the wait should time out.
 pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) Error!WaitResult {
-    // Calculate kernel linear address of the futex.
-    const phys = arch.mmu.translateWalk(vmm.as, addr, mem.page) orelse {
-        return Error.InvalidAddress;
-    };
-    if (phys % @sizeOf(FutexValue) != 0) {
-        return Error.InvalidAddress;
-    }
-    const linear = phys + mem.vmap.linear.start;
+    const linear = try toLinear(addr, vmm);
 
     // Lock the futex entry list.
     const eptr = map.get(linear);
-    var ie = eptr.lock.lockDisableIrq();
+    const ie = eptr.lock.lockDisableIrq();
 
     // Check if the futex value matches the expected value.
     const fptr: *std.atomic.Value(FutexValue) = @ptrFromInt(linear);
@@ -67,13 +60,16 @@ pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) E
         _ = time.cancelTimer(&waiter.deadline);
     }
 
+    // The waiter might be requeued to another futex while sleeping.
+
     // Remove the waiter from the list.
     {
-        ie = eptr.lock.lockDisableIrq();
-        defer eptr.lock.unlockRestoreIrq(ie);
+        // Protect the waiter entry since its key might be changed by requeue.
+        const locked = lockEntryOf(&waiter);
+        defer locked.entry.lock.unlockRestoreIrq(locked.ie);
 
         if (!waiter.removed) {
-            key.waiters.remove(&waiter);
+            waiter.key.waiters.remove(&waiter);
             waiter.removed = true;
             return .interrupted;
         }
@@ -86,13 +82,7 @@ pub fn wait(addr: FutexAddress, expected: usize, vmm: *Vmm, deadline_ns: ?u64) E
 ///
 /// Returns the number of threads that were woken up.
 pub fn wake(addr: FutexAddress, vmm: *Vmm, max: usize) Error!usize {
-    const phys = arch.mmu.translateWalk(vmm.as, addr, mem.page) orelse {
-        return Error.InvalidAddress;
-    };
-    if (phys % @sizeOf(FutexValue) != 0) {
-        return Error.InvalidAddress;
-    }
-    const linear = phys + mem.vmap.linear.start;
+    const linear = try toLinear(addr, vmm);
 
     const eptr = map.get(linear);
     const ie = eptr.lock.lockDisableIrq();
@@ -107,6 +97,60 @@ pub fn wake(addr: FutexAddress, vmm: *Vmm, max: usize) Error!usize {
     }
 
     return woken;
+}
+
+/// Wake up to `max_wake` threads waiting on the futex at `addr`,
+/// and move up to `max_requeue` of the remaining threads to the futex at `addr2`.
+///
+/// If `expected` is given, fails unless the futex at `addr` still contains that value.
+///
+/// Returns the number of threads that were woken up or moved.
+pub fn requeue(addr: FutexAddress, addr2: FutexAddress, vmm: *Vmm, max_wake: usize, max_requeue: usize, expected: ?FutexValue) Error!usize {
+    const linear = try toLinear(addr, vmm);
+    const linear2 = try toLinear(addr2, vmm);
+    const src = map.get(linear);
+    const dst = map.get(linear2);
+
+    // Lock must be taken in address order not to deadlock in concurrent opposite direction requeue.
+    const first, const second =
+        if (@intFromPtr(src) < @intFromPtr(dst)) .{ src, dst } else .{ dst, src };
+    const ie = first.lock.lockDisableIrq();
+    defer first.lock.unlockRestoreIrq(ie);
+    if (first != second) second.lock.lock();
+    defer if (first != second) second.lock.unlock();
+
+    if (expected) |value| {
+        const fptr: *std.atomic.Value(FutexValue) = @ptrFromInt(linear);
+        if (fptr.load(.acquire) != value) {
+            return Error.NotExpected;
+        }
+    }
+
+    const key = src.keys.get(linear) orelse return 0;
+    const key2 = try dst.keys.getOrAppend(linear2);
+
+    // Wake up to `max_wake` threads.
+    var woken: usize = 0;
+    while (woken < max_wake) : (woken += 1) {
+        const waiter = key.waiters.pop() orelse break;
+        waiter.removed = true;
+        sched.wake(waiter.th);
+    }
+
+    // Behave as if the remaining waiters are requeued to the destination.
+    if (key == key2) {
+        return woken + @min(key.waiters.len, max_requeue);
+    }
+
+    // Requeue up to `max_requeue` remaining waiters to the destination futex.
+    var moved: usize = 0;
+    while (moved < max_requeue) : (moved += 1) {
+        const waiter = key.waiters.pop() orelse break;
+        @atomicStore(*FutexKey, &waiter.key, key2, .release);
+        key2.waiters.append(waiter);
+    }
+
+    return woken + moved;
 }
 
 // =============================================================
@@ -198,15 +242,41 @@ const KeyList = struct {
     }
 };
 
+/// Calculate kernel linear address of the futex at the given user address.
+fn toLinear(addr: FutexAddress, vmm: *Vmm) Error!FutexAddress {
+    const phys = arch.mmu.translateWalk(vmm.as, addr, mem.page) orelse {
+        return Error.InvalidAddress;
+    };
+    if (phys % @sizeOf(FutexValue) != 0) {
+        return Error.InvalidAddress;
+    }
+    return phys + mem.vmap.linear.start;
+}
+
+/// Lock the hash table entry the waiter currently belongs to.
+fn lockEntryOf(waiter: *FutexWaiter) struct { entry: *FutexMap.Entry, ie: u64 } {
+    while (true) {
+        const key = @atomicLoad(*FutexKey, &waiter.key, .acquire);
+        const entry = map.get(@intFromPtr(key.addr));
+        const ie = entry.lock.lockDisableIrq();
+
+        // Check if the waiter has not been requeued to another futex key under lock.
+        if (key == @atomicLoad(*FutexKey, &waiter.key, .acquire)) {
+            return .{ .entry = entry, .ie = ie };
+        }
+        // Requeued in the meantime. Retry.
+        entry.lock.unlockRestoreIrq(ie);
+    }
+}
+
 /// Removes the waiter paired with the given deadline from its key's waiters list to wake it up.
 ///
 /// Runs in a hard IRQ context.
 fn wakeOnTimeout(entry: *time.Timer) void {
     const waiter: *FutexWaiter = @fieldParentPtr("deadline", entry);
 
-    const eptr = map.get(@intFromPtr(waiter.key.addr));
-    eptr.lock.lock();
-    defer eptr.lock.unlock();
+    const locked = lockEntryOf(waiter);
+    defer locked.entry.lock.unlockRestoreIrq(locked.ie);
 
     if (waiter.removed) return;
 

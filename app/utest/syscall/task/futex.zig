@@ -259,6 +259,108 @@ const Restart = struct {
     }
 };
 
+const Requeue = struct {
+    var source = std.atomic.Value(u32).init(0);
+    var target = std.atomic.Value(u32).init(0);
+    var woken_count = std.atomic.Value(u32).init(0);
+    var timed_out = std.atomic.Value(bool).init(false);
+
+    fn waiterThread(_: usize) callconv(.c) u8 {
+        const ret = linux.futex_4arg(&source.raw, .{ .cmd = .WAIT, .private = false }, 0, null);
+        if (linux.errno(ret) == .SUCCESS) {
+            _ = woken_count.fetchAdd(1, .acq_rel);
+        }
+        return 0;
+    }
+
+    fn timedWaiterThread(_: usize) callconv(.c) u8 {
+        const ts: linux.timespec = .{ .sec = 0, .nsec = 200 * std.time.ns_per_ms };
+        const ret = linux.futex_4arg(&source.raw, .{ .cmd = .WAIT, .private = false }, 0, &ts);
+        if (linux.errno(ret) == .TIMEDOUT) {
+            timed_out.store(true, .release);
+        }
+        return 0;
+    }
+
+    fn requeue(val: u32, val2: u32) usize {
+        return linux.futex(&source.raw, .{ .cmd = .REQUEUE, .private = false }, val, .{ .val2 = val2 }, &target.raw, 0);
+    }
+
+    fn cmpRequeue(val: u32, val2: u32, expected: u32) usize {
+        return linux.futex(&source.raw, .{ .cmd = .CMP_REQUEUE, .private = false }, val, .{ .val2 = val2 }, &target.raw, expected);
+    }
+
+    fn wake(word: *std.atomic.Value(u32)) usize {
+        return linux.futex_3arg(&word.raw, .{ .cmd = .WAKE, .private = false }, 10);
+    }
+};
+
+test "FUTEX_REQUEUE wakes some waiters and moves others to another futex" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            for (0..4) |_| _ = try utest.task.spawnThread(Requeue.waiterThread, 0);
+            utest.sleepMs(50);
+
+            // Wake one, move two, and leave one.
+            try testing.expectEqual(@as(usize, 3), Requeue.requeue(1, 2));
+            try testing.expectEqual(@as(usize, 1), Requeue.wake(&Requeue.source));
+            try testing.expectEqual(@as(usize, 2), Requeue.wake(&Requeue.target));
+
+            utest.sleepMs(50);
+            try testing.expectEqual(4, Requeue.woken_count.load(.acquire));
+        }
+    });
+}
+
+test "FUTEX_REQUEUE keeps the deadline of a moved waiter" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            _ = try utest.task.spawnThread(Requeue.timedWaiterThread, 0);
+            utest.sleepMs(50);
+
+            try testing.expectEqual(@as(usize, 1), Requeue.requeue(0, 1));
+
+            utest.sleepMs(400);
+            try testing.expect(Requeue.timed_out.load(.acquire));
+            try testing.expectEqual(@as(usize, 0), Requeue.wake(&Requeue.target));
+        }
+    });
+}
+
+test "FUTEX_REQUEUE rejects negative counts" {
+    const negative: u32 = @bitCast(@as(i32, -1));
+    try utest.expectErrno(.INVAL, Requeue.requeue(negative, 0));
+    try utest.expectErrno(.INVAL, Requeue.requeue(0, negative));
+}
+
+test "FUTEX_CMP_REQUEUE moves waiters if the value matches" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            _ = try utest.task.spawnThread(Requeue.waiterThread, 0);
+            utest.sleepMs(50);
+
+            try testing.expectEqual(@as(usize, 1), Requeue.cmpRequeue(0, 1, 0));
+            try testing.expectEqual(@as(usize, 1), Requeue.wake(&Requeue.target));
+        }
+    });
+}
+
+test "FUTEX_CMP_REQUEUE fails with EAGAIN if the futex value differs" {
+    try utest.runChild(struct {
+        pub fn lambda() !void {
+            try utest.expectErrno(.AGAIN, Requeue.cmpRequeue(1, 1, 1));
+
+            _ = try utest.task.spawnThread(Requeue.waiterThread, 0);
+            utest.sleepMs(50);
+
+            try utest.expectErrno(.AGAIN, Requeue.cmpRequeue(1, 1, 1));
+            try testing.expectEqual(@as(usize, 0), Requeue.wake(&Requeue.target));
+            try testing.expectEqual(@as(usize, 1), Requeue.cmpRequeue(0, 1, 0));
+            try testing.expectEqual(@as(usize, 1), Requeue.wake(&Requeue.target));
+        }
+    });
+}
+
 // =============================================================
 // Imports
 // =============================================================
