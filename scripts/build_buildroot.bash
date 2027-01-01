@@ -32,6 +32,7 @@ if [ ! -f "$defconfig" ]; then
   exit 1
 fi
 
+export URTHR_ARCH="$arch"
 export URTHR_BUSYBOX_CONFIG="$repo_root/scripts/buildroot/busybox.config"
 export URTHR_ROOTFS_OVERLAY="$repo_root/scripts/buildroot/overlay"
 export URTHR_POST_BUILD_SCRIPT="$repo_root/scripts/buildroot/post-build.sh"

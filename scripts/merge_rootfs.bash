@@ -25,4 +25,9 @@ if [ "$fstype" = ext4 ]; then
 fi
 python3 "$(dirname "$0")/lib/materialize_symlinks.py" "${opts[@]}" "$src" "$dst"
 
+# Large files are not supported on FAT32.
+if [ "$fstype" = fat32 ]; then
+  rm -rf "$dst/opt/zig" "$dst/usr/bin/zig"
+fi
+
 echo_normal "Done"
