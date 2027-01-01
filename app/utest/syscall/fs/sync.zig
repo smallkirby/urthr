@@ -61,6 +61,37 @@ test "sync succeeds" {
     linux.sync();
 }
 
+test "file size does not shrink while the file is being synced" {
+    const size = 8 * 1024 * 1024;
+    const chunk: [0x1000]u8 = @splat('A');
+
+    for (0..4) |_| {
+        const fd = try utest.fs.createfd(path);
+        defer cleanup(fd);
+
+        var written: usize = 0;
+        while (written < size) : (written += chunk.len) {
+            try testing.expectEqual(chunk.len, linux.write(fd, &chunk, chunk.len));
+        }
+
+        const ret = linux.fork();
+        if (ret == 0) {
+            linux.sync();
+            linux.exit_group(0);
+        }
+        try testing.expect(@as(isize, @bitCast(ret)) > 0);
+
+        // Try to check if the file size shrinks while the child is syncing.
+        var status: i32 = undefined;
+        var shrunk = false;
+        while (linux.wait4(@intCast(ret), &status, linux.W.NOHANG, null) == 0) {
+            if (linux.lseek(fd, 0, linux.SEEK.END) != size) shrunk = true;
+        }
+        try testing.expectEqual(0, status);
+        try testing.expect(!shrunk);
+    }
+}
+
 // =============================================================
 // Helpers
 // =============================================================

@@ -319,16 +319,6 @@ fn flushLocked(inode: *Inode) Error!?*File {
     const writer = file.ops.write.?;
     const inmem_size = inode.size;
 
-    // TODO: HACK: `writer` depends on `inode.size`,
-    // so we temporarily update the inode size to match the disk size.
-    // TODO: This change is visible to other threads.
-    // Must add an API that can take the temporary inode size change into account.
-    inode.size = cache.disk_size;
-    defer {
-        cache.disk_size = inode.size;
-        inode.size = inmem_size;
-    }
-
     if (cache.ndirty_pages != 0) {
         const allocator = urd.mem.bin;
         const dpages = allocator.alloc(*Page, cache.ndirty_pages) catch {
@@ -370,17 +360,19 @@ fn flushLocked(inode: *Inode) Error!?*File {
 
             // Perform write back to the filesystem.
             // A short write is retried so that the writer reports its cause of error.
+            const start = dpages[i].index * page_size;
             var written: usize = 0;
             while (written < total) {
                 const n = try writer(
                     file,
                     scratch[written..total],
-                    dpages[i].index * page_size + written,
+                    start + written,
                 );
                 if (n == 0) {
                     return Error.IoError;
                 }
                 written += n;
+                cache.disk_size = @max(cache.disk_size, start + written);
             }
             for (dpages[i..j]) |p| {
                 p.setClean();
@@ -390,7 +382,7 @@ fn flushLocked(inode: *Inode) Error!?*File {
     }
 
     // File has been grown in-memory, but not written and not dirty.
-    if (inode.size < inmem_size) {
+    if (cache.disk_size < inmem_size) {
         if (file.ops.truncate) |truncater| {
             try truncater(file, inmem_size);
         } else {

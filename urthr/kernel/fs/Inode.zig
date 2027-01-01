@@ -103,7 +103,10 @@ pub const Number = u64;
 ///
 /// Unique in a filesystem.
 number: Number,
-/// File size.
+/// File size in bytes.
+///
+/// This is an in-memory file size and may differ from the on-disk size.
+/// FS implementation must NOT rely on this value and manage their own on-disk size separately.
 size: usize,
 /// File type.
 ftype: fs.FileType,

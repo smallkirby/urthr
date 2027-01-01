@@ -330,6 +330,8 @@ const InodeImpl = struct {
     fat32: *Self,
     /// Cluster number of the inode.
     cluster: Cluster,
+    /// On-disk file size in bytes.
+    size: usize = 0,
     /// Whether the on-disk directory entry has been removed.
     ///
     /// Set by `iunlink`.
@@ -440,6 +442,7 @@ fn ilookup(dir: *fs.Inode, name: []const u8) fs.Error!?*fs.Inode {
         },
         .fat32 = self,
         .cluster = entry.clusterNumber(),
+        .size = entry.file_size,
     };
 
     return &inode.common;
@@ -1350,10 +1353,11 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
     const ctx = FileImpl.from(file);
     const fat32 = ctx.fat32;
     const inode = file.path.dentry.getInode();
+    const impl = InodeImpl.from(inode);
     const bytes_per_cluster = @as(u64, fat32.bpb.sec_per_clus) * sector_size;
 
     // Nothing to write and nothing to zero-fill.
-    if (buf.len == 0 and offset <= inode.size) return 0;
+    if (buf.len == 0 and offset <= impl.size) return 0;
 
     // Check upper limit for the new file size.
     const new_size = std.math.add(usize, offset, buf.len) catch {
@@ -1366,7 +1370,7 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
     fat32.lock.lock();
     defer fat32.lock.unlock();
 
-    const old_size = inode.size;
+    const old_size = impl.size;
     const dst_start = @min(offset, old_size);
     const zero_len = offset - dst_start;
     const total_len = zero_len + buf.len;
@@ -1492,7 +1496,10 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
 
     // Update the directory entry.
     const grow = new_size > old_size;
-    if (grow) inode.size = new_size;
+    if (grow) {
+        impl.size = new_size;
+        inode.size = @max(inode.size, new_size);
+    }
     if (fat32.hasDirEntry(inode)) try fat32.updateDirEntry(
         inode.number,
         if (grow) new_size else null,
@@ -1511,14 +1518,15 @@ fn ftruncate(file: *fs.File, new_size: usize) fs.Error!void {
     const ctx = FileImpl.from(file);
     const fat32 = ctx.fat32;
     const inode = file.path.dentry.getInode();
+    const impl = InodeImpl.from(inode);
 
     // No size change.
-    if (new_size == inode.size) {
+    if (new_size == impl.size) {
         return;
     }
 
     // Extending the size.
-    if (new_size > inode.size) {
+    if (new_size > impl.size) {
         _ = try fwrite(file, &[_]u8{}, new_size);
         return;
     }
@@ -1543,6 +1551,7 @@ fn ftruncate(file: *fs.File, new_size: usize) fs.Error!void {
     // Update the cache.
     ctx.cache = .{ .cluster = clus, .file_offset = clus_file_offset };
 
+    impl.size = new_size;
     inode.size = new_size;
     if (fat32.hasDirEntry(inode)) {
         try fat32.updateDirEntry(inode.number, new_size, inode.times);

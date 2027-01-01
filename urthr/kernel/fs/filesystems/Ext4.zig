@@ -954,13 +954,13 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
 
     // Extend the file size if needed.
     const cur_end = offset + nwritten;
-    if (nwritten > 0 and cur_end > inode.common.size) {
+    if (nwritten > 0 and cur_end > img.size()) {
         img.setSize(cur_end);
     }
     // Flush inode to storage.
     if (!std.meta.eql(img, inode.img)) {
         try inode.store(&img);
-        inode.common.size = img.size();
+        inode.common.size = @max(inode.common.size, img.size());
     }
 
     if (nwritten == 0) {
@@ -1065,7 +1065,7 @@ fn ftruncate(file: *fs.File, new_size: usize) fs.Error!void {
     self.lock.lock();
     defer self.lock.unlock();
 
-    const old_size = inode.common.size;
+    const old_size = inode.img.size();
     if (new_size == old_size) {
         return;
     }
