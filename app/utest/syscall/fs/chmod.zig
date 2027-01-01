@@ -2,7 +2,14 @@
 // fchmodat
 
 test "syscall: fchmodat" {
-    const ret = linux.fchmodat(linux.AT.FDCWD, utest.myname, 0o644);
+    const init = utest.getInit();
+    var t = Test.init();
+
+    const file = try t.createFile();
+    defer t.deleteFile();
+    defer file.close(init.io);
+
+    const ret = linux.fchmodat(linux.AT.FDCWD, Test.base_dir ++ Test.file_name, 0o644);
     try utest.expectSuccess(ret);
 }
 
@@ -36,15 +43,20 @@ test "fchmodat with a regular-file fd as dirfd fails with ENOTDIR" {
 
 test "fchmodat resolves relative to a directory fd" {
     const init = utest.getInit();
+    var t = Test.init();
+
+    const file = try t.createFile();
+    defer t.deleteFile();
+    defer file.close(init.io);
 
     const dir = try std.Io.Dir.openDirAbsolute(
         init.io,
-        "/bin",
+        Test.base_dir,
         .{},
     );
     defer dir.close(init.io);
 
-    const ret = linux.fchmodat(@intCast(dir.handle), "utest", 0o644);
+    const ret = linux.fchmodat(@intCast(dir.handle), Test.file_name, 0o644);
     try utest.expectSuccess(ret);
 }
 
@@ -52,7 +64,14 @@ test "fchmodat resolves relative to a directory fd" {
 // chmod
 
 test "syscall: chmod" {
-    const ret = linux.chmod(utest.myname, 0o644);
+    const init = utest.getInit();
+    var t = Test.init();
+
+    const file = try t.createFile();
+    defer t.deleteFile();
+    defer file.close(init.io);
+
+    const ret = linux.chmod(Test.base_dir ++ Test.file_name, 0o644);
     try utest.expectSuccess(ret);
 }
 

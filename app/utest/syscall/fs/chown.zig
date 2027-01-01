@@ -92,15 +92,20 @@ test "fchownat with a regular-file fd as dirfd fails with ENOTDIR" {
 
 test "fchownat resolves relative to a directory fd" {
     const init = utest.getInit();
+    var t = Test.init();
+
+    const file = try t.createFile();
+    defer t.deleteFile();
+    defer file.close(init.io);
 
     const dir = try std.Io.Dir.openDirAbsolute(
         init.io,
-        "/bin",
+        Test.base_dir,
         .{},
     );
     defer dir.close(init.io);
 
-    const ret = linux.fchownat(@intCast(dir.handle), "utest", 42, 43, 0);
+    const ret = linux.fchownat(@intCast(dir.handle), Test.file_name, 42, 43, 0);
     try utest.expectSuccess(ret);
 }
 
