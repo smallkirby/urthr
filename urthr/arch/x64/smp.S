@@ -13,6 +13,7 @@
 .set EFER_LME,  0x00000100
 .set EFER_NXE,  0x00000800
 .set CR0_PE,    0x00000001
+.set CR0_WP,    0x00010000
 .set CR0_PG,    0x80000000
 .set CR4_PAE,   0x00000020
 
@@ -107,7 +108,7 @@ protected_mode_entry:
 
   # Enable paging.
   mov   %cr0,     %eax
-  or    $CR0_PG,  %eax
+  or    $(CR0_PG | CR0_WP), %eax
   mov   %eax,     %cr0
 
   # Relocate the far jump target.
