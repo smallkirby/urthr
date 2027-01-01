@@ -872,25 +872,30 @@ fn fread(file: *fs.File, buf: []u8, offset: usize) fs.Error!usize {
 
     const remaining = inode.common.size - offset;
     const to_read = @min(buf.len, remaining);
-    const tmp = try self.allocator.alloc(u8, self.info.block_size);
+    const first_off = offset % self.info.block_size;
+    const tmp_blocks = @min(max_io_blocks, @divCeil(first_off + to_read, self.info.block_size));
+    const tmp = try self.allocator.alloc(u8, tmp_blocks * self.info.block_size);
     defer self.allocator.free(tmp);
 
     var nread: usize = 0;
     while (nread < to_read) {
         const off = (offset + nread) % self.info.block_size;
-        const n = @min(to_read - nread, self.info.block_size - off);
         const lblk = (offset + nread) / self.info.block_size;
-        switch (try self.getPhysBlock(&inode.img, lblk)) {
+        const want = @divCeil(off + to_read - nread, self.info.block_size);
+
+        const region = try self.getMapState(&inode.img, lblk);
+        const nblocks = @min(want, tmp_blocks, region.len);
+        const n = @min(to_read - nread, nblocks * self.info.block_size - off);
+
+        switch (region.state) {
             .mapped => |pblk| {
-                try self.readStorage(pblk, tmp);
+                try self.readStorage(pblk, tmp[0 .. nblocks * self.info.block_size]);
                 uaccess.copy(buf[nread..], tmp[off..], n) catch {
                     return fs.Error.IoError;
                 };
             },
             .uninit, .hole => {
-                uzeroclear(buf[nread..][0..n]) catch {
-                    return fs.Error.IoError;
-                };
+                try uzeroclear(buf[nread..][0..n]);
             },
         }
         nread += n;
@@ -921,8 +926,7 @@ fn fwrite(file: *fs.File, buf: []const u8, offset: usize) fs.Error!usize {
         return fs.Error.Unsupported;
     }
 
-    const tmp_max_blocks = 32;
-    const tmp_blocks = @min(tmp_max_blocks, @divCeil(buf.len, self.info.block_size));
+    const tmp_blocks = @min(max_io_blocks, @divCeil(buf.len, self.info.block_size));
     const tmp = try self.allocator.alloc(u8, tmp_blocks * self.info.block_size);
     defer self.allocator.free(tmp);
 
@@ -2785,14 +2789,16 @@ fn zeroTail(self: *Self, inode: *const Inode, offset: usize) fs.Error!void {
 // =============================================================
 
 /// Zero-clear the buffer.
-fn uzeroclear(buf: []u8) uaccess.Error!void {
+fn uzeroclear(buf: []u8) fs.Error!void {
     const Z = struct {
         const zero: [4096]u8 = @splat(0);
     };
     var offset: usize = 0;
     while (offset < buf.len) {
         const len = @min(buf.len - offset, Z.zero.len);
-        try uaccess.copy(buf[offset..], &Z.zero, len);
+        uaccess.copy(buf[offset..], &Z.zero, len) catch {
+            return fs.Error.IoError;
+        };
         offset += len;
     }
 }
@@ -2813,6 +2819,8 @@ fn secs(ts: fs.Timestamp) fs.Error!u32 {
 
 /// Group 0 padding size in bytes.
 const sb_offset = 1024;
+/// Maximum number of blocks transferred in a single I/O request.
+const max_io_blocks = 32;
 
 /// inode number for non-existent inodes.
 const ninode_noexist = 0;
