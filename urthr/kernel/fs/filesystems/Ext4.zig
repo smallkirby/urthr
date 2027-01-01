@@ -297,6 +297,7 @@ const InodeImpl = struct {
             .nlinks = img.links_count,
             .iops = inode_vtable,
             .fops = file_vtable,
+            .cacheable = true,
         };
         self.* = .{
             .common = inode,
