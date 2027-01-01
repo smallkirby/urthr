@@ -10,6 +10,16 @@ Safe to re-run against a `dst` that already holds a previous run's output.
 import os
 import shutil
 import sys
+from dataclasses import dataclass
+
+# ID of a file.
+@dataclass(frozen=True)
+class FileId:
+    dev: int
+    ino: int
+
+# Path of a file under the destination directory.
+DstPath = str
 
 def resolve(root: str, path: str, depth: int = 0) -> str | None:
     if depth > 40:
@@ -39,7 +49,7 @@ def clear_if_wrong_type(dst: str, want_dir: bool) -> None:
         os.remove(dst)
 
 
-def sync(src: str, dst: str, keep_symlinks: bool) -> None:
+def sync(src: str, dst: str, keep_symlinks: bool, copied: dict[FileId, DstPath]) -> None:
     os.makedirs(dst, exist_ok=True)
     for name in os.listdir(src):
         s = os.path.join(src, name)
@@ -59,10 +69,24 @@ def sync(src: str, dst: str, keep_symlinks: bool) -> None:
 
         if os.path.isdir(target):
             clear_if_wrong_type(d, want_dir=True)
-            sync(target, d, keep_symlinks)
+            sync(target, d, keep_symlinks, copied)
         else:
-            clear_if_wrong_type(d, want_dir=False)
-            shutil.copy2(target, d)
+            if os.path.isdir(d) and not os.path.islink(d):
+                shutil.rmtree(d)
+            elif os.path.lexists(d):
+                os.remove(d)
+
+            if not keep_symlinks:
+                shutil.copy2(target, d)
+                continue
+
+            st = os.stat(target)
+            key = FileId(st.st_dev, st.st_ino)
+            if key in copied:
+                os.link(copied[key], d)
+            else:
+                shutil.copy2(target, d)
+                copied[key] = d
 
 if __name__ == "__main__":
     args = sys.argv[1:]
@@ -72,4 +96,4 @@ if __name__ == "__main__":
     if len(args) != 2:
         print(f"Usage: {sys.argv[0]} [--keep-symlinks] <src dir> <dst dir>", file=sys.stderr)
         sys.exit(1)
-    sync(os.path.abspath(args[0]), os.path.abspath(args[1]), keep_symlinks)
+    sync(os.path.abspath(args[0]), os.path.abspath(args[1]), keep_symlinks, {})
