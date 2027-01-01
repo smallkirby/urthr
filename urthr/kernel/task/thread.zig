@@ -135,6 +135,7 @@ pub const State = enum {
     moribund,
     /// Thread has finished execution but is waiting for the parent to collect.
     /// This can be either a group leader or a non-leader member.
+    /// This thread is never rescheduled.
     zombie,
     /// Thread has finished execution as a member of the group that still has other live members,
     /// and waits to be cleaned up.
@@ -150,6 +151,9 @@ pub const ExitStatus = union(enum) {
     code: i32,
     /// Signal that terminated this thread.
     signal: Signal,
+
+    /// Exit status 0.
+    pub const zero = ExitStatus{ .code = 0 };
 };
 
 /// Nice value.

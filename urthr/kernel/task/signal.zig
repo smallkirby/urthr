@@ -193,8 +193,10 @@ pub fn deliver(ctx: *Context) void {
         // Cooperative stop checkpoint.
         waitForResume();
         // Cooperative thread-group termination checkpoint.
-        if (th.group.dyingStatus()) |status| {
-            task.exit(status);
+        switch (th.group.getExitAction()) {
+            .exit => |status| task.exit(status),
+            .exec => |caller| if (th != caller) task.exit(.zero),
+            .none => {},
         }
 
         const deliverable = th.sigstate.pending & ~th.sigstate.blocked;
@@ -426,7 +428,12 @@ pub fn sigreturn() void {
 /// Check if the thread has a reason to be interrupted.
 pub fn shouldInterrupt(th: *const Thread) bool {
     // If thread group is exiting or stopping, the thread should be interrupted.
-    if (th.group.dyingStatus() != null or th.group.isStopped()) {
+    switch (th.group.getExitAction()) {
+        .exit => return true,
+        .exec => |caller| if (th != caller) return true,
+        .none => {},
+    }
+    if (th.group.isStopped()) {
         return true;
     }
 
@@ -449,8 +456,10 @@ pub fn shouldInterrupt(th: *const Thread) bool {
 /// Stop signals are ignored since the operation can be continued after resume.
 pub fn shouldReturn(th: *const Thread) bool {
     // If thread group is exiting, the operation should be aborted.
-    if (th.group.dyingStatus() != null) {
-        return true;
+    switch (th.group.getExitAction()) {
+        .exit => return true,
+        .exec => |caller| if (th != caller) return true,
+        .none => {},
     }
 
     // Check if there're any pending signals.

@@ -31,10 +31,11 @@ _refcnt: usize = 1,
 _leader: *Thread,
 /// Live, not yet exited, members of this group.
 _members: MemberList = .{},
-/// Indicates that every member should terminate.
-_dying: bool = false,
-/// Exit status for all members of this group.
-_exit_status: thread.ExitStatus = .{ .code = 0 },
+
+/// Exit action to be taken when this group terminates.
+_exit_action: ExitAction = .none,
+/// Serialize access to `_exit_action`.
+_exit_lock: SpinLock = .{},
 
 /// TGID of this group.
 ///
@@ -78,6 +79,17 @@ pub const JobChange = union(enum) {
     stopped: Signal,
     /// Resumed by signal.
     continued,
+};
+
+/// Action to be taken when a thread group terminates.
+pub const ExitAction = union(enum) {
+    /// Thread group is live and no action is needed.
+    none,
+    /// Thread group is being exited with this exit status.
+    exit: thread.ExitStatus,
+    /// Thread group is being replaced by a new executable.
+    /// This thread is the caller of exec and all other threads in the group are terminated.
+    exec: *Thread,
 };
 
 /// Maximum length of the recorded command line.
@@ -197,37 +209,6 @@ pub fn getCmdline(self: *Self, buf: []u8) ?usize {
     return n;
 }
 
-/// Set the command line of this group from the argument vector.
-pub fn setCmdline(self: *Self, allocator: Allocator, argv: []const []const u8) Allocator.Error!void {
-    var total: usize = 0;
-    for (argv) |arg| total += arg.len + 1; // + for NULL terminator
-
-    const copy = try allocator.alloc(u8, @min(total, cmdline_max));
-    errdefer allocator.free(copy);
-
-    // Construct NULL-concatenated command line string.
-    var off: usize = 0;
-    for (argv) |arg| {
-        const n = @min(arg.len, copy.len - off);
-        @memcpy(copy[off..][0..n], arg[0..n]);
-        off += n;
-
-        if (off == copy.len) {
-            break;
-        }
-        copy[off] = 0;
-        off += 1;
-    }
-
-    // Update the command line of this group.
-    const ie = self._lock.lockDisableIrq();
-    defer self._lock.unlockRestoreIrq(ie);
-    if (self._cmdline) |old| {
-        allocator.free(old);
-    }
-    self._cmdline = copy;
-}
-
 /// Copy the command line of another group into this group.
 pub fn copyCmdlineFrom(self: *Self, allocator: Allocator, src: *Self) Allocator.Error!void {
     const copy = blk: {
@@ -243,6 +224,24 @@ pub fn copyCmdlineFrom(self: *Self, allocator: Allocator, src: *Self) Allocator.
         allocator.free(old);
     }
     self._cmdline = copy;
+}
+
+/// Replace the executable image information of this group.
+///
+/// Ownership of strings of arguments are transferred.
+pub fn setImageInfo(self: *Self, exe: []const u8, cmdline: []const u8, allocator: Allocator) void {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    if (self._exe_path) |old| {
+        allocator.free(old);
+    }
+    if (self._cmdline) |old| {
+        allocator.free(old);
+    }
+
+    self._exe_path = exe;
+    self._cmdline = cmdline;
 }
 
 /// Increment the reference count to share this thread group.
@@ -329,6 +328,18 @@ pub fn getLeader(self: *const Self) *Thread {
     return self._leader;
 }
 
+/// Replace the current thread leader with a new thread.
+pub fn replaceLeader(self: *Self, new_leader: *Thread) void {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    rtt.expect(self._leader != new_leader);
+    rtt.expect(self.isAloneLocked(new_leader));
+    rtt.expectEqual(.zombie, self._leader.state);
+    rtt.expectEqual(new_leader, self._members.first);
+    self._leader = new_leader;
+}
+
 /// Get the TGID of this group.
 pub fn getTgid(self: *const Self) thread.Tgid {
     return self._tgid;
@@ -386,12 +397,14 @@ pub fn countMembersIn(self: *Self, state: thread.State) usize {
     return total;
 }
 
-/// Mark every member of this group for termination with the given status.
-pub fn markDying(self: *Self, status: thread.ExitStatus) void {
+/// Request all threads in this group to exit with the given status.
+///
+/// Threads in this group will terminate cooperatively in the checkpoints.
+pub fn beginExit(self: *Self, status: thread.ExitStatus) void {
     const ie = self._lock.lockDisableIrq();
     defer self._lock.unlockRestoreIrq(ie);
-    self._dying = true;
-    self._exit_status = status;
+
+    self.setExitAction(.{ .exit = status });
     self._stop_signal = null;
     self._resume_cv.broadcast();
 
@@ -399,9 +412,109 @@ pub fn markDying(self: *Self, status: thread.ExitStatus) void {
     while (it.next()) |th| sched.interrupt(th);
 }
 
-/// Get the exit status for this group if it is marked dying.
-pub fn dyingStatus(self: *const Self) ?thread.ExitStatus {
-    return if (self._dying) self._exit_status else null;
+/// Request all threads in this group to prepare for exec.
+///
+/// Only `caller` is kept alive and all other threads will terminate cooperatively in the checkpoints.
+///
+/// Returns false if the group is already being exited or prepared for exec.
+pub fn beginExec(self: *Self, caller: *Thread) bool {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    if (self.getExitAction() != .none) {
+        return false;
+    }
+
+    self.setExitAction(.{ .exec = caller });
+    self._stop_signal = null;
+    self._resume_cv.broadcast();
+
+    var it = self._members.iter();
+    while (it.next()) |th| if (th != caller) sched.interrupt(th);
+
+    return true;
+}
+
+/// Finalize the exec preparation for the caller.
+///
+/// Caller must ensure that all other threads have exited.
+///
+/// Returns false if the group is not in the exec preparation state.
+pub fn endExec(self: *Self, caller: *Thread) bool {
+    const ie = self._exit_lock.lockDisableIrq();
+    defer self._exit_lock.unlockRestoreIrq(ie);
+    switch (self._exit_action) {
+        .exec => |th| if (th != caller) @panic("corrupted exec state"),
+        else => return false,
+    }
+    self._exit_action = .none;
+    return true;
+}
+
+/// Block until all threads in this group except the caller to exit.
+///
+/// Returns false if the group is being exited
+/// and cannot wait to be alone since the `caller` also needs to exit.
+pub fn waitAlone(self: *Self, caller: *Thread) bool {
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    while (true) {
+        if (self.getExitAction() == .exit) {
+            return false;
+        }
+        if (self.isAloneLocked(caller)) {
+            return true;
+        }
+        self._resume_cv.wait(&self._lock, .uninterruptible);
+    }
+}
+
+/// Check if the caller is the only thread in this group.
+fn isAloneLocked(self: *Self, caller: *Thread) bool {
+    rtt.expect(self._lock.isLocked());
+
+    var it = self._members.iter();
+    while (it.next()) |th| {
+        if (th != caller) return false;
+    }
+
+    // Thread may be running on its stack even after it left the group.
+    // So check if at least leader is ensured to be never rescheduled.
+    const im_leader = caller == self._leader;
+    return im_leader or self._leader.state == .zombie;
+}
+
+/// Set the actions to be taken when this group exits.
+fn setExitAction(self: *Self, action: ExitAction) void {
+    const ie = self._exit_lock.lockDisableIrq();
+    defer self._exit_lock.unlockRestoreIrq(ie);
+    self._exit_action = action;
+}
+
+/// Called when an exited non-last member thread has been switched out.
+///
+/// The member is ensured to be never scheduled again.
+pub fn notifyMemberDead(self: *Self, th: *Thread) void {
+    rtt.expectEqual(.dead, th.state);
+    const ie = self._lock.lockDisableIrq();
+    defer self._lock.unlockRestoreIrq(ie);
+
+    // Leader waits for being reaped by the caller of exec as zombie.
+    if (th == self._leader) {
+        th.state = .zombie;
+    }
+
+    self._resume_cv.broadcast();
+}
+
+/// Get the actions to be taken to exit this group.
+///
+/// When `none` is returned, no action is needed.
+pub fn getExitAction(self: *Self) ExitAction {
+    const ie = self._exit_lock.lockDisableIrq();
+    defer self._exit_lock.unlockRestoreIrq(ie);
+    return self._exit_action;
 }
 
 /// Consume the pending stop signal of the member and stop every member of this group.
@@ -420,7 +533,12 @@ pub fn stop(self: *Self, th: *Thread, signo: Signal) bool {
     th.sigstate.pending &= ~bit;
 
     // Check if already stopped or being exiting.
-    if (self._dying or self._stop_signal != null) {
+    switch (self.getExitAction()) {
+        .exit => return false,
+        .exec => |caller| if (th != caller) return false,
+        .none => {},
+    }
+    if (self._stop_signal != null) {
         return false;
     }
 

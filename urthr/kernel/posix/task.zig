@@ -323,6 +323,7 @@ pub fn sysExecve(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: 
         error.NotFound => .err(.noent),
         error.NotDirectory => .err(.notdir),
         error.NoPermission => .err(.nacces),
+        error.Busy => .err(.busy),
         else => .err(.inval),
     };
 

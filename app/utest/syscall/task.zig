@@ -20,6 +20,7 @@ pub fn spawnThread(func: *const fn (usize) callconv(.c) u8, arg: usize) !linux.p
 
 comptime {
     _ = @import("task/clone.zig");
+    _ = @import("task/execve.zig");
     _ = @import("task/exit.zig");
     _ = @import("task/fork.zig");
     _ = @import("task/futex.zig");

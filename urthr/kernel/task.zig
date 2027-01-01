@@ -2,12 +2,18 @@
 //!
 //! #### Transition of thread state
 //!
-//! - running -> blocked: Thread blocks on an event and yields the CPU.
-//! - blocked -> running: Thread is woken up by an event and added to the ready queue.
-//! - running -> moribund: Thread who is a last member of a group exits and waits for being switched out.
-//! - running -> dead: Thread who is not a last member of a group exits and waits for being switched out.
-//! - moribund -> zombie: Thread is switched out and becomes a zombie.
-//! - zombie -> (deinit): Non-leader is freed immediately after switched out. Leader is kept until the last member becomes a zombie.
+//! - running -> blocked        : Thread blocks on an event and yields the CPU.
+//! - running -> interruptible  : Same as `blocked`, but can be interruptible by signals.
+//! - blocked -> running        : Thread is woken up by an event and added to the ready queue.
+//! - interruptible -> running  : Thread is woken up and added to the ready queue.
+//! - running -> moribund       : Last thread of a group exits and waits for being switched out.
+//! - running -> dead           : Non-last thread of a group exits and waits for being switched out.
+//! - moribund -> zombie        : Thread is switched out and wait for parent to reap it.
+//! - dead -> zombie            : Non-last leader thread is switched out, but kept since it represents the group.
+//! - dead -> (deinit)          : Non-last non-leader thread is freed immediately after switched out.
+//! - zombie -> (deinit)        : Last thread is freed when the parent reaps it.
+//!
+//! Note that zombie leader is reaped by the last thread or the caller of exec, not by the parent.
 
 pub const Itimer = @import("task/Itimer.zig");
 pub const signal = @import("task/signal.zig");
@@ -31,6 +37,8 @@ pub const Error = error{
     OutOfMemory,
     /// There's no child process matching the given PID.
     NoChild,
+    /// The operation cannot be performed, try again.
+    Busy,
 } || loader.Error;
 
 /// The number of pages initially populated for user stack.
@@ -186,6 +194,8 @@ pub fn kspawn(filename: []const u8, entry: anytype, args: anytype) Error!*Thread
 }
 
 /// Replace the current user process image with a new executable.
+///
+/// All other threads in the same thread group are terminated.
 pub fn execve(
     filename: []const u8,
     args: []const []const u8,
@@ -203,9 +213,18 @@ pub fn execve(
     for (argv, 0..) |*arg, i| {
         arg.* = try allocator.dupe(u8, args[i]);
     }
+    errdefer {
+        for (argv) |arg| allocator.free(arg);
+        allocator.free(argv);
+    }
+
     const envp = try allocator.dupe([]const u8, envs);
     for (envp, 0..) |*env, i| {
         env.* = try allocator.dupe(u8, envs[i]);
+    }
+    errdefer {
+        for (envp) |env| allocator.free(env);
+        allocator.free(envp);
     }
 
     // Replace VM.
@@ -221,18 +240,8 @@ pub fn execve(
     }
 
     // Setup user image.
-    const uimg = try setupUserImage(
-        current,
-        name,
-        argv,
-        envp,
-    );
-
-    // =============================================================
-    // No error can be returned after this point.
-
-    // Close descriptors marked as close-on-exec.
-    current.fs.fdtbl.closeOnExec();
+    const uimg = try setupUserImage(current, name, argv, envp);
+    errdefer uimg.deinit(allocator);
 
     // Reset signal handlers.
     {
@@ -246,6 +255,56 @@ pub fn execve(
         old_handlers.deinit(allocator);
         current.sigstate.trampoline = null;
     }
+
+    // =============================================================
+    // Errors after this points lead to process termination.
+
+    // Terminate all other threads in the same thread group.
+    if (!current.group.beginExec(current)) {
+        return Error.Busy;
+    }
+    if (!current.group.waitAlone(current)) {
+        return Error.Busy;
+    }
+    if (current.group.getLeader() != current) {
+        const leader = current.group.getLeader();
+        rtt.expect(leader.state == .zombie);
+
+        const zie = zombie_lock.lockDisableIrq();
+        defer zombie_lock.unlockRestoreIrq(zie);
+        const pie = ptable_lock.lockDisableIrq();
+        defer ptable_lock.unlockRestoreIrq(pie);
+
+        // Transfer identity of old leader.
+        current.id = leader.id;
+
+        // Transfer the parent of old leader.
+        current.parent = leader.parent;
+        leader.parent = null;
+        if (current.parent) |parent| {
+            parent.children.remove(leader);
+            parent.children.append(current);
+        }
+        current.group.replaceLeader(current);
+
+        // Take over the pending signals.
+        current.sigstate.pending |= leader.sigstate.pending;
+
+        // Shutdown the old leader.
+        shutdownThread(leader);
+    }
+    if (!current.group.endExec(current)) {
+        return Error.Busy;
+    }
+
+    // =============================================================
+    // No error can be returned after this point.
+
+    // Apply executable image info.
+    uimg.commit(current.group, allocator);
+
+    // Close descriptors marked as close-on-exec.
+    current.fs.fdtbl.closeOnExec();
 
     // Update thread name.
     {
@@ -332,6 +391,7 @@ pub fn enterUser(
         argv,
         envs,
     );
+    uimg.commit(current.group, allocator);
     allocator.free(argv);
 
     // Set thread pointer.
@@ -580,10 +640,16 @@ pub fn onSwitchedOut(prev: *Thread) void {
 
     switch (prev.state) {
         // When the thread was a last member of the group.
-        .moribund => becomeZombie(prev),
+        .moribund => {
+            becomeZombie(prev);
+        },
         // When the thread was not the last member of the group.
         // Group leader is kept alive until the last member exits.
-        .dead => if (prev.group.getLeader() != prev) shutdownThread(prev),
+        .dead => {
+            const is_leader = prev.group.getLeader() == prev;
+            prev.group.notifyMemberDead(prev);
+            if (!is_leader) shutdownThread(prev);
+        },
         else => {},
     }
 }
@@ -713,7 +779,7 @@ pub fn shutdownThread(th: *thread.Thread) void {
 /// Other threads in the group marked dying will cooperatively exit when they're scheduled.
 pub fn exitGroup(status: thread.ExitStatus) noreturn {
     const cur = sched.getCurrent();
-    cur.group.markDying(status);
+    cur.group.beginExit(status);
     exit(status);
 }
 
@@ -1063,17 +1129,42 @@ const UserImage = struct {
     sp: usize,
     /// Thread pointer.
     tp: usize,
+
+    /// Absolute path of the executable.
+    exe: []const u8,
+    /// Command line arguments.
+    cmdline: []const u8,
+    /// SUID of the executable.
+    setuid: ?u32,
+    /// SGID of the executable.
+    setgid: ?u32,
+
+    pub fn deinit(self: UserImage, allocator: Allocator) void {
+        allocator.free(self.exe);
+        allocator.free(self.cmdline);
+    }
+
+    /// Apply the constructed user image attribute to the thread group.
+    pub fn commit(self: UserImage, group: *ThreadGroup, allocator: Allocator) void {
+        group.setImageInfo(self.exe, self.cmdline, allocator);
+
+        var cred = group.getCredential();
+        if (self.setuid) |uid| {
+            cred.euid = uid;
+            cred.suid = uid;
+        }
+        if (self.setgid) |gid| {
+            cred.egid = gid;
+            cred.sgid = gid;
+        }
+        group.setCredential(cred);
+    }
 };
 
 /// Construct a user thread image by loading the executable and preparing the user stack.
 ///
 /// Requires the VM is set for the target thread.
-fn setupUserImage(
-    th: *Thread,
-    filename: []const u8,
-    argv: []const []const u8,
-    envs: []const []const u8,
-) Error!UserImage {
+fn setupUserImage(th: *Thread, filename: []const u8, argv: []const []const u8, envs: []const []const u8) Error!UserImage {
     const allocator = mem.bin;
     var exec_filename = filename;
     var exec_argv = argv;
@@ -1116,31 +1207,15 @@ fn setupUserImage(
     const ldr_info = try loader.load(th, exec_filename);
     th.vmm.brk = ldr_info.brk;
 
-    // Record the absolute path of the executable.
-    {
-        const path = try urd.fs.resolve(exec_filename, allocator, true);
-        defer path.put();
-        const abs = try urd.fs.getPath(path, allocator);
-        defer allocator.free(abs);
-        try th.group.setExePath(allocator, abs);
-    }
+    // Build a executable path.
+    const path = try urd.fs.resolve(exec_filename, allocator, true);
+    defer path.put();
+    const exe = try urd.fs.getPath(path, allocator);
+    errdefer allocator.free(exe);
 
-    // Record the command line.
-    try th.group.setCmdline(allocator, exec_argv);
-
-    // Apply set-user-ID and set-group-ID bits.
-    if (ldr_info.setuid != null or ldr_info.setgid != null) {
-        var cred = th.group.getCredential();
-        if (ldr_info.setuid) |uid| {
-            cred.euid = uid;
-            cred.suid = uid;
-        }
-        if (ldr_info.setgid) |gid| {
-            cred.egid = gid;
-            cred.sgid = gid;
-        }
-        th.group.setCredential(cred);
-    }
+    // Build a command line argument string.
+    const cmdline = try buildCmdline(exec_argv, allocator);
+    errdefer allocator.free(cmdline);
 
     urd.uaccess.allowUserAccess();
     defer urd.uaccess.disallowUserAccess();
@@ -1212,7 +1287,36 @@ fn setupUserImage(
         .entry = ldr_info.entry,
         .sp = usp,
         .tp = ldr_info.tp,
+        .exe = exe,
+        .cmdline = cmdline,
+        .setuid = ldr_info.setuid,
+        .setgid = ldr_info.setgid,
     };
+}
+
+/// Construct a NULL-separated string from an array of strings.
+///
+/// Caller owns the returned slice.
+fn buildCmdline(strings: []const []const u8, allocator: Allocator) Allocator.Error![]u8 {
+    var total: usize = 0;
+    for (strings) |s| {
+        total += s.len + 1; // +1 for NULL terminator
+    }
+    const copy = try allocator.alloc(u8, @min(total, ThreadGroup.cmdline_max));
+
+    var offset: usize = 0;
+    for (strings) |s| {
+        const n = @min(s.len, copy.len - offset);
+        @memcpy(copy[offset..][0..n], s[0..n]);
+        offset += n;
+
+        if (offset == copy.len) {
+            break;
+        }
+        copy[offset] = 0; // NULL terminator
+        offset += 1;
+    }
+    return copy;
 }
 
 // =============================================================

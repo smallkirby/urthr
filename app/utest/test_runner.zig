@@ -1,5 +1,8 @@
 extern var utest_init_ptr: ?*std.process.Init;
 
+/// New image of the execve tests.
+extern fn utest_exec_helper(report_fd: [*:0]const u8, release_fd: [*:0]const u8) noreturn;
+
 const Tag = enum {
     /// Skip this test.
     skip,
@@ -22,14 +25,20 @@ var fail_tests = std.array_list.Aligned([]const u8, null).empty;
 
 pub fn main(init: std.process.Init) !void {
     @disableInstrumentation();
+
+    // Run as --exec-helper mode if specified.
+    const arena = init.arena.allocator();
+    const argv = try init.minimal.args.toSlice(arena);
+    if (argv.len == 4 and std.mem.eql(u8, argv[1], "--exec-helper")) {
+        utest_exec_helper(argv[2], argv[3]);
+    }
+
     log.info("Test Framework started.", .{});
 
     var init_var = init;
     utest_init_ptr = &init_var;
 
     // Test filters.
-    const arena = init.arena.allocator();
-    const argv = try init.minimal.args.toSlice(arena);
     const filters: []const []const u8 = if (argv.len > 1) argv[1..] else &.{};
     for (filters) |pattern| {
         log.info("Test filter: {s}", .{pattern});
