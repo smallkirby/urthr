@@ -19,6 +19,7 @@ pub const InodeCache = struct {
     /// File used to write back dirty pages.
     ///
     /// Set only when the inode has dirty pages.
+    /// First file used to write data is used.
     flusher: ?*File = null,
     /// List head in the list of the inodes that have dirty pages.
     dirty: DirtyList.Head = .{},
@@ -477,10 +478,13 @@ fn discardPagesBeyond(inode: *Inode, new_size: usize) void {
 
 /// Discard the cached pages of the unlinked file without writing them back.
 ///
-/// Does nothing if the file is still referenced.
+/// Does nothing if the file still has a name or is still referenced.
 pub fn discardUnlinked(dentry: *Dentry) void {
     const inode = dentry.getInode();
 
+    if (inode.nlinks != 0) {
+        return;
+    }
     if (inode.cache.pages.isEmpty() and !inode.cache.isDirty()) {
         return; // nothing to discard
     }
@@ -490,11 +494,21 @@ pub fn discardUnlinked(dentry: *Dentry) void {
         defer mutex.unlock();
 
         // Check if someone is still holding a reference.
-        const nrefs: usize = if (inode.cache.isDirty())
-            2 // flusher + caller's dentry
+        const fdentry = if (inode.cache.flusher) |f| f.path.dentry else dentry;
+        const ndentries: usize = if (fdentry == dentry)
+            1 // this dentry only
         else
-            1; // caller's dentry only
-        if (dentry.refcnt.load(.acquire) != nrefs) {
+            2; // this dentry + flusher's dentry
+        const same_flusher = if (inode.cache.flusher) |f| f.path.dentry == dentry else false;
+        const ndrefs: usize = if (same_flusher)
+            2 // flusher + caller
+        else
+            1; // caller only
+
+        if (inode.refcnt.load(.acquire) != ndentries or // another name is in use
+            dentry.refcnt.load(.acquire) != ndrefs or // this name is in use
+            (fdentry != dentry and fdentry.refcnt.load(.acquire) != 1)) // flusher's name is in use
+        {
             return;
         }
 

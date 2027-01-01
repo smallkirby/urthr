@@ -51,6 +51,30 @@ test "a file survives unlinking one of its hard links" {
     try testing.expectEqualStrings("abc", buf[0..ret]);
 }
 
+test "an open hard link keeps its data after all the names are unlinked" {
+    try utest.skipUnlessExt4(Test.base_dir);
+    const a = Test.base_dir ++ "lnka";
+    const b = Test.base_dir ++ "lnkb";
+
+    const afd = try fs.createfd(a);
+    defer _ = linux.unlink(a);
+    try utest.expectSuccess(linux.write(afd, "abc", 3));
+    _ = linux.close(afd);
+
+    try utest.expectSuccess(linux.link(a, b));
+    defer _ = linux.unlink(b);
+
+    const bfd = try fs.openfd(b, .{});
+    defer _ = linux.close(bfd);
+    try utest.expectSuccess(linux.unlink(a));
+    try utest.expectSuccess(linux.unlink(b));
+
+    var buf: [8]u8 = undefined;
+    const ret = linux.read(bfd, &buf, buf.len);
+    try utest.expectSuccess(ret);
+    try testing.expectEqualStrings("abc", buf[0..ret]);
+}
+
 test "link updates the modification time of the parent directory" {
     try utest.skipUnlessExt4(Test.base_dir);
     const dir = Test.base_dir ++ "lnkdir";

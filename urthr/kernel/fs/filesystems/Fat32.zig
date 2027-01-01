@@ -489,6 +489,7 @@ fn iunlink(dir: *fs.Inode, dchild: *fs.Dentry) fs.Error!void {
     rtt.expectEqual(.directory, dir.ftype);
     rtt.expectEqual(.regular, child.ftype);
     try markEntryDeleted(dir, child, dchild.name);
+    child.nlinks = 0;
 }
 
 /// Remove the directory entry for the empty subdirectory.

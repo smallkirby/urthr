@@ -39,6 +39,8 @@ pub const Ops = struct {
     /// Implementation must not release the underlying storage of the inode of `child`
     /// until the inode is `deinit()`-ed when there's not references to it anymore.
     ///
+    /// Implementation has to properly modify `child`'s link count as needed.
+    ///
     /// null if the filesystem does not support file removal.
     unlink: ?*const fn (dir: *Inode, child: *Dentry) Error!void = null,
 
