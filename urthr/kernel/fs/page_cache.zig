@@ -11,7 +11,7 @@ pub const InodeCache = struct {
     pages: Page.InodeList = .{},
     /// Number of dirty pages.
     ndirty_pages: usize = 0,
-    /// File size after dirty pages are written back.
+    /// File size that the device currently knows.
     ///
     /// Valid only when there's any dirty pages.
     /// Otherwise, the size is same as in-memory inode's size.
@@ -773,7 +773,7 @@ fn markDirty(file: *File, inode: *Inode) Error!void {
 /// Get the file size that the device knows.
 ///
 /// Uncommitted dirty pages can change the in-device file size.
-/// This function always returns the size after dirty pages are written back.
+/// This function always returns the size the device currently knows.
 fn getDiskSize(inode: *const Inode) usize {
     return if (inode.cache.isDirty()) inode.cache.disk_size else inode.size;
 }
