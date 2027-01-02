@@ -1,55 +1,55 @@
 test "bind creates a socket node with the mode masked by umask" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const orig = umask(0o022);
     defer _ = umask(orig);
 
     const fd = try newSocket(false);
     defer _ = linux.close(fd);
-    try bindPath(fd, mnt ++ "/s1");
+    try bindPath(fd, "s1");
 
-    const stx = try utest.fs.statx(mnt ++ "/s1", 0);
+    const stx = try utest.fs.statx("s1", 0);
     try testing.expectEqual(linux.S.IFSOCK, stx.mode & linux.S.IFMT);
     try testing.expectEqual(0o755, stx.mode & 0o777);
 }
 
 test "bind to an existing path fails with EADDRINUSE" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const fd1 = try newSocket(false);
     defer _ = linux.close(fd1);
     const fd2 = try newSocket(false);
     defer _ = linux.close(fd2);
 
-    try bindPath(fd1, mnt ++ "/s1");
-    try utest.expectErrno(.ADDRINUSE, bindRaw(fd2, mnt ++ "/s1"));
+    try bindPath(fd1, "s1");
+    try utest.expectErrno(.ADDRINUSE, bindRaw(fd2, "s1"));
     try utest.expectErrno(.ADDRINUSE, bindRaw(fd2, "/"));
-    try utest.expectErrno(.ADDRINUSE, bindRaw(fd2, mnt));
+    try utest.expectErrno(.ADDRINUSE, bindRaw(fd2, t.root));
 }
 
 test "bind to a path of an existing regular file fails with EADDRINUSE" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const file = try utest.fs.createfd(mnt ++ "/f1");
+    const file = try utest.fs.createfd("f1");
     _ = linux.close(file);
 
     const fd = try newSocket(false);
     defer _ = linux.close(fd);
-    try utest.expectErrno(.ADDRINUSE, bindRaw(fd, mnt ++ "/f1"));
+    try utest.expectErrno(.ADDRINUSE, bindRaw(fd, "f1"));
 }
 
 test "bind on an already bound socket fails with EINVAL" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const fd = try newSocket(false);
     defer _ = linux.close(fd);
 
-    try bindPath(fd, mnt ++ "/s1");
-    try utest.expectErrno(.INVAL, bindRaw(fd, mnt ++ "/s2"));
+    try bindPath(fd, "s1");
+    try utest.expectErrno(.INVAL, bindRaw(fd, "s2"));
 }
 
 test "bind with an empty path fails with EINVAL since auto-bind is not supported" {
@@ -61,54 +61,56 @@ test "bind with an empty path fails with EINVAL since auto-bind is not supported
 }
 
 test "bind with a missing parent directory fails with ENOENT" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const fd = try newSocket(false);
     defer _ = linux.close(fd);
-    try utest.expectErrno(.NOENT, bindRaw(fd, mnt ++ "/dne/s1"));
+    try utest.expectErrno(.NOENT, bindRaw(fd, "dne/s1"));
 }
 
 test "opening a socket node fails with ENXIO" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const fd = try newSocket(false);
     defer _ = linux.close(fd);
-    try bindPath(fd, mnt ++ "/s1");
+    try bindPath(fd, "s1");
 
-    try utest.expectErrno(.NXIO, linux.open(mnt ++ "/s1", .{ .ACCMODE = .RDWR }, 0));
+    try utest.expectErrno(.NXIO, linux.open("s1", .{
+        .ACCMODE = .RDWR,
+    }, 0));
 }
 
 test "closing a bound socket leaves the node, and unlink makes the path reusable" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const fd1 = try newSocket(false);
-    try bindPath(fd1, mnt ++ "/s1");
+    try bindPath(fd1, "s1");
     _ = linux.close(fd1);
 
     const fd2 = try newSocket(false);
     defer _ = linux.close(fd2);
-    try utest.expectErrno(.ADDRINUSE, bindRaw(fd2, mnt ++ "/s1"));
+    try utest.expectErrno(.ADDRINUSE, bindRaw(fd2, "s1"));
 
-    try utest.expectSuccess(linux.unlink(mnt ++ "/s1"));
-    try bindPath(fd2, mnt ++ "/s1");
+    try utest.expectSuccess(linux.unlink("s1"));
+    try bindPath(fd2, "s1");
 }
 
 test "getsockname of a bound socket reports the path" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const fd = try newSocket(false);
     defer _ = linux.close(fd);
-    try bindPath(fd, mnt ++ "/s1");
+    try bindPath(fd, "s1");
 
     var addr: linux.sockaddr.un = undefined;
     var len: linux.socklen_t = @sizeOf(linux.sockaddr.un);
     try utest.expectSuccess(linux.getsockname(fd, @ptrCast(&addr), &len));
 
-    const path = mnt ++ "/s1";
+    const path = "s1";
     try testing.expectEqual(linux.AF.UNIX, addr.family);
     try testing.expectEqual(@sizeOf(linux.sa_family_t) + path.len + 1, len);
     try testing.expectEqualStrings(path, std.mem.sliceTo(&addr.path, 0));
@@ -159,15 +161,15 @@ test "socket with a type other than SOCK_STREAM fails with ESOCKTNOSUPPORT" {
 }
 
 test "connect, accept and exchange data" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     defer _ = linux.close(srv);
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
 
-    try utest.expectSuccess(connectRaw(cli, mnt ++ "/s1"));
+    try utest.expectSuccess(connectRaw(cli, "s1"));
     const conn = try accept(srv);
     defer _ = linux.close(conn);
 
@@ -178,62 +180,62 @@ test "connect, accept and exchange data" {
 }
 
 test "connect to a bound socket that is not listening fails with ECONNREFUSED" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const srv = try newSocket(false);
     defer _ = linux.close(srv);
-    try bindPath(srv, mnt ++ "/s1");
+    try bindPath(srv, "s1");
 
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
-    try utest.expectErrno(.CONNREFUSED, connectRaw(cli, mnt ++ "/s1"));
+    try utest.expectErrno(.CONNREFUSED, connectRaw(cli, "s1"));
 }
 
 test "connect to a regular file fails with ECONNREFUSED" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const file = try utest.fs.createfd(mnt ++ "/f1");
+    const file = try utest.fs.createfd("f1");
     _ = linux.close(file);
 
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
-    try utest.expectErrno(.CONNREFUSED, connectRaw(cli, mnt ++ "/f1"));
+    try utest.expectErrno(.CONNREFUSED, connectRaw(cli, "f1"));
 }
 
 test "connect to a missing path fails with ENOENT" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
-    try utest.expectErrno(.NOENT, connectRaw(cli, mnt ++ "/s1"));
+    try utest.expectErrno(.NOENT, connectRaw(cli, "s1"));
 }
 
 test "connect after the listener is closed fails with ECONNREFUSED" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     _ = linux.close(srv);
 
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
-    try utest.expectErrno(.CONNREFUSED, connectRaw(cli, mnt ++ "/s1"));
+    try utest.expectErrno(.CONNREFUSED, connectRaw(cli, "s1"));
 }
 
 test "unlink keeps the established connection but refuses new ones" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     defer _ = linux.close(srv);
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
-    try utest.expectSuccess(connectRaw(cli, mnt ++ "/s1"));
+    try utest.expectSuccess(connectRaw(cli, "s1"));
 
-    try utest.expectSuccess(linux.unlink(mnt ++ "/s1"));
+    try utest.expectSuccess(linux.unlink("s1"));
 
     const conn = try accept(srv);
     defer _ = linux.close(conn);
@@ -242,7 +244,7 @@ test "unlink keeps the established connection but refuses new ones" {
 
     const cli2 = try newSocket(false);
     defer _ = linux.close(cli2);
-    try utest.expectErrno(.NOENT, connectRaw(cli2, mnt ++ "/s1"));
+    try utest.expectErrno(.NOENT, connectRaw(cli2, "s1"));
 }
 
 test "listen on an unbound socket fails with EINVAL" {
@@ -258,42 +260,42 @@ test "accept on a socket that is not listening fails with EINVAL" {
 }
 
 test "non-blocking accept without a pending connection fails with EAGAIN" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, true);
+    const srv = try newListener("s1", 4, true);
     defer _ = linux.close(srv);
 
     try utest.expectErrno(.AGAIN, linux.accept(srv, null, null));
 }
 
 test "connect on a connected socket fails with EISCONN" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     defer _ = linux.close(srv);
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
 
-    try utest.expectSuccess(connectRaw(cli, mnt ++ "/s1"));
-    try utest.expectErrno(.ISCONN, connectRaw(cli, mnt ++ "/s1"));
+    try utest.expectSuccess(connectRaw(cli, "s1"));
+    try utest.expectErrno(.ISCONN, connectRaw(cli, "s1"));
 }
 
 test "connect on a listening socket fails with EINVAL" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     defer _ = linux.close(srv);
-    try utest.expectErrno(.INVAL, connectRaw(srv, mnt ++ "/s1"));
+    try utest.expectErrno(.INVAL, connectRaw(srv, "s1"));
 }
 
 test "getsockname and getpeername report the names of both ends" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const path = mnt ++ "/s1";
+    const path = "s1";
     const srv = try newListener(path, 4, false);
     defer _ = linux.close(srv);
     const cli = try newSocket(false);
@@ -309,10 +311,10 @@ test "getsockname and getpeername report the names of both ends" {
 }
 
 test "poll of a listening socket reports POLLIN only if a connection is pending" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     defer _ = linux.close(srv);
 
     var pfd = [_]linux.pollfd{.{
@@ -324,7 +326,7 @@ test "poll of a listening socket reports POLLIN only if a connection is pending"
 
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
-    try utest.expectSuccess(connectRaw(cli, mnt ++ "/s1"));
+    try utest.expectSuccess(connectRaw(cli, "s1"));
     try testing.expectEqual(1, linux.poll(&pfd, 1, 0));
     try testing.expectEqual(linux.POLL.IN, pfd[0].revents);
 
@@ -334,10 +336,10 @@ test "poll of a listening socket reports POLLIN only if a connection is pending"
 }
 
 test "non-blocking connect to a full backlog fails with EAGAIN until a connection is accepted" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 1, false);
+    const srv = try newListener("s1", 1, false);
     defer _ = linux.close(srv);
 
     var clients: [4]i32 = undefined;
@@ -353,7 +355,7 @@ test "non-blocking connect to a full backlog fails with EAGAIN until a connectio
     };
     for (&clients) |*slot| {
         const fd = try newSocket(true);
-        const ret = connectRaw(fd, mnt ++ "/s1");
+        const ret = connectRaw(fd, "s1");
         if (linux.errno(ret) == .AGAIN) {
             refused = fd;
             break;
@@ -368,17 +370,17 @@ test "non-blocking connect to a full backlog fails with EAGAIN until a connectio
     // Accepting a connection makes room for another connection.
     const conn = try accept(srv);
     defer _ = linux.close(conn);
-    try utest.expectSuccess(connectRaw(full, mnt ++ "/s1"));
+    try utest.expectSuccess(connectRaw(full, "s1"));
 }
 
 test "closing a listener resets the connections not accepted yet" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     const cli = try newSocket(false);
     defer _ = linux.close(cli);
-    try utest.expectSuccess(connectRaw(cli, mnt ++ "/s1"));
+    try utest.expectSuccess(connectRaw(cli, "s1"));
 
     _ = linux.close(srv);
 
@@ -391,10 +393,10 @@ test "closing a listener resets the connections not accepted yet" {
 }
 
 test "blocking accept is woken up by a connect" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     defer _ = linux.close(srv);
 
     const pid = linux.fork();
@@ -403,7 +405,7 @@ test "blocking accept is woken up by a connect" {
         const cli = newSocket(false) catch {
             linux.exit_group(1);
         };
-        if (linux.errno(connectRaw(cli, mnt ++ "/s1")) != .SUCCESS) {
+        if (linux.errno(connectRaw(cli, "s1")) != .SUCCESS) {
             linux.exit_group(1);
         }
         linux.exit_group(0);
@@ -415,10 +417,10 @@ test "blocking accept is woken up by a connect" {
 }
 
 test "blocking connect to a full backlog is woken up by an accept" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 1, false);
+    const srv = try newListener("s1", 1, false);
     defer _ = linux.close(srv);
 
     // Fill the backlog.
@@ -429,7 +431,7 @@ test "blocking connect to a full backlog is woken up by an accept" {
     };
     while (connected < clients.len) {
         const fd = try newSocket(true);
-        const ret = connectRaw(fd, mnt ++ "/s1");
+        const ret = connectRaw(fd, "s1");
         if (linux.errno(ret) == .AGAIN) {
             _ = linux.close(fd);
             break;
@@ -445,7 +447,7 @@ test "blocking connect to a full backlog is woken up by an accept" {
         const cli = newSocket(false) catch {
             linux.exit_group(1);
         };
-        if (linux.errno(connectRaw(cli, mnt ++ "/s1")) != .SUCCESS) {
+        if (linux.errno(connectRaw(cli, "s1")) != .SUCCESS) {
             linux.exit_group(1);
         }
         linux.exit_group(0);
@@ -472,14 +474,14 @@ test "SO_PEERCRED of a socketpair reports the creating process" {
 }
 
 test "SO_PEERCRED reports the listener to the client and the client to the server" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const srv = try newListener(mnt ++ "/s1", 4, false);
+    const srv = try newListener("s1", 4, false);
     defer _ = linux.close(srv);
 
     // Allow unprivileged child to connect.
-    try utest.expectSuccess(linux.chmod(mnt ++ "/s1", 0o777));
+    try utest.expectSuccess(linux.chmod("s1", 0o777));
     const listener_cred = getMyCred();
 
     // Connect from unprivileged child.
@@ -492,7 +494,7 @@ test "SO_PEERCRED reports the listener to the client and the client to the serve
         const cli = newSocket(false) catch {
             linux.exit(1);
         };
-        if (linux.errno(connectRaw(cli, mnt ++ "/s1")) != .SUCCESS) {
+        if (linux.errno(connectRaw(cli, "s1")) != .SUCCESS) {
             linux.exit(2);
         }
         const cred = getPeerCred(cli) catch {
@@ -538,6 +540,14 @@ const Ucred = extern struct {
     gid: u32,
 };
 
+/// Mount a fresh tmpfs and change CWD into it.
+fn setup() !Test {
+    var t = try Test.init(.tmpfs);
+    errdefer t.deinit();
+    try t.chdir();
+    return t;
+}
+
 /// Create an unconnected UNIX stream socket.
 fn newSocket(nonblocking: bool) !i32 {
     const flags: u32 = if (nonblocking) linux.SOCK.NONBLOCK else 0;
@@ -547,10 +557,10 @@ fn newSocket(nonblocking: bool) !i32 {
 }
 
 /// Bind the socket to the path, and return the raw result.
-fn bindRaw(fd: i32, comptime path: []const u8) usize {
+fn bindRaw(fd: i32, path: []const u8) usize {
     var addr: linux.sockaddr.un = .{ .path = @splat(0) };
     @memcpy(addr.path[0..path.len], path);
-    return linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sa_family_t) + path.len + 1);
+    return linux.bind(fd, @ptrCast(&addr), @intCast(@sizeOf(linux.sa_family_t) + path.len + 1));
 }
 
 /// Bind the socket to the path, and expect it to succeed.
@@ -645,5 +655,4 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
-const Tmpfs = utest.fs.Tmpfs;
-const mnt = Tmpfs.mnt;
+const Test = utest.fs.Test;

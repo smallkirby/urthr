@@ -1,8 +1,8 @@
 test "statfs on tmpfs reports its capacity and usage" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try Test.init(.tmpfs);
+    defer t.deinit();
 
-    const empty = try statfs(mnt);
+    const empty = try statfs(t.root);
     try testing.expectEqual(0x01021994, empty.f_type);
     try testing.expectEqual(4096, empty.f_bsize);
     try testing.expect(empty.f_blocks > 0);
@@ -11,7 +11,7 @@ test "statfs on tmpfs reports its capacity and usage" {
     try testing.expect(empty.f_namelen > 0);
 
     // Allocating pages consumes free blocks.
-    const fd = linux.open(mnt ++ "/f", .{
+    const fd = linux.open(try t.path("f"), .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     }, 0o644);
@@ -21,25 +21,25 @@ test "statfs on tmpfs reports its capacity and usage" {
     const data: [3 * 4096]u8 = @splat(1);
     try testing.expectEqual(data.len, linux.write(file, &data, data.len));
 
-    const used = try statfs(mnt);
+    const used = try statfs(t.root);
     try testing.expectEqual(empty.f_blocks, used.f_blocks);
     try testing.expectEqual(empty.f_bfree - 3, used.f_bfree);
 
     // Releasing them increases the number of free blocks.
     try utest.expectSuccess(linux.ftruncate(file, 0));
-    const freed = try statfs(mnt);
+    const freed = try statfs(t.root);
     try testing.expectEqual(empty.f_bfree, freed.f_bfree);
 }
 
 test "fstatfs returns the same result as statfs" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try Test.init(.tmpfs);
+    defer t.deinit();
 
-    const fd = linux.open(mnt, .{ .DIRECTORY = true }, 0);
+    const fd = linux.open(t.root, .{ .DIRECTORY = true }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
-    const by_statfs = try statfs(mnt);
+    const by_statfs = try statfs(t.root);
     const by_fstatfs = try fstatfs(@intCast(fd));
     try testing.expectEqual(by_statfs, by_fstatfs);
 }
@@ -118,9 +118,6 @@ test "fstatfs fails with EBADF for an invalid fd" {
 // Helpers
 // =============================================================
 
-const Tmpfs = utest.fs.Tmpfs;
-const mnt = Tmpfs.mnt;
-
 /// Linux compliant structure.
 const Statfs = extern struct {
     f_type: i64,
@@ -159,3 +156,4 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
+const Test = utest.fs.Test;

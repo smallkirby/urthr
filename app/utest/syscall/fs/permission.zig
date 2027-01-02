@@ -2,8 +2,8 @@
 // open: owner / group / other classes
 
 test "open: owner class takes precedence over group and other" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o077);
     try runAs(alice, struct {
@@ -15,8 +15,8 @@ test "open: owner class takes precedence over group and other" {
 }
 
 test "open: group class takes precedence over other" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, .{ .uid = bob.uid, .gid = alice.gid }, 0o007);
     try runAs(alice, struct {
@@ -27,8 +27,8 @@ test "open: group class takes precedence over other" {
 }
 
 test "open: group class grants access" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, .{ .uid = bob.uid, .gid = alice.gid }, 0o060);
     try runAs(alice, struct {
@@ -39,8 +39,8 @@ test "open: group class grants access" {
 }
 
 test "open: other class grants access" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, bob, 0o004);
     try runAs(alice, struct {
@@ -53,8 +53,8 @@ test "open: other class grants access" {
 }
 
 test "open: O_RDWR requires both read and write permission" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o400);
     try runAs(alice, struct {
@@ -67,8 +67,8 @@ test "open: O_RDWR requires both read and write permission" {
 }
 
 test "open: supplementary groups take effect" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, .{
         .uid = bob.uid,
@@ -96,8 +96,8 @@ test "open: supplementary groups take effect" {
 }
 
 test "open: effective IDs are used rather than the real ones" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o600);
     try makeFile(g, root, 0o600);
@@ -115,8 +115,8 @@ test "open: effective IDs are used rather than the real ones" {
 }
 
 test "open: super-user bypasses read and write permission" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, root, 0o000);
     try makeFile(g, alice, 0o000);
@@ -126,8 +126,8 @@ test "open: super-user bypasses read and write permission" {
 }
 
 test "open: permission is not checked again on operations through the fd" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o600);
     try runAs(alice, struct {
@@ -144,8 +144,8 @@ test "open: permission is not checked again on operations through the fd" {
 }
 
 test "open: O_TRUNC with write-only requires write permission" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o444);
     try writeFile(f, "abc");
@@ -162,8 +162,8 @@ test "open: O_TRUNC with write-only requires write permission" {
 // Path traversal
 
 test "lookup: search permission is required on the directory" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, bob, 0o700);
     try makeFile(d ++ "/f", alice, 0o666);
@@ -177,8 +177,8 @@ test "lookup: search permission is required on the directory" {
 }
 
 test "lookup: search permission is required on every directory in the path" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, bob, 0o755);
     try makeDir(d ++ "/e", bob, 0o700);
@@ -191,8 +191,8 @@ test "lookup: search permission is required on every directory in the path" {
 }
 
 test "lookup: search permission is enough to open a known name without read permission" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, bob, 0o711);
     try makeFile(d ++ "/f", bob, 0o644);
@@ -205,8 +205,8 @@ test "lookup: search permission is enough to open a known name without read perm
 }
 
 test "lookup: execute permission of the final file is not needed to open it" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o600);
     try runAs(alice, struct {
@@ -217,8 +217,8 @@ test "lookup: execute permission of the final file is not needed to open it" {
 }
 
 test "lookup: a non-directory component fails with ENOTDIR regardless of its mode" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, bob, 0o000);
     try expectOpen(f ++ "/x", rdonly, .NOTDIR);
@@ -230,8 +230,8 @@ test "lookup: a non-directory component fails with ENOTDIR regardless of its mod
 }
 
 test "chdir requires search permission on the directory" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, bob, 0o644);
     try makeDir(d ++ "/e", bob, 0o755);
@@ -247,28 +247,28 @@ test "chdir requires search permission on the directory" {
 // Creation
 
 test "create: write and search permission on the parent are required" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    try makeDir(mnt ++ "/a", bob, 0o755);
-    try makeDir(mnt ++ "/b", alice, 0o500);
-    try makeDir(mnt ++ "/c", alice, 0o600);
-    try makeDir(mnt ++ "/d", alice, 0o700);
+    try makeDir("a", bob, 0o755);
+    try makeDir("b", alice, 0o500);
+    try makeDir("c", alice, 0o600);
+    try makeDir("d", alice, 0o700);
 
     const create: linux.O = .{ .ACCMODE = .WRONLY, .CREAT = true };
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try expectOpen(mnt ++ "/a/n", create, .ACCES);
-            try expectOpen(mnt ++ "/b/n", create, .ACCES);
-            try expectOpen(mnt ++ "/c/n", create, .ACCES);
-            try expectOpen(mnt ++ "/d/n", create, .SUCCESS);
+            try expectOpen("a/n", create, .ACCES);
+            try expectOpen("b/n", create, .ACCES);
+            try expectOpen("c/n", create, .ACCES);
+            try expectOpen("d/n", create, .SUCCESS);
         }
     });
 }
 
 test "create: O_CREAT on an existing file does not require write permission on the parent" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o644);
     try runAs(alice, struct {
@@ -282,8 +282,8 @@ test "create: O_CREAT on an existing file does not require write permission on t
 }
 
 test "create: a new file can be opened for writing even if its mode forbids it" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, alice, 0o700);
     try runAs(alice, struct {
@@ -299,8 +299,8 @@ test "create: a new file can be opened for writing even if its mode forbids it" 
 }
 
 test "create: mkdir and symlink require write and search permission on the parent" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, bob, 0o755);
     try runAs(alice, struct {
@@ -312,8 +312,8 @@ test "create: mkdir and symlink require write and search permission on the paren
 }
 
 test "create: new file, directory, and symlink are owned by the effective IDs of the creator" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, alice, 0o700);
     try runAs(alice, struct {
@@ -335,60 +335,60 @@ test "create: new file, directory, and symlink are owned by the effective IDs of
 // Removal
 
 test "unlink: permission on the parent matters" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     // Parent is writable, but the file is not.
-    try makeDir(mnt ++ "/a", root, 0o777);
-    try makeFile(mnt ++ "/a/f", root, 0o000);
+    try makeDir("a", root, 0o777);
+    try makeFile("a/f", root, 0o000);
     // Parent is not writable, but the file is.
-    try makeDir(mnt ++ "/b", root, 0o755);
-    try makeFile(mnt ++ "/b/f", alice, 0o666);
+    try makeDir("b", root, 0o755);
+    try makeFile("b/f", alice, 0o666);
 
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try utest.expectErrno(.ACCES, linux.unlink(mnt ++ "/b/f"));
-            try utest.expectSuccess(linux.unlink(mnt ++ "/a/f"));
+            try utest.expectErrno(.ACCES, linux.unlink("b/f"));
+            try utest.expectSuccess(linux.unlink("a/f"));
         }
     });
 }
 
 test "rmdir: permission on the parent matters" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     // Parent is writable, but the file is not.
-    try makeDir(mnt ++ "/a", root, 0o777);
-    try makeDir(mnt ++ "/a/e", root, 0o000);
+    try makeDir("a", root, 0o777);
+    try makeDir("a/e", root, 0o000);
     // Parent is not writable, but the file is.
-    try makeDir(mnt ++ "/b", root, 0o755);
-    try makeDir(mnt ++ "/b/e", alice, 0o777);
+    try makeDir("b", root, 0o755);
+    try makeDir("b/e", alice, 0o777);
 
     try runAs(alice, struct {
         pub fn lambda() !void {
-            try utest.expectErrno(.ACCES, linux.rmdir(mnt ++ "/b/e"));
-            try utest.expectSuccess(linux.rmdir(mnt ++ "/a/e"));
+            try utest.expectErrno(.ACCES, linux.rmdir("b/e"));
+            try utest.expectSuccess(linux.rmdir("a/e"));
         }
     });
 }
 
 test "rename: write and search permission on both parents are required" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    try makeDir(mnt ++ "/ro", root, 0o755);
-    try makeDir(mnt ++ "/rw", root, 0o777);
-    try makeFile(mnt ++ "/ro/f", alice, 0o600);
-    try makeFile(mnt ++ "/rw/f", alice, 0o600);
+    try makeDir("ro", root, 0o755);
+    try makeDir("rw", root, 0o777);
+    try makeFile("ro/f", alice, 0o600);
+    try makeFile("rw/f", alice, 0o600);
 
     try runAs(alice, struct {
         pub fn lambda() !void {
             // The source parent is not writable.
-            try utest.expectErrno(.ACCES, linux.rename(mnt ++ "/ro/f", mnt ++ "/rw/g"));
+            try utest.expectErrno(.ACCES, linux.rename("ro/f", "rw/g"));
             // The destination parent is not writable.
-            try utest.expectErrno(.ACCES, linux.rename(mnt ++ "/rw/f", mnt ++ "/ro/g"));
+            try utest.expectErrno(.ACCES, linux.rename("rw/f", "ro/g"));
             // Both are writable.
-            try utest.expectSuccess(linux.rename(mnt ++ "/rw/f", mnt ++ "/rw/g"));
+            try utest.expectSuccess(linux.rename("rw/f", "rw/g"));
         }
     });
 }
@@ -397,8 +397,8 @@ test "rename: write and search permission on both parents are required" {
 // chmod / chown
 
 test "chmod: only the owner or the super-user can change the mode" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, bob, 0o666);
     try makeFile(g, alice, 0o600);
@@ -412,8 +412,8 @@ test "chmod: only the owner or the super-user can change the mode" {
 }
 
 test "chmod: owner can change the mode regardless of the current mode" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o000);
     try runAs(alice, struct {
@@ -424,8 +424,8 @@ test "chmod: owner can change the mode regardless of the current mode" {
 }
 
 test "chmod: group membership does not allow changing the mode" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, .{ .uid = bob.uid, .gid = alice.gid }, 0o777);
     try runAs(alice, struct {
@@ -436,8 +436,8 @@ test "chmod: group membership does not allow changing the mode" {
 }
 
 test "chown: only the super-user can change the owner user" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o644);
     try runAs(alice, struct {
@@ -451,8 +451,8 @@ test "chown: only the super-user can change the owner user" {
 }
 
 test "chown: non-owner cannot change the group" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, bob, 0o666);
     try runAs(alice, struct {
@@ -463,8 +463,8 @@ test "chown: non-owner cannot change the group" {
 }
 
 test "chown: owner can change the group only to one they belong to" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o644);
     try utest.runChild(struct {
@@ -485,11 +485,11 @@ test "chown: owner can change the group only to one they belong to" {
 // access / faccessat
 
 test "access: mode bits are checked against the real user" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, root, 0o644);
-    try makeFile(mnt ++ "/x", root, 0o755);
+    try makeFile("x", root, 0o755);
 
     try runAs(alice, struct {
         pub fn lambda() !void {
@@ -498,14 +498,14 @@ test "access: mode bits are checked against the real user" {
             try utest.expectErrno(.ACCES, linux.access(f, linux.W_OK));
             try utest.expectErrno(.ACCES, linux.access(f, linux.X_OK));
             try utest.expectErrno(.ACCES, linux.access(f, linux.R_OK | linux.W_OK));
-            try utest.expectSuccess(linux.access(mnt ++ "/x", linux.R_OK | linux.X_OK));
+            try utest.expectSuccess(linux.access("x", linux.R_OK | linux.X_OK));
         }
     });
 }
 
 test "access: real IDs are used rather than the effective IDs" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, root, 0o600);
     try utest.runChild(struct {
@@ -521,8 +521,8 @@ test "access: real IDs are used rather than the effective IDs" {
 }
 
 test "access: faccessat with a directory fd checks the permission too" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, root, 0o755);
     try makeFile(d ++ "/f", root, 0o644);
@@ -540,8 +540,8 @@ test "access: faccessat with a directory fd checks the permission too" {
 }
 
 test "access: search permission on the directories in the path is required" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeDir(d, bob, 0o700);
     try makeFile(d ++ "/f", alice, 0o666);
@@ -553,25 +553,25 @@ test "access: search permission on the directories in the path is required" {
 }
 
 test "access: super-user needs at least one execute bit for X_OK" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o666);
     try makeFile(g, alice, 0o001);
-    try makeFile(mnt ++ "/h", alice, 0o000);
+    try makeFile("h", alice, 0o000);
 
     try utest.expectErrno(.ACCES, linux.access(f, linux.X_OK));
     try utest.expectSuccess(linux.access(g, linux.X_OK));
-    try utest.expectSuccess(linux.access(mnt ++ "/h", linux.R_OK | linux.W_OK));
+    try utest.expectSuccess(linux.access("h", linux.R_OK | linux.W_OK));
 }
 
 test "access: W_OK on a read-only filesystem fails with EROFS" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, root, 0o666);
-    try utest.expectSuccess(linux.mount(null, mnt, null, linux.MS.REMOUNT | linux.MS.RDONLY, 0));
-    defer _ = linux.mount(null, mnt, null, linux.MS.REMOUNT, 0);
+    try utest.expectSuccess(linux.mount(null, t.root, null, linux.MS.REMOUNT | linux.MS.RDONLY, 0));
+    defer _ = linux.mount(null, t.root, null, linux.MS.REMOUNT, 0);
 
     try utest.expectSuccess(linux.access(f, linux.R_OK));
     try utest.expectErrno(.ROFS, linux.access(f, linux.W_OK));
@@ -581,8 +581,8 @@ test "access: W_OK on a read-only filesystem fails with EROFS" {
 // execve
 
 test "execve: a file without execute permission fails with EACCES" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o666);
     try makeDir(d, alice, 0o777);
@@ -603,8 +603,8 @@ test "execve: a file without execute permission fails with EACCES" {
 }
 
 test "execve: execute permission is checked before the file format" {
-    try setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     try makeFile(f, alice, 0o700);
     try makeFile(g, bob, 0o700);
@@ -623,9 +623,9 @@ test "execve: execute permission is checked before the file format" {
 // Helpers
 
 // Test file paths.
-const f = mnt ++ "/f";
-const g = mnt ++ "/g";
-const d = mnt ++ "/d";
+const f = "f";
+const g = "g";
+const d = "d";
 
 /// Users.
 const alice: Id = .{ .uid = 1000, .gid = 1000 };
@@ -643,13 +643,16 @@ const Id = struct {
     gid: u32,
 };
 
-/// Mount a fresh tmpfs whose root is owned by root with mode 0o755.
-fn setup() !void {
-    try Tmpfs.setup();
-    errdefer Tmpfs.deinit();
+/// Mount a fresh tmpfs whose root is owned by root with mode 0o755, and change CWD into it.
+fn setup() !Test {
+    var t = try Test.init(.tmpfs);
+    errdefer t.deinit();
+    try t.chdir();
 
-    try utest.expectSuccess(linux.chown(mnt, 0, 0));
-    try utest.expectSuccess(linux.chmod(mnt, 0o755));
+    try utest.expectSuccess(linux.chown(".", 0, 0));
+    try utest.expectSuccess(linux.chmod(".", 0o755));
+
+    return t;
 }
 
 /// Create an empty regular file with the given owner and mode.
@@ -725,5 +728,4 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
-const Tmpfs = utest.fs.Tmpfs;
-const mnt = Tmpfs.mnt;
+const Test = utest.fs.Test;

@@ -92,6 +92,7 @@ pub const Test = struct {
         if (self.fd) |fd| {
             _ = linux.close(fd);
         }
+        _ = linux.chdir("/");
 
         if (self.backing == .tmpfs) {
             utest.expectSuccess(linux.umount2(self.root, 0)) catch {
@@ -104,6 +105,11 @@ pub const Test = struct {
             std.process.exit(1);
         };
         self.arena.deinit();
+    }
+
+    /// Move the current directory into the scratch directory.
+    pub fn chdir(self: *Self) !void {
+        try utest.expectSuccess(linux.chdir(self.root));
     }
 
     /// Get the file descriptor of the scratch directory.
@@ -215,25 +221,6 @@ pub fn expectDirTimesUpdated(path: [*:0]const u8, before: linux.Statx) !void {
     try testing.expect(after.mtime.sec != before.mtime.sec);
     try testing.expect(!std.meta.eql(after.ctime, before.ctime));
 }
-
-/// Helper to mount a fresh tmpfs for a test.
-pub const Tmpfs = struct {
-    /// Mount point for the tmpfs.
-    pub const mnt = "/mytmpfs";
-
-    /// Mount a fresh tmpfs.
-    pub fn setup() !void {
-        try utest.expectSuccess(linux.mkdir(mnt, 0o755));
-        errdefer _ = linux.rmdir(mnt);
-        try utest.expectSuccess(linux.mount("tmpfs", mnt, "tmpfs", 0, 0));
-    }
-
-    /// Unmount the tmpfs and remove the mount point.
-    pub fn deinit() void {
-        _ = linux.umount2(mnt, 0);
-        _ = linux.rmdir(mnt);
-    }
-};
 
 // =============================================================
 // Imports

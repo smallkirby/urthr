@@ -1,8 +1,8 @@
 test "write, read, truncate on tmpfs" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const fd = try utest.fs.openfd(mnt ++ "/f", .{
+    const fd = try utest.fs.openfd("f", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -27,10 +27,10 @@ test "write, read, truncate on tmpfs" {
 }
 
 test "sparse write reads zeros in the hole" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const fd = try utest.fs.openfd(mnt ++ "/sparse", .{
+    const fd = try utest.fs.openfd("sparse", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -43,10 +43,10 @@ test "sparse write reads zeros in the hole" {
 }
 
 test "write beyond the capacity fails with ENOSPC" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const fd = try utest.fs.openfd(mnt ++ "/big", .{
+    const fd = try utest.fs.openfd("big", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -57,13 +57,13 @@ test "write beyond the capacity fails with ENOSPC" {
 }
 
 test "directory holds more than a handful of entries and survives removals" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     // Create plenty of files.
     var names: [200][32:0]u8 = undefined;
     for (&names, 0..) |*n, i| {
-        _ = try std.fmt.bufPrintSentinel(n, mnt ++ "/e{d}", .{i}, 0);
+        _ = try std.fmt.bufPrintSentinel(n, "e{d}", .{i}, 0);
         const fd = try utest.fs.openfd(n, .{
             .ACCMODE = .RDWR,
             .CREAT = true,
@@ -78,7 +78,7 @@ test "directory holds more than a handful of entries and survives removals" {
 
     // Check if the directory contains the expected number of entries.
     const io = utest.getInit().io;
-    const dir = try std.Io.Dir.openDirAbsolute(io, mnt, .{ .iterate = true });
+    const dir = try std.Io.Dir.openDirAbsolute(io, t.root, .{ .iterate = true });
     defer dir.close(io);
     var count: usize = 0;
     var it = dir.iterate();
@@ -87,10 +87,10 @@ test "directory holds more than a handful of entries and survives removals" {
 }
 
 test "unlinked file stays usable while open" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const fd = try utest.fs.openfd(mnt ++ "/u", .{
+    const fd = try utest.fs.openfd("u", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -98,10 +98,10 @@ test "unlinked file stays usable while open" {
     try testing.expectEqual(5, linux.write(fd, "hello", 5));
 
     // Unlinked file cannot be opened.
-    try utest.expectSuccess(linux.unlink(mnt ++ "/u"));
+    try utest.expectSuccess(linux.unlink("u"));
     try utest.expectErrno(
         .NOENT,
-        linux.open(mnt ++ "/u", .{}, 0),
+        linux.open("u", .{}, 0),
     );
 
     // But can be accessed through the open file descriptor.
@@ -111,12 +111,12 @@ test "unlinked file stays usable while open" {
 }
 
 test "rename replaces an existing file and moves across directories" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
     // Create /tmpfs/a.
-    try utest.expectSuccess(linux.mkdir(mnt ++ "/d", 0o755));
-    const a = try utest.fs.openfd(mnt ++ "/a", .{
+    try utest.expectSuccess(linux.mkdir("d", 0o755));
+    const a = try utest.fs.openfd("a", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -124,18 +124,18 @@ test "rename replaces an existing file and moves across directories" {
     _ = linux.close(a);
 
     // Create /tmpfs/d/b.
-    const b = try utest.fs.openfd(mnt ++ "/d/b", .{ .ACCMODE = .RDWR, .CREAT = true });
+    const b = try utest.fs.openfd("d/b", .{ .ACCMODE = .RDWR, .CREAT = true });
     _ = linux.close(b);
 
     // Rename /tmpfs/a to /tmpfs/d/b, replacing the existing file.
-    try utest.expectSuccess(linux.rename(mnt ++ "/a", mnt ++ "/d/b"));
+    try utest.expectSuccess(linux.rename("a", "d/b"));
     try utest.expectErrno(
         .NOENT,
-        linux.open(mnt ++ "/a", .{}, 0),
+        linux.open("a", .{}, 0),
     );
 
     // /tmpfs/d/b now holds the contents of the original /tmpfs/a.
-    const fd = try utest.fs.openfd(mnt ++ "/d/b", .{});
+    const fd = try utest.fs.openfd("d/b", .{});
     defer _ = linux.close(fd);
     var c: [1]u8 = undefined;
     try testing.expectEqual(1, linux.read(fd, &c, 1));
@@ -144,26 +144,26 @@ test "rename replaces an existing file and moves across directories" {
     // A directory cannot be moved into itself.
     try utest.expectErrno(
         .INVAL,
-        linux.rename(mnt ++ "/d", mnt ++ "/d/sub"),
+        linux.rename("d", "d/sub"),
     );
 }
 
 test "rmdir on tmpfs" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.mkdir(mnt ++ "/d", 0o755));
-    try utest.expectSuccess(linux.mkdir(mnt ++ "/d/s", 0o755));
-    try utest.expectErrno(.NOTEMPTY, linux.rmdir(mnt ++ "/d"));
-    try utest.expectSuccess(linux.rmdir(mnt ++ "/d/s"));
-    try utest.expectSuccess(linux.rmdir(mnt ++ "/d"));
+    try utest.expectSuccess(linux.mkdir("d", 0o755));
+    try utest.expectSuccess(linux.mkdir("d/s", 0o755));
+    try utest.expectErrno(.NOTEMPTY, linux.rmdir("d"));
+    try utest.expectSuccess(linux.rmdir("d/s"));
+    try utest.expectSuccess(linux.rmdir("d"));
 }
 
 test "chmod and utimensat on tmpfs" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    const fd = try utest.fs.openfd(mnt ++ "/m", .{
+    const fd = try utest.fs.openfd("m", .{
         .ACCMODE = .RDWR,
         .CREAT = true,
     });
@@ -178,8 +178,13 @@ test "chmod and utimensat on tmpfs" {
 // Helpers
 // =============================================================
 
-const Tmpfs = utest.fs.Tmpfs;
-const mnt = Tmpfs.mnt;
+/// Mount a fresh tmpfs and change CWD into it.
+fn setup() !Test {
+    var t = try Test.init(.tmpfs);
+    errdefer t.deinit();
+    try t.chdir();
+    return t;
+}
 
 // =============================================================
 // Imports
@@ -189,3 +194,4 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
+const Test = utest.fs.Test;

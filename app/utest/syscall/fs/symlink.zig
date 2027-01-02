@@ -145,58 +145,70 @@ test "readlinkat with a regular-file fd as dirfd fails with ENOTDIR" {
 // open through a dangling symlink
 
 test "open with O_CREAT creates the target of a dangling symlink" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.mkdir(mnt ++ "/d", 0o755));
-    try utest.expectSuccess(linux.symlink("t", mnt ++ "/d/l"));
+    try utest.expectSuccess(linux.mkdir("d", 0o755));
+    try utest.expectSuccess(linux.symlink("t", "d/l"));
 
-    const fd = try utest.fs.openfd(mnt ++ "/d/l", .{ .ACCMODE = .WRONLY, .CREAT = true });
+    const fd = try utest.fs.openfd("d/l", .{ .ACCMODE = .WRONLY, .CREAT = true });
     defer _ = linux.close(fd);
     try testing.expectEqual(1, linux.write(fd, "x", 1));
 
-    const stx = try utest.fs.statx(mnt ++ "/d/t", linux.AT.SYMLINK_NOFOLLOW);
+    const stx = try utest.fs.statx("d/t", linux.AT.SYMLINK_NOFOLLOW);
     try testing.expect(linux.S.ISREG(stx.mode));
     try testing.expectEqual(1, stx.size);
 }
 
 test "open with O_CREAT follows a chain of symlinks to a missing file" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.symlink(mnt ++ "/t", mnt ++ "/l1"));
-    try utest.expectSuccess(linux.symlink("l1", mnt ++ "/l2"));
+    try utest.expectSuccess(linux.symlink(try t.path("t"), "l1"));
+    try utest.expectSuccess(linux.symlink("l1", "l2"));
 
-    const fd = try utest.fs.openfd(mnt ++ "/l2", .{ .ACCMODE = .WRONLY, .CREAT = true });
+    const fd = try utest.fs.openfd("l2", .{ .ACCMODE = .WRONLY, .CREAT = true });
     _ = linux.close(fd);
 
-    const stx = try utest.fs.statx(mnt ++ "/t", linux.AT.SYMLINK_NOFOLLOW);
+    const stx = try utest.fs.statx("t", linux.AT.SYMLINK_NOFOLLOW);
     try testing.expect(linux.S.ISREG(stx.mode));
 }
 
 test "open with O_CREAT and O_EXCL on a dangling symlink fails with EEXIST" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.symlink("t", mnt ++ "/l"));
+    try utest.expectSuccess(linux.symlink("t", "l"));
     try utest.expectErrno(.EXIST, linux.open(
-        mnt ++ "/l",
+        "l",
         .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true },
         0o644,
     ));
-    try utest.expectErrno(.NOENT, linux.access(mnt ++ "/t", linux.F_OK));
+    try utest.expectErrno(.NOENT, linux.access("t", linux.F_OK));
 }
 
 test "open with O_CREAT fails with ENOENT when the target directory is missing" {
-    try Tmpfs.setup();
-    defer Tmpfs.deinit();
+    var t = try setup();
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.symlink("nodir/t", mnt ++ "/l"));
+    try utest.expectSuccess(linux.symlink("nodir/t", "l"));
     try utest.expectErrno(.NOENT, linux.open(
-        mnt ++ "/l",
+        "l",
         .{ .ACCMODE = .WRONLY, .CREAT = true },
         0o644,
     ));
+}
+
+// =============================================================
+// Helpers
+// =============================================================
+
+/// Mount a fresh tmpfs and change CWD into it.
+fn setup() !Test {
+    var t = try Test.init(.tmpfs);
+    errdefer t.deinit();
+    try t.chdir();
+    return t;
 }
 
 // =============================================================
@@ -208,5 +220,3 @@ const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
 const Test = utest.fs.Test;
-const Tmpfs = utest.fs.Tmpfs;
-const mnt = Tmpfs.mnt;
