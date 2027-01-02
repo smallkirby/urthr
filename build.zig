@@ -464,12 +464,14 @@ pub fn build(b: *std.Build) !void {
     // Preprocess linker scripts.
     const urthr_ld, const pp_urthr = preprocess(
         b,
+        kernel_target.result.cpu.arch,
         b.path("urthr/urthr.lds.ld"),
         "urthr.ld",
         &.{const_header},
     );
     const wyrd_ld, const pp_wyrd = preprocess(
         b,
+        kernel_target.result.cpu.arch,
         b.path("wyrd/wyrd.lds.ld"),
         "wyrd.ld",
         &.{const_header},
@@ -1179,10 +1181,24 @@ const InstallUtil = struct {
     }
 };
 
+/// Create a run step of C preprocessor for assembly and linker script files.
+fn cpp(b: *std.Build, arch: std.Target.Cpu.Arch) *std.Build.Step.Run {
+    return b.addSystemCommand(&.{
+        b.graph.zig_exe,
+        "cc",
+        "-target",
+        b.fmt("{t}-freestanding", .{arch}),
+        "-E",
+        "-P",
+        "-x",
+        "assembler-with-cpp",
+        "-Wno-unused-command-line-argument",
+    });
+}
+
 /// Create a new preprocess "Run" and return its artifact.
-fn preprocess(b: *std.Build, input: LazyPath, output: []const u8, deps: []const LazyPath) struct { LazyPath, *InstallFile } {
-    const run = b.addSystemCommand(&.{"cpp"});
-    run.addArg("-P");
+fn preprocess(b: *std.Build, arch: std.Target.Cpu.Arch, input: LazyPath, output: []const u8, deps: []const LazyPath) struct { LazyPath, *InstallFile } {
+    const run = cpp(b, arch);
     run.addPrefixedDirectoryArg("-I", b.graph.path(.install_include, ""));
     for (deps) |dep| {
         run.addPrefixedDirectoryArg("-I", dep.dirname());
@@ -1200,8 +1216,7 @@ fn preprocess(b: *std.Build, input: LazyPath, output: []const u8, deps: []const 
 fn addAsmPreProcessed(iu: *InstallUtil, module: *std.Build.Module, inputs: []const LazyPath, deps: []const LazyPath) void {
     const b = iu.b;
     for (inputs) |input| {
-        const run = b.addSystemCommand(&.{"cpp"});
-        run.addArg("-P");
+        const run = cpp(b, module.resolved_target.?.result.cpu.arch);
         run.addPrefixedDirectoryArg("-I", b.graph.path(.install_include, ""));
         for (deps) |dep| {
             run.addPrefixedDirectoryArg("-I", dep.dirname());
