@@ -26,14 +26,16 @@ test "try to open a non-existent file" {
 
     try testing.expectError(error.FileNotFound, std.Io.Dir.openFileAbsolute(
         init.io,
-        Test.base_dir ++ "/no-such-file",
+        "/no-such-file",
         .{},
     ));
 }
 
 test "creating a file after a failed lookup of the same name succeeds" {
+    var t = try Test.init(.root);
+    defer t.deinit();
     const init = utest.getInit();
-    const path = Test.base_dir ++ "negopen";
+    const path = try t.path("negopen");
 
     try utest.expectErrno(.NOENT, linux.open(path, .{}, 0));
     try utest.expectErrno(.NOENT, linux.open(path, .{}, 0));
@@ -63,52 +65,30 @@ test "syscall: openat with a null pathname fails with EFAULT" {
 test "syscall: openat" {
     const init = utest.getInit();
 
-    const boot = try std.Io.Dir.openDirAbsolute(
-        init.io,
-        Test.base_dir,
-        .{},
-    );
+    const boot = try std.Io.Dir.openDirAbsolute(init.io, "/", .{});
     defer boot.close(init.io);
 
-    const ret = linux.openat(
-        boot.handle,
-        "bin",
-        .{},
-        0,
-    );
+    const ret = linux.openat(boot.handle, "bin", .{}, 0);
     try utest.expectSuccess(ret);
     defer _ = linux.close(@intCast(ret));
 }
 
 test "openat resolves relative to a directory fd" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    {
-        const file = try t.createFile();
-        defer file.close(utest.getInit().io);
-        try file.writeStreamingAll(init.io, content);
-    }
+    _ = try t.createFile("file", content);
 
-    {
-        defer t.deleteFile();
+    const dir: std.Io.Dir = .{ .handle = try t.rootfd() };
+    const file = try dir.openFile(init.io, "file", .{});
+    defer file.close(init.io);
 
-        const dir = try std.Io.Dir.openDirAbsolute(
-            init.io,
-            Test.base_dir,
-            .{},
-        );
-        defer dir.close(init.io);
-
-        const file = try dir.openFile(init.io, Test.file_name, .{});
-        defer file.close(init.io);
-
-        var buf: [content.len]u8 = undefined;
-        var reader = file.reader(init.io, &.{});
-        try reader.interface.readSliceAll(&buf);
-        try testing.expectEqualSlices(u8, content, &buf);
-    }
+    var buf: [content.len]u8 = undefined;
+    var reader = file.reader(init.io, &.{});
+    try reader.interface.readSliceAll(&buf);
+    try testing.expectEqualSlices(u8, content, &buf);
 }
 
 test "openat with an unopened dirfd fails with EBADF" {
@@ -137,33 +117,24 @@ test "openat with O_DIRECTORY on a regular file fails with ENOTDIR" {
 
 test "opening a directory with write access fails with EISDIR" {
     {
-        const ret = linux.openat(
-            linux.AT.FDCWD,
-            Test.base_dir,
-            .{ .ACCMODE = .WRONLY },
-            0,
-        );
+        const ret = linux.openat(linux.AT.FDCWD, "/", .{
+            .ACCMODE = .WRONLY,
+        }, 0);
         try utest.expectErrno(.ISDIR, ret);
     }
 
     {
-        const ret = linux.openat(
-            linux.AT.FDCWD,
-            Test.base_dir,
-            .{ .ACCMODE = .RDWR },
-            0,
-        );
+        const ret = linux.openat(linux.AT.FDCWD, "/", .{
+            .ACCMODE = .RDWR,
+        }, 0);
         try utest.expectErrno(.ISDIR, ret);
     }
 }
 
 test "openat with O_DIRECTORY on a directory succeeds" {
-    const ret = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir,
-        .{ .DIRECTORY = true },
-        0,
-    );
+    const ret = linux.openat(linux.AT.FDCWD, "/", .{
+        .DIRECTORY = true,
+    }, 0);
     try utest.expectSuccess(ret);
     defer _ = linux.close(@intCast(ret));
 }
@@ -174,16 +145,14 @@ test "openat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
 }
 
 test "openat with a regular file as a non-final path component fails with ENOTDIR" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const file = try t.createFile();
-    defer t.deleteFile();
-    file.close(init.io);
+    _ = try t.createFile("file", "");
 
     const ret = linux.openat(
         linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name ++ "/subpath",
+        try t.path("file/subpath"),
         .{},
         0,
     );
@@ -191,9 +160,12 @@ test "openat with a regular file as a non-final path component fails with ENOTDI
 }
 
 test "openat to create long filename" {
+    var t = try Test.init(.root);
+    defer t.deinit();
+
     const init = utest.getInit();
     const name = "index.html";
-    const path = Test.base_dir ++ name;
+    const path = try t.path(name);
 
     // Create a file with a long name.
     const content = "<html></html>";
@@ -217,7 +189,7 @@ test "openat to create long filename" {
     // Check if FAT SFN is not exposed.
     const dir = try std.Io.Dir.openDirAbsolute(
         init.io,
-        Test.base_dir,
+        t.root,
         .{ .iterate = true },
     );
     defer dir.close(init.io);
@@ -231,8 +203,11 @@ test "openat to create long filename" {
 }
 
 test "unlinking a file with a long name and re-creating it" {
+    var t = try Test.init(.root);
+    defer t.deinit();
+
     const init = utest.getInit();
-    const path = Test.base_dir ++ "index.html";
+    const path = try t.path("index.html");
 
     // Create and delete a file with a long name.
     {
@@ -250,6 +225,8 @@ test "unlinking a file with a long name and re-creating it" {
 }
 
 test "openat to create UTF-16 filenames" {
+    var t = try Test.init(.root);
+    defer t.deinit();
     const init = utest.getInit();
 
     const names = [_][]const u8{
@@ -263,8 +240,7 @@ test "openat to create UTF-16 filenames" {
     };
 
     for (names) |name| {
-        var path_buf: [64]u8 = undefined;
-        const path = try std.fmt.bufPrint(&path_buf, "{s}{s}", .{ Test.base_dir, name });
+        const path = try t.path(name);
 
         const content = "hello";
         {
@@ -272,7 +248,6 @@ test "openat to create UTF-16 filenames" {
             defer file.close(init.io);
             try file.writeStreamingAll(init.io, content);
         }
-        defer std.Io.Dir.deleteFileAbsolute(init.io, path) catch unreachable;
 
         // Can open and read the file.
         const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{});
@@ -286,7 +261,7 @@ test "openat to create UTF-16 filenames" {
         // Exposed name is correct.
         const dir = try std.Io.Dir.openDirAbsolute(
             init.io,
-            Test.base_dir,
+            t.root,
             .{ .iterate = true },
         );
         defer dir.close(init.io);
@@ -301,22 +276,14 @@ test "openat to create UTF-16 filenames" {
 }
 
 test "O_APPEND write always appends to the end of the file" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "0123456789");
 
-    {
-        const file = try t.createFile();
-        defer file.close(init.io);
-        try file.writeStreamingAll(init.io, "0123456789");
-    }
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .WRONLY, .APPEND = true },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .WRONLY,
+        .APPEND = true,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -330,7 +297,7 @@ test "O_APPEND write always appends to the end of the file" {
         linux.write(@intCast(fd), appended, appended.len),
     );
 
-    const read_fd = linux.openat(linux.AT.FDCWD, Test.base_dir ++ "/" ++ Test.file_name, .{}, 0);
+    const read_fd = linux.openat(linux.AT.FDCWD, path, .{}, 0);
     try utest.expectSuccess(read_fd);
     defer _ = linux.close(@intCast(read_fd));
 
@@ -372,19 +339,14 @@ test "openat with O_NONBLOCK is reflected in F_GETFL" {
 }
 
 test "openat with O_CREAT and O_EXCL on an existing file fails with EEXIST" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const file = try t.createFile();
-    defer t.deleteFile();
-    file.close(init.io);
-
-    const ret = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .CREAT = true, .EXCL = true },
-        0,
-    );
+    const ret = linux.openat(linux.AT.FDCWD, path, .{
+        .CREAT = true,
+        .EXCL = true,
+    }, 0);
     try utest.expectErrno(.EXIST, ret);
 }
 

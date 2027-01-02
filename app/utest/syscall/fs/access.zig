@@ -9,7 +9,7 @@ test "access checks R_OK/W_OK/X_OK" {
 }
 
 test "access on a non-existent file fails with ENOENT" {
-    const ret = linux.access(Test.base_dir ++ "/no-such-file", linux.F_OK);
+    const ret = linux.access("/no-such-file", linux.F_OK);
     try utest.expectErrno(.NOENT, ret);
 }
 

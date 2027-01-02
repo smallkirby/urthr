@@ -30,19 +30,13 @@ test "with a negative fd fails with EBADF" {
 }
 
 test "from a write-only-opened file fails with EBADF" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .WRONLY },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .WRONLY,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -53,21 +47,13 @@ test "from a write-only-opened file fails with EBADF" {
 }
 
 test "at a nonzero offset reads without moving the file offset" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, content);
-    wfile.close(init.io);
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
 
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{},
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{}, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 

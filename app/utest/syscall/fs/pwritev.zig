@@ -1,17 +1,11 @@
 test "syscall: pwritev at offset 0" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -47,19 +41,13 @@ test "with a negative fd fails with EBADF" {
 }
 
 test "to a read-only-opened file fails with EBADF" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDONLY },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDONLY,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -70,21 +58,15 @@ test "to a read-only-opened file fails with EBADF" {
 }
 
 test "at a nonzero offset writes without moving the file offset" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, content);
-    wfile.close(init.io);
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
 
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -107,19 +89,13 @@ test "at a nonzero offset writes without moving the file offset" {
 test "beyond the maximum FAT32 file size fails with EINVAL" {
     try utest.skipUnlessFat32("/");
 
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 

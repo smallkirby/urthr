@@ -39,48 +39,120 @@ comptime {
     _ = @import("fs/writev.zig");
 }
 
+/// Scratch directory of a test.
 pub const Test = struct {
     const Self = @This();
 
-    /// Base directory name.
-    pub const base_dir = "/";
-    /// Name of the test file.
-    pub const file_name = "test.txt";
+    /// Owns the paths returned by this instance.
+    arena: std.heap.ArenaAllocator,
+    /// Absolute path of the scratch directory.
+    root: [:0]const u8,
 
-    pub fn init() Self {
-        return .{};
-    }
+    /// Filesystem the scratch directory is on.
+    backing: Backing,
+    /// File descriptor of the scratch directory.
+    /// Opened on the first use and null if not yet opened.
+    fd: ?i32 = null,
 
-    pub fn createFile(_: *const Self) !std.Io.File {
-        const ini = utest.getInit();
+    /// Filesystem the scratch directory is placed.
+    pub const Backing = enum {
+        /// The root filesystem.
+        root,
+        /// A tmpfs mounted on the directory.
+        tmpfs,
+    };
 
-        const dir = try std.Io.Dir.openDirAbsolute(
-            ini.io,
-            base_dir,
-            .{},
+    /// Create an empty scratch directory.
+    pub fn init(backing: Backing) !Self {
+        var arena = std.heap.ArenaAllocator.init(utest.getInit().gpa);
+        errdefer arena.deinit();
+
+        const root = try std.mem.printSentinel(
+            try arena.allocator().alloc(u8, 16),
+            "/t{d}",
+            .{linux.getpid()},
+            0,
         );
-        defer dir.close(ini.io);
+        try utest.expectSuccess(linux.mkdir(root, 0o755));
+        errdefer _ = linux.rmdir(root);
 
-        return try dir.createFile(ini.io, file_name, .{});
+        if (backing == .tmpfs) {
+            try utest.expectSuccess(linux.mount("tmpfs", root, "tmpfs", 0, 0));
+        }
+
+        return .{
+            .arena = arena,
+            .root = root,
+            .backing = backing,
+        };
     }
 
-    pub fn deleteFile(_: *const Self) void {
-        const ini = utest.getInit();
+    /// Remove the scratch directory and all files under it.
+    pub fn deinit(self: *Self) void {
+        if (self.fd) |fd| {
+            _ = linux.close(fd);
+        }
 
-        const dir = std.Io.Dir.openDirAbsolute(
-            ini.io,
-            base_dir,
-            .{},
-        ) catch |err| {
-            std.log.err("Failed to open base directory: {t}", .{err});
+        if (self.backing == .tmpfs) {
+            utest.expectSuccess(linux.umount2(self.root, 0)) catch {
+                std.log.err("Failed to unmount {s}", .{self.root});
+                std.process.exit(1);
+            };
+        }
+        std.Io.Dir.cwd().deleteTree(utest.getInit().io, self.root) catch |err| {
+            std.log.err("Failed to delete {s}: {t}", .{ self.root, err });
             std.process.exit(1);
         };
-        defer dir.close(ini.io);
+        self.arena.deinit();
+    }
 
-        dir.deleteFile(ini.io, file_name) catch |err| {
-            std.log.err("Failed to delete test file: {t}", .{err});
-            std.process.exit(1);
-        };
+    /// Get the file descriptor of the scratch directory.
+    pub fn rootfd(self: *Self) !i32 {
+        if (self.fd) |fd| {
+            return fd;
+        }
+
+        const fd = try openfd(self.root, .{
+            .DIRECTORY = true,
+            .CLOEXEC = true,
+        });
+        self.fd = fd;
+
+        return fd;
+    }
+
+    /// Open `name` in the scratch directory and return its file descriptor.
+    ///
+    /// Caller owns the file descriptor.
+    pub fn open(self: *Self, name: []const u8, flags: linux.O) !i32 {
+        return openfd(try self.path(name), flags);
+    }
+
+    /// Get the absolute path of `name` in the scratch directory.
+    pub fn path(self: *Self, name: []const u8) ![:0]const u8 {
+        return std.fs.path.joinZ(self.arena.allocator(), &.{ self.root, name });
+    }
+
+    /// Create a file with the given content and return its absolute path.
+    pub fn createFile(self: *Self, name: []const u8, content: []const u8) ![:0]const u8 {
+        const io = utest.getInit().io;
+        const file_path = try self.path(name);
+
+        const file = try std.Io.Dir.createFileAbsolute(io, file_path, .{
+            .exclusive = true,
+        });
+        defer file.close(io);
+        try file.writeStreamingAll(io, content);
+
+        return file_path;
+    }
+
+    /// Create a directory and return its absolute path.
+    pub fn createDir(self: *Self, name: []const u8) ![:0]const u8 {
+        const dir_path = try self.path(name);
+        try utest.expectSuccess(linux.mkdir(dir_path, 0o755));
+
+        return dir_path;
     }
 };
 

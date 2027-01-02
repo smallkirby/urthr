@@ -12,8 +12,9 @@ test "with a negative fd fails with EBADF" {
 }
 
 test "with a closed fd fails with EBADF" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     try utest.expectSuccess(linux.close(fd));
@@ -23,8 +24,9 @@ test "with a closed fd fails with EBADF" {
 }
 
 test "invalid combination of operations fails with EINVAL" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const ops = [_]i32{
         0,
@@ -48,8 +50,9 @@ test "invalid combination of operations fails with EINVAL" {
 // Basic operations
 
 test "basic locking on an unlocked file succeeds and returns 0" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -70,8 +73,9 @@ test "basic locking on an unlocked file succeeds and returns 0" {
 }
 
 test "LOCK_UN releases a held lock and returns 0" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -83,8 +87,9 @@ test "LOCK_UN releases a held lock and returns 0" {
 }
 
 test "LOCK_UN without holding a lock succeeds" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -99,8 +104,9 @@ test "LOCK_UN without holding a lock succeeds" {
 }
 
 test "LOCK_UN twice succeeds" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -111,8 +117,9 @@ test "LOCK_UN twice succeeds" {
 }
 
 test "LOCK_SH or LOCK_EX twice on the same fd succeeds" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -122,8 +129,9 @@ test "LOCK_SH or LOCK_EX twice on the same fd succeeds" {
 }
 
 test "LOCK_EX twice on the same fd succeeds" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -133,8 +141,9 @@ test "LOCK_EX twice on the same fd succeeds" {
 }
 
 test "LOCK_EX can be placed on a read-only fd" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDONLY });
     defer closeFd(fd);
@@ -143,8 +152,9 @@ test "LOCK_EX can be placed on a read-only fd" {
 }
 
 test "LOCK_SH can be placed on a write-only fd" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .WRONLY });
     defer closeFd(fd);
@@ -170,8 +180,9 @@ test "can lock a directory" {
 // Conflicts between open file descriptions
 
 test "conflicts with another lock of the same file" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -191,8 +202,9 @@ test "conflicts with another lock of the same file" {
 }
 
 test "multiple LOCK_SH can be held via different opens of the same file" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -207,8 +219,9 @@ test "multiple LOCK_SH can be held via different opens of the same file" {
 }
 
 test "lock can be acquired after the conflicting lock is released by LOCK_UN" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -222,8 +235,9 @@ test "lock can be acquired after the conflicting lock is released by LOCK_UN" {
 }
 
 test "LOCK_UN via another open of the same file does not release the lock" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -238,8 +252,9 @@ test "LOCK_UN via another open of the same file does not release the lock" {
 }
 
 test "closing the fd releases the lock" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     var fd1 = try openFile(.{ .ACCMODE = .RDWR });
     const fd2 = try openFile(.{ .ACCMODE = .RDWR });
@@ -261,8 +276,9 @@ test "closing the fd releases the lock" {
 }
 
 test "closing an unrelated fd of the same file does not release the lock" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -279,8 +295,9 @@ test "closing an unrelated fd of the same file does not release the lock" {
 // Lock conversion
 
 test "LOCK_EX can be downgraded to LOCK_SH" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -293,8 +310,9 @@ test "LOCK_EX can be downgraded to LOCK_SH" {
 }
 
 test "upgrading succeeds after the other LOCK_SH holder releases" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -312,8 +330,9 @@ test "upgrading succeeds after the other LOCK_SH holder releases" {
 // Duplicated file descriptors
 
 test "fd created by dup shares the lock" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -329,8 +348,9 @@ test "fd created by dup shares the lock" {
 }
 
 test "LOCK_UN via a dup'ed fd releases the lock placed via the original fd" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd1 = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd1);
@@ -352,8 +372,9 @@ test "LOCK_UN via a dup'ed fd releases the lock placed via the original fd" {
 var shared_fd: i32 = undefined;
 
 test "LOCK_EX held by the parent conflicts with the child's" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     shared_fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(shared_fd);
@@ -371,8 +392,9 @@ test "LOCK_EX held by the parent conflicts with the child's" {
 }
 
 test "LOCK_SH held by the parent can be locked again with the child's LOCK_SH" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     shared_fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(shared_fd);
@@ -390,8 +412,9 @@ test "LOCK_SH held by the parent can be locked again with the child's LOCK_SH" {
 }
 
 test "a child with the same fd shares the parent's lock" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     shared_fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(shared_fd);
@@ -407,8 +430,9 @@ test "a child with the same fd shares the parent's lock" {
 }
 
 test "LOCK_UN by a child via the same fd releases the parent's lock" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     shared_fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(shared_fd);
@@ -426,8 +450,9 @@ test "LOCK_UN by a child via the same fd releases the parent's lock" {
 }
 
 test "a lock placed by a child via the same fd persists after the child exits" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     shared_fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(shared_fd);
@@ -447,8 +472,9 @@ test "a lock placed by a child via the same fd persists after the child exits" {
 }
 
 test "the child's exit does not release the lock held via the inherited fd" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     shared_fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(shared_fd);
@@ -466,8 +492,9 @@ test "the child's exit does not release the lock held via the inherited fd" {
 }
 
 test "a lock held via the child's own open is released when the child exits" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     try utest.runChild(struct {
         pub fn lambda() !void {
@@ -500,8 +527,9 @@ test "blocking LOCK_SH waits until a conflicting LOCK_EX is released" {
 // Interruption
 
 test "blocking flock fails with EINTR when signaled" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     shared_fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(shared_fd);
@@ -522,8 +550,9 @@ test "blocking flock fails with EINTR when signaled" {
 }
 
 test "blocking flock is restarted with SA_RESTART" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     shared_fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(shared_fd);
@@ -554,8 +583,9 @@ test "blocking flock is restarted with SA_RESTART" {
 }
 
 test "process blocked in flock can be terminated by SIGKILL" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -570,8 +600,9 @@ test "process blocked in flock can be terminated by SIGKILL" {
 }
 
 test "process waiting for another flock on the same open file can be terminated" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const holder = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(holder);
@@ -594,8 +625,9 @@ test "process waiting for another flock on the same open file can be terminated"
 }
 
 test "interrupted LOCK_EX lets a waiting LOCK_SH proceed" {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -627,21 +659,9 @@ const LOCK_NB = 4;
 const LOCK_UN = 8;
 
 /// Path of the file used for locking.
-const path = "/flock.txt";
-
-fn createFile() !void {
-    const fd = linux.openat(linux.AT.FDCWD, path, .{
-        .ACCMODE = .WRONLY,
-        .CREAT = true,
-        .TRUNC = true,
-    }, 0o644);
-    try utest.expectSuccess(fd);
-    closeFd(@intCast(fd));
-}
-
-fn deleteFile() void {
-    _ = linux.unlinkat(linux.AT.FDCWD, path, 0);
-}
+///
+/// Set by each test before use, and inherited by its children.
+var path: [:0]const u8 = undefined;
 
 fn openFile(flags: linux.O) !i32 {
     const fd = linux.openat(linux.AT.FDCWD, path, flags, 0);
@@ -664,8 +684,9 @@ fn expectFlockBlock(fd: i32, op: i32) !void {
 }
 
 fn expectBlockedUntilRelease(op_held: i32, op_request: i32) !void {
-    try createFile();
-    defer deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    path = try t.createFile("flock", "");
 
     const fd = try openFile(.{ .ACCMODE = .RDWR });
     defer closeFd(fd);
@@ -777,3 +798,4 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
+const Test = utest.fs.Test;

@@ -289,21 +289,15 @@ test "writing to a read-only mapping raises SIGSEGV" {
 
 test "File-backed shared mapping writes back to the file on munmap" {
     const Test = utest.fs.Test;
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const wfile = try t.createFile();
     const content = "urthr";
-    try wfile.writeStreamingAll(init.io, content);
-    wfile.close(init.io);
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
 
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 

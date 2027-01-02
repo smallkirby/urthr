@@ -1,15 +1,16 @@
 test "writes through one hard link are visible through the other" {
-    try utest.skipUnlessExt4(Test.base_dir);
-    const a = Test.base_dir ++ "lnka";
-    const b = Test.base_dir ++ "lnkb";
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    try utest.skipUnlessExt4(t.root);
+    const a = try t.path("lnka");
+    const b = try t.path("lnkb");
 
     const afd = try fs.createfd(a);
     defer _ = linux.close(afd);
-    defer _ = linux.unlink(a);
     try utest.expectSuccess(linux.write(afd, "abc", 3));
 
     try utest.expectSuccess(linux.link(a, b));
-    defer _ = linux.unlink(b);
     try testing.expectEqual((try fs.statx(a, 0)).ino, (try fs.statx(b, 0)).ino);
 
     const bfd = try fs.openfd(b, .{ .ACCMODE = .RDWR });
@@ -25,21 +26,19 @@ test "writes through one hard link are visible through the other" {
 }
 
 test "a file survives unlinking one of its hard links" {
-    try utest.skipUnlessExt4(Test.base_dir);
-    const dir = Test.base_dir ++ "lnkdir";
-    const a = Test.base_dir ++ "lnka";
-    const b = dir ++ "/lnkb";
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.mkdir(dir, 0o755));
-    defer _ = linux.rmdir(dir);
+    try utest.skipUnlessExt4(t.root);
+    _ = try t.createDir("lnkdir");
+    const a = try t.path("lnka");
+    const b = try t.path("lnkdir/lnkb");
 
     const afd = try fs.createfd(a);
-    defer _ = linux.unlink(a);
     try utest.expectSuccess(linux.write(afd, "abc", 3));
     _ = linux.close(afd);
 
     try utest.expectSuccess(linux.linkat(linux.AT.FDCWD, a, linux.AT.FDCWD, b, 0));
-    defer _ = linux.unlink(b);
     try utest.expectSuccess(linux.unlink(a));
     try utest.expectErrno(.NOENT, linux.open(a, .{}, 0));
 
@@ -52,17 +51,18 @@ test "a file survives unlinking one of its hard links" {
 }
 
 test "an open hard link keeps its data after all the names are unlinked" {
-    try utest.skipUnlessExt4(Test.base_dir);
-    const a = Test.base_dir ++ "lnka";
-    const b = Test.base_dir ++ "lnkb";
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    try utest.skipUnlessExt4(t.root);
+    const a = try t.path("lnka");
+    const b = try t.path("lnkb");
 
     const afd = try fs.createfd(a);
-    defer _ = linux.unlink(a);
     try utest.expectSuccess(linux.write(afd, "abc", 3));
     _ = linux.close(afd);
 
     try utest.expectSuccess(linux.link(a, b));
-    defer _ = linux.unlink(b);
 
     const bfd = try fs.openfd(b, .{});
     defer _ = linux.close(bfd);
@@ -76,36 +76,34 @@ test "an open hard link keeps its data after all the names are unlinked" {
 }
 
 test "link updates the modification time of the parent directory" {
-    try utest.skipUnlessExt4(Test.base_dir);
-    const dir = Test.base_dir ++ "lnkdir";
-    const a = dir ++ "/a";
-    const b = dir ++ "/b";
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.mkdir(dir, 0o755));
-    defer _ = linux.rmdir(dir);
-    _ = linux.close(try fs.createfd(a));
-    defer _ = linux.unlink(a);
+    try utest.skipUnlessExt4(t.root);
+    const dir = try t.createDir("lnkdir");
+    const a = try t.createFile("lnkdir/a", "");
+    const b = try t.path("lnkdir/b");
 
     const epoch: [2]linux.timespec = @splat(.{ .sec = 0, .nsec = 0 });
     try utest.expectSuccess(linux.utimensat(linux.AT.FDCWD, dir, &epoch, 0));
 
     try utest.expectSuccess(linux.link(a, b));
-    defer _ = linux.unlink(b);
     try testing.expect((try fs.statx(dir, 0)).mtime.sec != 0);
 }
 
 test "st_nlink counts the hard links of a file" {
-    try utest.skipUnlessExt4(Test.base_dir);
-    const a = Test.base_dir ++ "lnka";
-    const b = Test.base_dir ++ "lnkb";
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    try utest.skipUnlessExt4(t.root);
+    const a = try t.path("lnka");
+    const b = try t.path("lnkb");
 
     const afd = try fs.createfd(a);
     defer _ = linux.close(afd);
-    defer _ = linux.unlink(a);
     try testing.expectEqual(1, (try fs.statxfd(afd)).nlink);
 
     try utest.expectSuccess(linux.link(a, b));
-    defer _ = linux.unlink(b);
     try testing.expectEqual(2, (try fs.statx(a, 0)).nlink);
     try testing.expectEqual(2, (try fs.statx(b, 0)).nlink);
 
@@ -117,16 +115,15 @@ test "st_nlink counts the hard links of a file" {
 }
 
 test "st_nlink of a directory counts its subdirectories" {
-    try utest.skipUnlessExt4(Test.base_dir);
-    const dir = Test.base_dir ++ "lnkdir";
-    const sub = dir ++ "/sub";
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.mkdir(dir, 0o755));
-    defer _ = linux.rmdir(dir);
+    try utest.skipUnlessExt4(t.root);
+    const dir = try t.createDir("lnkdir");
+
     try testing.expectEqual(2, (try fs.statx(dir, 0)).nlink);
 
-    try utest.expectSuccess(linux.mkdir(sub, 0o755));
-    defer _ = linux.rmdir(sub);
+    const sub = try t.createDir("lnkdir/sub");
     try testing.expectEqual(3, (try fs.statx(dir, 0)).nlink);
 
     try utest.expectSuccess(linux.rmdir(sub));
@@ -134,38 +131,38 @@ test "st_nlink of a directory counts its subdirectories" {
 }
 
 test "link over an existing name fails with EEXIST" {
-    const a = Test.base_dir ++ "lnka";
-    const b = Test.base_dir ++ "lnkb";
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    _ = linux.close(try fs.createfd(a));
-    defer _ = linux.unlink(a);
-    _ = linux.close(try fs.createfd(b));
-    defer _ = linux.unlink(b);
+    const a = try t.createFile("lnka", "");
+    const b = try t.createFile("lnkb", "");
 
     try utest.expectErrno(.EXIST, linux.link(a, b));
 }
 
 test "link of a non-existent file fails with ENOENT" {
-    try utest.expectErrno(.NOENT, linux.link(Test.base_dir ++ "lnknone", Test.base_dir ++ "lnkb"));
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    try utest.expectErrno(.NOENT, linux.link(try t.path("lnka"), try t.path("lnkb")));
 }
 
 test "link of a directory fails with EPERM" {
-    const dir = Test.base_dir ++ "lnkdir";
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    try utest.expectSuccess(linux.mkdir(dir, 0o755));
-    defer _ = linux.rmdir(dir);
-
-    try utest.expectErrno(.PERM, linux.link(dir, Test.base_dir ++ "lnkb"));
+    const dir = try t.createDir("lnkdir");
+    try utest.expectErrno(.PERM, linux.link(dir, try t.path("lnkb")));
 }
 
-test "link on the FAT32 root fails with EPERM" {
-    try utest.skipUnlessFat32(Test.base_dir);
-    const a = Test.base_dir ++ "lnka";
+test "link on FAT32 fails with EPERM" {
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    _ = linux.close(try fs.createfd(a));
-    defer _ = linux.unlink(a);
+    try utest.skipUnlessFat32(t.root);
+    const a = try t.createFile("lnka", "");
 
-    try utest.expectErrno(.PERM, linux.link(a, Test.base_dir ++ "lnkb"));
+    try utest.expectErrno(.PERM, linux.link(a, try t.path("lnkb")));
 }
 
 // =============================================================

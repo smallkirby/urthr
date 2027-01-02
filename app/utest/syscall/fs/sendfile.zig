@@ -2,16 +2,17 @@
 // sendfile
 
 test "sendfile copies the whole file and advances both offsets" {
-    const content = "0123456789";
-    try createSrc(content);
-    defer deleteFile(src_name);
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const in_fd = openSrcReadOnly();
+    const content = "0123456789";
+    const src = try t.createFile(src_name, content);
+
+    const in_fd = try fs.openfd(src, .{});
     defer _ = linux.close(in_fd);
 
-    const out_fd = createDst();
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     const ret = linux.sendfile(out_fd, in_fd, null, content.len);
     try utest.expectSuccess(ret);
@@ -23,7 +24,7 @@ test "sendfile copies the whole file and advances both offsets" {
 
     // Destination content is expected.
     var buf: [content.len]u8 = undefined;
-    const wfd = openDstReadOnly();
+    const wfd = try t.open(dst_name, .{});
     defer _ = linux.close(wfd);
     const n = linux.read(wfd, &buf, buf.len);
     try utest.expectSuccess(n);
@@ -31,16 +32,17 @@ test "sendfile copies the whole file and advances both offsets" {
 }
 
 test "sendfile does not move file offset when offset pointer is given" {
-    const content = "0123456789";
-    try createSrc(content);
-    defer deleteFile(src_name);
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const in_fd = openSrcReadOnly();
+    const content = "0123456789";
+    const src = try t.createFile(src_name, content);
+
+    const in_fd = try fs.openfd(src, .{});
     defer _ = linux.close(in_fd);
 
-    const out_fd = createDst();
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     var off: i64 = 4;
     const ret = linux.sendfile(out_fd, in_fd, &off, 4);
@@ -54,7 +56,7 @@ test "sendfile does not move file offset when offset pointer is given" {
 
     // Destination content is expected.
     var buf: [4]u8 = undefined;
-    const wfd = openDstReadOnly();
+    const wfd = try t.open(dst_name, .{});
     defer _ = linux.close(wfd);
     const n = linux.read(wfd, &buf, buf.len);
     try utest.expectSuccess(n);
@@ -62,23 +64,27 @@ test "sendfile does not move file offset when offset pointer is given" {
 }
 
 test "with an unopened in_fd fails with EBADF" {
-    const out_fd = createDst();
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     const ret = linux.sendfile(out_fd, 999, null, 4);
     try utest.expectErrno(.BADF, ret);
 }
 
 test "with a out_fd opened in read-only mode fails with EBADF" {
-    const content = "0123456789";
-    try createSrc(content);
-    defer deleteFile(src_name);
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const in_fd = openSrcReadOnly();
+    const content = "0123456789";
+    const src = try t.createFile(src_name, content);
+
+    const in_fd = try fs.openfd(src, .{});
     defer _ = linux.close(in_fd);
 
-    const out_fd = openSrcReadOnly();
+    const out_fd = try fs.openfd(src, .{});
     defer _ = linux.close(out_fd);
 
     const ret = linux.sendfile(out_fd, in_fd, null, 4);
@@ -86,27 +92,31 @@ test "with a out_fd opened in read-only mode fails with EBADF" {
 }
 
 test "sendfile with a pipe as in_fd fails with EINVAL" {
+    var t = try Test.init(.root);
+    defer t.deinit();
+
     var fds: [2]i32 = undefined;
     try utest.expectSuccess(linux.pipe2(&fds, .{}));
     defer _ = linux.close(fds[0]);
     defer _ = linux.close(fds[1]);
     try testing.expectEqual(4, linux.write(fds[1], "data", 4));
 
-    const out_fd = createDst();
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     const ret = linux.sendfile(out_fd, fds[0], null, 4);
     try utest.expectErrno(.INVAL, ret);
 }
 
 test "sendfile with a socket as in_fd fails with EINVAL" {
+    var t = try Test.init(.root);
+    defer t.deinit();
+
     const in_fd = try utest.net.newSocket(linux.SOCK.DGRAM);
     defer _ = linux.close(in_fd);
 
-    const out_fd = createDst();
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     const ret = linux.sendfile(out_fd, in_fd, null, 4);
     try utest.expectErrno(.INVAL, ret);
@@ -116,16 +126,17 @@ test "sendfile with a socket as in_fd fails with EINVAL" {
 // copy_file_range
 
 test "copy_file_range copies the whole file and advances both offsets" {
-    const content = "0123456789";
-    try createSrc(content);
-    defer deleteFile(src_name);
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const in_fd = openSrcReadOnly();
+    const content = "0123456789";
+    const src = try t.createFile(src_name, content);
+
+    const in_fd = try fs.openfd(src, .{});
     defer _ = linux.close(in_fd);
 
-    const out_fd = createDst();
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     const ret = linux.copy_file_range(in_fd, null, out_fd, null, content.len, 0);
     try utest.expectSuccess(ret);
@@ -139,7 +150,7 @@ test "copy_file_range copies the whole file and advances both offsets" {
 
     // Destination content is expected.
     var buf: [content.len]u8 = undefined;
-    const wfd = openDstReadOnly();
+    const wfd = try t.open(dst_name, .{});
     defer _ = linux.close(wfd);
     const n = linux.read(wfd, &buf, buf.len);
     try utest.expectSuccess(n);
@@ -147,16 +158,17 @@ test "copy_file_range copies the whole file and advances both offsets" {
 }
 
 test "copy_file_range does not move file offsets when offset pointers are given" {
-    const content = "0123456789";
-    try createSrc(content);
-    defer deleteFile(src_name);
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const in_fd = openSrcReadOnly();
+    const content = "0123456789";
+    const src = try t.createFile(src_name, content);
+
+    const in_fd = try fs.openfd(src, .{});
     defer _ = linux.close(in_fd);
 
-    const out_fd = createDst();
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     var off_in: i64 = 4;
     var off_out: i64 = 0;
@@ -174,7 +186,7 @@ test "copy_file_range does not move file offsets when offset pointers are given"
 
     // Destination content is expected.
     var buf: [4]u8 = undefined;
-    const wfd = openDstReadOnly();
+    const wfd = try t.open(dst_name, .{});
     defer _ = linux.close(wfd);
     const n = linux.read(wfd, &buf, buf.len);
     try utest.expectSuccess(n);
@@ -182,23 +194,27 @@ test "copy_file_range does not move file offsets when offset pointers are given"
 }
 
 test "copy_file_range with an unopened in_fd fails with EBADF" {
-    const out_fd = createDst();
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     const ret = linux.copy_file_range(999, null, out_fd, null, 4, 0);
     try utest.expectErrno(.BADF, ret);
 }
 
 test "copy_file_range with read-only out_fd fails with EBADF" {
-    const content = "0123456789";
-    try createSrc(content);
-    defer deleteFile(src_name);
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const in_fd = openSrcReadOnly();
+    const content = "0123456789";
+    const src = try t.createFile(src_name, content);
+
+    const in_fd = try fs.openfd(src, .{});
     defer _ = linux.close(in_fd);
 
-    const out_fd = openSrcReadOnly();
+    const out_fd = try fs.openfd(src, .{});
     defer _ = linux.close(out_fd);
 
     const ret = linux.copy_file_range(in_fd, null, out_fd, null, 4, 0);
@@ -206,25 +222,27 @@ test "copy_file_range with read-only out_fd fails with EBADF" {
 }
 
 test "copy_file_range fails with EISDIR when fd_in is a directory" {
-    const in_fd = openBaseDir();
-    defer _ = linux.close(in_fd);
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const out_fd = createDst();
+    const in_fd = try t.rootfd();
+    const out_fd = try t.open(dst_name, dst_flags);
     defer _ = linux.close(out_fd);
-    defer deleteFile(dst_name);
 
     const ret = linux.copy_file_range(in_fd, null, out_fd, null, 4, 0);
     try utest.expectErrno(.ISDIR, ret);
 }
 
 test "copy_file_range fails with EINVAL when source and destination ranges overlap" {
-    const content = "0123456789";
-    try createSrc(content);
-    defer deleteFile(src_name);
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const in_fd = openSrcReadWrite();
+    const content = "0123456789";
+    const src = try t.createFile(src_name, content);
+
+    const in_fd = try fs.openfd(src, .{ .ACCMODE = .RDWR });
     defer _ = linux.close(in_fd);
-    const out_fd = openSrcReadWrite();
+    const out_fd = try fs.openfd(src, .{ .ACCMODE = .RDWR });
     defer _ = linux.close(out_fd);
 
     var off_in: i64 = 0;
@@ -240,91 +258,10 @@ test "copy_file_range fails with EINVAL when source and destination ranges overl
 const src_name = "sfsrc.txt";
 const dst_name = "sfdst.txt";
 
-/// Create a file with the given content in the base directory.
-fn createSrc(content: []const u8) !void {
-    const init = utest.getInit();
-    const dir = try std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{});
-    defer dir.close(init.io);
-
-    const file = try dir.createFile(init.io, src_name, .{});
-    defer file.close(init.io);
-    try file.writeStreamingAll(init.io, content);
-}
-
-/// Delete the file with the given name in the base directory.
-fn deleteFile(name: []const u8) void {
-    const init = utest.getInit();
-    const dir = std.Io.Dir.openDirAbsolute(init.io, Test.base_dir, .{}) catch |err| {
-        std.log.err("Failed to open base directory: {t}", .{err});
-        std.process.exit(1);
-    };
-    defer dir.close(init.io);
-
-    dir.deleteFile(init.io, name) catch |err| {
-        std.log.err("Failed to delete file: {t}", .{err});
-        std.process.exit(1);
-    };
-}
-
-/// Open the source file in read-only mode.
-fn openSrcReadOnly() linux.fd_t {
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ src_name,
-        .{ .ACCMODE = .RDONLY },
-        0,
-    );
-    utest.expectSuccess(fd) catch unreachable;
-    return @intCast(fd);
-}
-
-/// Open the source file in read-write mode.
-fn openSrcReadWrite() linux.fd_t {
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ src_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
-    utest.expectSuccess(fd) catch unreachable;
-    return @intCast(fd);
-}
-
-/// Open the base directory.
-fn openBaseDir() linux.fd_t {
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir,
-        .{ .ACCMODE = .RDONLY, .DIRECTORY = true },
-        0,
-    );
-    utest.expectSuccess(fd) catch unreachable;
-    return @intCast(fd);
-}
-
-/// Create the destination file in write-only mode.
-fn createDst() linux.fd_t {
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ dst_name,
-        .{ .ACCMODE = .WRONLY, .CREAT = true },
-        0o644,
-    );
-    utest.expectSuccess(fd) catch unreachable;
-    return @intCast(fd);
-}
-
-/// Open the destination file in read-only mode.
-fn openDstReadOnly() linux.fd_t {
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ dst_name,
-        .{ .ACCMODE = .RDONLY },
-        0,
-    );
-    utest.expectSuccess(fd) catch unreachable;
-    return @intCast(fd);
-}
+const dst_flags: linux.O = .{
+    .ACCMODE = .WRONLY,
+    .CREAT = true,
+};
 
 // =============================================================
 // Imports
@@ -334,4 +271,5 @@ const std = @import("std");
 const testing = std.testing;
 const linux = std.os.linux;
 const utest = @import("utest");
-const Test = utest.fs.Test;
+const fs = utest.fs;
+const Test = fs.Test;

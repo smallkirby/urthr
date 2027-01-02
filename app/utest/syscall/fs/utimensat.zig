@@ -12,15 +12,18 @@ test "syscall: utimensat" {
 }
 
 test "utimensat sets the timestamps of a path" {
-    const fd = try utest.fs.createfd(filename);
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    const path = try t.path("utime.txt");
+    const fd = try utest.fs.createfd(path);
     defer _ = linux.close(fd);
-    defer _ = linux.unlink(filename);
 
     const times = [2]linux.timespec{
         .{ .sec = 12, .nsec = 340 },
         .{ .sec = 56, .nsec = 780 },
     };
-    try utest.expectSuccess(linux.utimensat(linux.AT.FDCWD, filename, &times, 0));
+    try utest.expectSuccess(linux.utimensat(linux.AT.FDCWD, path, &times, 0));
 
     const sx = try utest.fs.statxfd(fd);
     try testing.expectEqual(@as(i64, 12), sx.atime.sec);
@@ -30,9 +33,11 @@ test "utimensat sets the timestamps of a path" {
 }
 
 test "utimensat honors UTIME_NOW and UTIME_OMIT" {
-    const fd = try utest.fs.createfd(filename);
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    const fd = try t.open("utime.txt", create_flags);
     defer _ = linux.close(fd);
-    defer _ = linux.unlink(filename);
 
     const base = [2]linux.timespec{
         .{ .sec = 100, .nsec = 0 },
@@ -72,7 +77,7 @@ test "utimensat with an out-of-range tv_nsec fails with EINVAL" {
 test "utimensat on a non-existent file fails with ENOENT" {
     try utest.expectErrno(
         .NOENT,
-        linux.utimensat(linux.AT.FDCWD, Test.base_dir ++ "no-such-file", null, 0),
+        linux.utimensat(linux.AT.FDCWD, "/no-such-file", null, 0),
     );
 }
 
@@ -116,9 +121,11 @@ test "futimens updates an open file descriptor" {
 }
 
 test "utimensat leaves a field unchanged for UTIME_OMIT" {
-    const fd = try utest.fs.createfd(filename);
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    const fd = try t.open("utime.txt", create_flags);
     defer _ = linux.close(fd);
-    defer _ = linux.unlink(filename);
 
     const base = [2]linux.timespec{
         .{ .sec = 11, .nsec = 0 },
@@ -138,9 +145,11 @@ test "utimensat leaves a field unchanged for UTIME_OMIT" {
 }
 
 test "utimensat with null times sets both to the current time" {
-    const fd = try utest.fs.createfd(filename);
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    const fd = try t.open("utime.txt", create_flags);
     defer _ = linux.close(fd);
-    defer _ = linux.unlink(filename);
 
     var t0: linux.timespec = undefined;
     _ = utest.time.clockGetTime(utest.time.CLOCK_REALTIME, &t0);
@@ -156,9 +165,11 @@ test "utimensat with null times sets both to the current time" {
 }
 
 test "write updates the modification time" {
-    const fd = try utest.fs.createfd(filename);
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    const fd = try t.open("utime.txt", create_flags);
     defer _ = linux.close(fd);
-    defer _ = linux.unlink(filename);
 
     const past = [2]linux.timespec{
         .{ .sec = 1, .nsec = 0 },
@@ -180,13 +191,16 @@ test "write updates the modification time" {
 // Helpers
 // =============================================================
 
+/// Flags to create the file to modify.
+const create_flags: linux.O = .{
+    .ACCMODE = .RDWR,
+    .CREAT = true,
+};
+
 /// Special `tv_nsec` value requesting the current time.
 const UTIME_NOW: i64 = (1 << 30) - 1;
 /// Special `tv_nsec` value requesting the timestamp to be left unchanged.
 const UTIME_OMIT: i64 = (1 << 30) - 2;
-
-/// Test filename.
-const filename = Test.base_dir ++ "utime.txt";
 
 // =============================================================
 // Imports

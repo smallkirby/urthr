@@ -2,35 +2,36 @@
 // symlink / symlinkat
 
 test "symlinkat a new name on the FAT32 root fails with EPERM" {
-    try utest.skipUnlessFat32(Test.base_dir);
+    var t = try Test.init(.root);
+    defer t.deinit();
+    try utest.skipUnlessFat32(t.root);
 
     const ret = linux.symlinkat(
         "target1",
         linux.AT.FDCWD,
-        Test.base_dir ++ "symlnk1",
+        try t.path("symlnk1"),
     );
     try utest.expectErrno(.PERM, ret);
 }
 
 test "symlink (cwd-relative) also fails with EPERM on the FAT32 root" {
-    try utest.skipUnlessFat32(Test.base_dir);
+    var t = try Test.init(.root);
+    defer t.deinit();
+    try utest.skipUnlessFat32(t.root);
 
-    const ret = linux.symlink("target1", Test.base_dir ++ "symlnk2");
+    const ret = linux.symlink("target1", try t.path("symlnk2"));
     try utest.expectErrno(.PERM, ret);
 }
 
 test "symlinkat over an existing name fails with EEXIST" {
-    const init = utest.getInit();
-    var t = Test.init();
-
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
     const ret = linux.symlinkat(
         "target1",
         linux.AT.FDCWD,
-        Test.base_dir ++ Test.file_name,
+        path,
     );
     try utest.expectErrno(.EXIST, ret);
 }
@@ -39,7 +40,7 @@ test "symlinkat to a non-existent parent directory fails with ENOENT" {
     const ret = linux.symlinkat(
         "target1",
         linux.AT.FDCWD,
-        Test.base_dir ++ "nosuchdir/symlnk3",
+        "/nosuchdir/symlnk3",
     );
     try utest.expectErrno(.NOENT, ret);
 }
@@ -75,17 +76,14 @@ test "readlinkat resolves /proc/self/exe to the running executable" {
 }
 
 test "readlinkat on a regular file fails with EINVAL" {
-    const init = utest.getInit();
-    var t = Test.init();
-
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
     var buf: [64]u8 = undefined;
     const ret = linux.readlinkat(
         linux.AT.FDCWD,
-        Test.base_dir ++ Test.file_name,
+        path,
         &buf,
         buf.len,
     );
@@ -93,16 +91,13 @@ test "readlinkat on a regular file fails with EINVAL" {
 }
 
 test "readlink fails with EINVAL on a regular file" {
-    const init = utest.getInit();
-    var t = Test.init();
-
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
     var buf: [64]u8 = undefined;
     const ret = linux.readlink(
-        Test.base_dir ++ Test.file_name,
+        path,
         &buf,
         buf.len,
     );
@@ -113,7 +108,7 @@ test "readlinkat on a non-existent path fails with ENOENT" {
     var buf: [64]u8 = undefined;
     const ret = linux.readlinkat(
         linux.AT.FDCWD,
-        Test.base_dir ++ "no-such-symlink",
+        "/no-such-symlink",
         &buf,
         buf.len,
     );

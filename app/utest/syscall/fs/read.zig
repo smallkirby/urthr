@@ -27,7 +27,7 @@ test "with a negative fd fails with EBADF" {
 }
 
 test "reading from a directory fd fails with EISDIR" {
-    const fd = linux.openat(linux.AT.FDCWD, Test.base_dir, .{}, 0);
+    const fd = linux.openat(linux.AT.FDCWD, "/", .{}, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -37,19 +37,13 @@ test "reading from a directory fd fails with EISDIR" {
 }
 
 test "reading from a write-only-opened file fails with EBADF" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .WRONLY },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .WRONLY,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 

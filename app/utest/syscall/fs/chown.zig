@@ -1,9 +1,12 @@
 test "syscall: fchown" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", "");
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{
+        .mode = .read_write,
+    });
     defer file.close(init.io);
 
     const ret = linux.fchown(@intCast(file.handle), 42, 43);
@@ -16,10 +19,13 @@ test "syscall: fchown" {
 
 test "fchown with owner or group set to -1 leaves that ID unchanged" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", "");
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{
+        .mode = .read_write,
+    });
     defer file.close(init.io);
 
     try utest.expectSuccess(linux.fchown(@intCast(file.handle), 42, 43));
@@ -40,19 +46,16 @@ test "fchown with an unopened fd fails with EBADF" {
 
 test "syscall: fchownat" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", "");
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{
+        .mode = .read_write,
+    });
     defer file.close(init.io);
 
-    const ret = linux.fchownat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        42,
-        43,
-        0,
-    );
+    const ret = linux.fchownat(linux.AT.FDCWD, path, 42, 43, 0);
     try utest.expectSuccess(ret);
 
     const stat = try utest.fs.statxfd(file.handle);
@@ -63,7 +66,7 @@ test "syscall: fchownat" {
 test "fchownat on a non-existent file fails with ENOENT" {
     const ret = linux.fchownat(
         linux.AT.FDCWD,
-        Test.base_dir ++ "/no-such-file",
+        "/no-such-file",
         0,
         0,
         0,
@@ -92,20 +95,17 @@ test "fchownat with a regular-file fd as dirfd fails with ENOTDIR" {
 
 test "fchownat resolves relative to a directory fd" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", "");
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{
+        .mode = .read_write,
+    });
     defer file.close(init.io);
 
-    const dir = try std.Io.Dir.openDirAbsolute(
-        init.io,
-        Test.base_dir,
-        .{},
-    );
-    defer dir.close(init.io);
-
-    const ret = linux.fchownat(@intCast(dir.handle), Test.file_name, 42, 43, 0);
+    const dirfd = try t.rootfd();
+    const ret = linux.fchownat(dirfd, "file", 42, 43, 0);
     try utest.expectSuccess(ret);
 }
 
@@ -114,13 +114,16 @@ test "fchownat resolves relative to a directory fd" {
 
 test "syscall: chown" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", "");
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{
+        .mode = .read_write,
+    });
     defer file.close(init.io);
 
-    const ret = linux.chown(Test.base_dir ++ "/" ++ Test.file_name, 42, 43);
+    const ret = linux.chown(path, 42, 43);
     try utest.expectSuccess(ret);
 
     const stat = try utest.fs.statxfd(file.handle);
@@ -129,19 +132,22 @@ test "syscall: chown" {
 }
 
 test "chown on a non-existent file fails with ENOENT" {
-    const ret = linux.chown(Test.base_dir ++ "/no-such-file", 0, 0);
+    const ret = linux.chown("/no-such-file", 0, 0);
     try utest.expectErrno(.NOENT, ret);
 }
 
 test "syscall: lchown" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", "");
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{
+        .mode = .read_write,
+    });
     defer file.close(init.io);
 
-    const ret = linux.lchown(Test.base_dir ++ "/" ++ Test.file_name, 42, 43);
+    const ret = linux.lchown(path, 42, 43);
     try utest.expectSuccess(ret);
 
     const stat = try utest.fs.statxfd(file.handle);
@@ -150,7 +156,7 @@ test "syscall: lchown" {
 }
 
 test "lchown on a non-existent file fails with ENOENT" {
-    const ret = linux.lchown(Test.base_dir ++ "/no-such-file", 0, 0);
+    const ret = linux.lchown("/no-such-file", 0, 0);
     try utest.expectErrno(.NOENT, ret);
 }
 

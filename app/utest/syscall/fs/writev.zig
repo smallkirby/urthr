@@ -1,17 +1,11 @@
 test "syscall: writev" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const path = try t.createFile("file", "");
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -51,12 +45,7 @@ test "with a negative fd fails with EBADF" {
 }
 
 test "to a directory fd fails with EBADF" {
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir,
-        .{},
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, "/", .{}, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -67,19 +56,13 @@ test "to a directory fd fails with EBADF" {
 }
 
 test "to a read-only-opened file fails with EBADF" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDONLY },
-        0,
-    );
+    const path = try t.createFile("file", "");
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDONLY,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 

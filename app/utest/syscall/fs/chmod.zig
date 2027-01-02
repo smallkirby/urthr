@@ -2,21 +2,18 @@
 // fchmodat
 
 test "syscall: fchmodat" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const file = try t.createFile();
-    defer t.deleteFile();
-    defer file.close(init.io);
-
-    const ret = linux.fchmodat(linux.AT.FDCWD, Test.base_dir ++ Test.file_name, 0o644);
+    const ret = linux.fchmodat(linux.AT.FDCWD, path, 0o644);
     try utest.expectSuccess(ret);
 }
 
 test "fchmodat on a non-existent file fails with ENOENT" {
     const ret = linux.fchmodat(
         linux.AT.FDCWD,
-        Test.base_dir ++ "/no-such-file",
+        "/no-such-file",
         0o644,
     );
     try utest.expectErrno(.NOENT, ret);
@@ -42,21 +39,12 @@ test "fchmodat with a regular-file fd as dirfd fails with ENOTDIR" {
 }
 
 test "fchmodat resolves relative to a directory fd" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    _ = try t.createFile("file", "");
 
-    const file = try t.createFile();
-    defer t.deleteFile();
-    defer file.close(init.io);
-
-    const dir = try std.Io.Dir.openDirAbsolute(
-        init.io,
-        Test.base_dir,
-        .{},
-    );
-    defer dir.close(init.io);
-
-    const ret = linux.fchmodat(@intCast(dir.handle), Test.file_name, 0o644);
+    const dirfd = try t.rootfd();
+    const ret = linux.fchmodat(dirfd, "file", 0o644);
     try utest.expectSuccess(ret);
 }
 
@@ -64,32 +52,30 @@ test "fchmodat resolves relative to a directory fd" {
 // chmod
 
 test "syscall: chmod" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const file = try t.createFile();
-    defer t.deleteFile();
-    defer file.close(init.io);
-
-    const ret = linux.chmod(Test.base_dir ++ Test.file_name, 0o644);
+    const ret = linux.chmod(path, 0o644);
     try utest.expectSuccess(ret);
 }
 
 test "chmod on a non-existent file fails with ENOENT" {
-    const ret = linux.chmod(Test.base_dir ++ "/no-such-file", 0o644);
+    const ret = linux.chmod("/no-such-file", 0o644);
     try utest.expectErrno(.NOENT, ret);
 }
 
 test "chmod changes the permission bits" {
-    const path = Test.base_dir ++ "chmod1";
-    const fd = linux.open(
-        path,
-        .{ .ACCMODE = .WRONLY, .CREAT = true },
-        0o666,
-    );
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.path("file");
+
+    const fd = linux.open(path, .{
+        .ACCMODE = .WRONLY,
+        .CREAT = true,
+    }, 0o666);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
-    defer _ = linux.unlink(path);
 
     try utest.expectSuccess(linux.chmod(path, 0o600));
 

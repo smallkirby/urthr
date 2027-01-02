@@ -1,18 +1,11 @@
 test "syscall: ftruncate shrinks the file" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "0123456789");
 
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, "0123456789");
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -26,20 +19,13 @@ test "syscall: ftruncate shrinks the file" {
 }
 
 test "syscall: ftruncate extends the file and zero-fills the new region" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "hello");
 
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, "hello");
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -53,19 +39,13 @@ test "syscall: ftruncate extends the file and zero-fills the new region" {
 }
 
 test "ftruncate extends an empty file beyond a cluster" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -96,19 +76,13 @@ test "ftruncate with a negative fd fails with EBADF" {
 }
 
 test "ftruncate with a negative length fails with EINVAL" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "");
 
-    const wfile = try t.createFile();
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDWR },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDWR,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -119,7 +93,7 @@ test "ftruncate with a negative length fails with EINVAL" {
 test "ftruncate on a directory fd fails with EBADF" {
     const fd = linux.openat(
         linux.AT.FDCWD,
-        Test.base_dir,
+        "/",
         .{},
         0,
     );
@@ -131,20 +105,13 @@ test "ftruncate on a directory fd fails with EBADF" {
 }
 
 test "ftruncate on a read-only-opened file fails with EBADF" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const path = try t.createFile("file", "0123456789");
 
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, "0123456789");
-    wfile.close(init.io);
-    defer t.deleteFile();
-
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{ .ACCMODE = .RDONLY },
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{
+        .ACCMODE = .RDONLY,
+    }, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 

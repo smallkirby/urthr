@@ -11,7 +11,7 @@ test "chdir" {
 }
 
 test "chdir to a non-existent path fails with ENOENT" {
-    const rc = linux.chdir(Test.base_dir ++ "/no-such-dir");
+    const rc = linux.chdir("/no-such-dir");
     try utest.expectErrno(.NOENT, rc);
 }
 

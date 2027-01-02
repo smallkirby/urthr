@@ -34,21 +34,13 @@ test "with a negative fd fails with EBADF" {
 // dup2
 
 test "dup2 succeeds and both fds refer to the same file" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, content);
-    wfile.close(init.io);
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
 
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{},
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{}, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -93,24 +85,16 @@ test "dup2 with a negative newfd fails with EBADF" {
 }
 
 test "dup2 closes an already-open newfd before reuse" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, content);
-    wfile.close(init.io);
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
 
     // Occupy newfd with the content file first to guarantee its fd number.
     const newfd = 45;
     {
-        const content_fd = linux.openat(
-            linux.AT.FDCWD,
-            Test.base_dir ++ "/" ++ Test.file_name,
-            .{},
-            0,
-        );
+        const content_fd = linux.openat(linux.AT.FDCWD, path, .{}, 0);
         try utest.expectSuccess(content_fd);
         defer _ = linux.close(@intCast(content_fd));
 
@@ -138,21 +122,13 @@ test "dup2 closes an already-open newfd before reuse" {
 // dup3
 
 test "dup3 succeeds and both fds refer to the same file" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, content);
-    wfile.close(init.io);
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
 
-    const fd = linux.openat(
-        linux.AT.FDCWD,
-        Test.base_dir ++ "/" ++ Test.file_name,
-        .{},
-        0,
-    );
+    const fd = linux.openat(linux.AT.FDCWD, path, .{}, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 
@@ -210,24 +186,16 @@ test "dup3 with a newfd beyond the fd table limit fails with EBADF" {
 }
 
 test "dup3 closes an already-open newfd before reuse" {
-    const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const wfile = try t.createFile();
-    try wfile.writeStreamingAll(init.io, content);
-    wfile.close(init.io);
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
 
     // Occupy newfd with the content file first to guarantee its fd number.
     const newfd = 43;
     {
-        const content_fd = linux.openat(
-            linux.AT.FDCWD,
-            Test.base_dir ++ "/" ++ Test.file_name,
-            .{},
-            0,
-        );
+        const content_fd = linux.openat(linux.AT.FDCWD, path, .{}, 0);
         try utest.expectSuccess(content_fd);
         defer _ = linux.close(@intCast(content_fd));
 

@@ -18,7 +18,7 @@ test "with a negative fd fails with EBADF" {
 }
 
 test "on a directory fails with ENOTTY" {
-    const fd = linux.openat(linux.AT.FDCWD, Test.base_dir, .{}, 0);
+    const fd = linux.openat(linux.AT.FDCWD, "/", .{}, 0);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
 

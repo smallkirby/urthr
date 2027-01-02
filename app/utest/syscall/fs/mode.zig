@@ -1,54 +1,61 @@
 test "umask reduces the permission bits of a newly created file" {
+    var t = try Test.init(.root);
+    defer t.deinit();
+
     const orig = getUmask();
     defer _ = umask(orig);
     _ = umask(0o022);
 
-    const path = Test.base_dir ++ "mode1";
-    const fd = linux.open(
-        path,
-        .{ .ACCMODE = .WRONLY, .CREAT = true },
-        0o666,
-    );
+    const path = try t.path("mode1");
+    const fd = linux.open(path, .{
+        .ACCMODE = .WRONLY,
+        .CREAT = true,
+    }, 0o666);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
-    defer _ = linux.unlink(path);
 
     try testing.expectEqual(@as(u16, 0o644), try statMode(path) & 0o777);
 }
 
 test "zero umask leaves the requested mode of a newly created file unchanged" {
+    var t = try Test.init(.root);
+    defer t.deinit();
+
     const orig = getUmask();
     defer _ = umask(orig);
     _ = umask(0);
 
-    const path = Test.base_dir ++ "mode2";
-    const fd = linux.open(
-        path,
-        .{ .ACCMODE = .WRONLY, .CREAT = true },
-        0o666,
-    );
+    const path = try t.path("mode2");
+    const fd = linux.open(path, .{
+        .ACCMODE = .WRONLY,
+        .CREAT = true,
+    }, 0o666);
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
-    defer _ = linux.unlink(path);
 
     try testing.expectEqual(@as(u16, 0o666), try statMode(path) & 0o777);
 }
 
 test "umask reduces the permission bits of a newly created directory" {
+    var t = try Test.init(.root);
+    defer t.deinit();
+
     const orig = getUmask();
     defer _ = umask(orig);
     _ = umask(0o022);
 
-    const path = Test.base_dir ++ "mode1";
+    const path = try t.path("mode1");
     const ret = linux.mkdirat(linux.AT.FDCWD, path, 0o777);
     try utest.expectSuccess(ret);
-    defer _ = linux.rmdir(path);
 
     try testing.expectEqual(@as(u16, 0o755), try statMode(path) & 0o777);
 }
 
 test "fchmodat changes the permission bits" {
-    const path = Test.base_dir ++ "mode3";
+    var t = try Test.init(.root);
+    defer t.deinit();
+
+    const path = try t.path("mode3");
     const fd = linux.open(
         path,
         .{ .ACCMODE = .WRONLY, .CREAT = true },
@@ -56,7 +63,6 @@ test "fchmodat changes the permission bits" {
     );
     try utest.expectSuccess(fd);
     defer _ = linux.close(@intCast(fd));
-    defer _ = linux.unlink(path);
 
     const ret = linux.fchmodat(linux.AT.FDCWD, path, 0o600);
     try utest.expectSuccess(ret);

@@ -3,13 +3,13 @@
 
 test "syscall: fstat" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const file = try t.createFile();
-    defer t.deleteFile();
-    defer file.close(utest.getInit().io);
-    try file.writeStreamingAll(init.io, content);
+    const path = try t.createFile("file", content);
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{ .mode = .read_write });
+    defer file.close(init.io);
 
     var statbuf: [4096]u8 = undefined;
     try utest.expectSuccess(std.os.linux.syscall2(
@@ -37,7 +37,7 @@ test "fstatat a non-existent file fails with ENOENT" {
     const ret = std.os.linux.syscall4(
         .newfstatat,
         @bitCast(@as(isize, linux.AT.FDCWD)),
-        @intFromPtr((Test.base_dir ++ "/no-such-file").ptr),
+        @intFromPtr(("/no-such-file").ptr),
         @intFromPtr(&statbuf),
         0,
     );
@@ -85,18 +85,15 @@ test "fstatat with a negative dirfd that is not AT_FDCWD fails with EBADF" {
 }
 
 test "fstatat with a regular file as a non-final path component fails with ENOTDIR" {
-    const init = utest.getInit();
-    var t = Test.init();
-
-    const file = try t.createFile();
-    defer t.deleteFile();
-    file.close(init.io);
+    var t = try Test.init(.root);
+    defer t.deinit();
+    _ = try t.createFile("file", "");
 
     var statbuf: [4096]u8 align(8) = undefined;
     const ret = std.os.linux.syscall4(
         .newfstatat,
         @bitCast(@as(isize, linux.AT.FDCWD)),
-        @intFromPtr((Test.base_dir ++ "/" ++ Test.file_name ++ "/subpath").ptr),
+        @intFromPtr((try t.path("file/subpath")).ptr),
         @intFromPtr(&statbuf),
         0,
     );
@@ -108,7 +105,7 @@ test "fstatat via a directory fd with a relative pathname succeeds" {
 
     const dir = try std.Io.Dir.openDirAbsolute(
         init.io,
-        Test.base_dir,
+        "/",
         .{},
     );
     defer dir.close(init.io);
@@ -153,19 +150,19 @@ test "fstatat with AT_EMPTY_PATH and an empty pathname stats the dirfd itself" {
 
 test "syscall: statx" {
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{ .mode = .read_write });
     defer file.close(init.io);
-    try file.writeStreamingAll(init.io, content);
 
     var statxbuf: linux.Statx align(8) = undefined;
     const ret = std.os.linux.syscall5(
         .statx,
         @bitCast(@as(isize, linux.AT.FDCWD)),
-        @intFromPtr((Test.base_dir ++ "/" ++ Test.file_name).ptr),
+        @intFromPtr(path.ptr),
         0,
         @as(u32, @bitCast(linux.STATX.BASIC_STATS)),
         @intFromPtr(&statxbuf),
@@ -184,7 +181,7 @@ test "statx on a non-existent file fails with ENOENT" {
     const ret = std.os.linux.syscall5(
         .statx,
         @bitCast(@as(isize, linux.AT.FDCWD)),
-        @intFromPtr((Test.base_dir ++ "/no-such-file").ptr),
+        @intFromPtr(("/no-such-file").ptr),
         0,
         @as(u32, @bitCast(linux.STATX.BASIC_STATS)),
         @intFromPtr(&statxbuf),
@@ -232,18 +229,18 @@ test "syscall: stat" {
     if (comptime !builtin.cpu.arch.isX86()) return error.SkipZigTest;
 
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{ .mode = .read_write });
     defer file.close(init.io);
-    try file.writeStreamingAll(init.io, content);
 
     var statbuf: [4096]u8 align(8) = undefined;
     try utest.expectSuccess(std.os.linux.syscall2(
         .stat,
-        @intFromPtr((Test.base_dir ++ "/" ++ Test.file_name).ptr),
+        @intFromPtr(path.ptr),
         @intFromPtr(&statbuf),
     ));
 
@@ -258,7 +255,7 @@ test "stat on a non-existent file fails with ENOENT" {
     var statbuf: [4096]u8 align(8) = undefined;
     const ret = std.os.linux.syscall2(
         .stat,
-        @intFromPtr((Test.base_dir ++ "/no-such-file").ptr),
+        @intFromPtr(("/no-such-file").ptr),
         @intFromPtr(&statbuf),
     );
     try utest.expectErrno(.NOENT, ret);
@@ -268,18 +265,18 @@ test "syscall: lstat" {
     if (comptime !builtin.cpu.arch.isX86()) return error.SkipZigTest;
 
     const init = utest.getInit();
-    var t = Test.init();
+    var t = try Test.init(.root);
+    defer t.deinit();
 
     const content = "0123456789";
-    const file = try t.createFile();
-    defer t.deleteFile();
+    const path = try t.createFile("file", content);
+    const file = try std.Io.Dir.openFileAbsolute(init.io, path, .{ .mode = .read_write });
     defer file.close(init.io);
-    try file.writeStreamingAll(init.io, content);
 
     var statbuf: [4096]u8 align(8) = undefined;
     try utest.expectSuccess(std.os.linux.syscall2(
         .lstat,
-        @intFromPtr((Test.base_dir ++ "/" ++ Test.file_name).ptr),
+        @intFromPtr(path.ptr),
         @intFromPtr(&statbuf),
     ));
 
@@ -294,7 +291,7 @@ test "lstat on a non-existent file fails with ENOENT" {
     var statbuf: [4096]u8 align(8) = undefined;
     const ret = std.os.linux.syscall2(
         .lstat,
-        @intFromPtr((Test.base_dir ++ "/no-such-file").ptr),
+        @intFromPtr(("/no-such-file").ptr),
         @intFromPtr(&statbuf),
     );
     try utest.expectErrno(.NOENT, ret);
@@ -367,18 +364,9 @@ test "getdents64 can find myself in /bin" {
 test "getdents64 with small buffer" {
     const init = utest.getInit();
 
-    const dir_path = Test.base_dir ++ "gdrefill";
-    _ = linux.unlinkat(linux.AT.FDCWD, dir_path, linux.AT.REMOVEDIR);
-    try utest.expectSuccess(linux.mkdirat(
-        linux.AT.FDCWD,
-        dir_path,
-        0o755,
-    ));
-    defer _ = linux.unlinkat(linux.AT.FDCWD, dir_path, linux.AT.REMOVEDIR);
-
-    var dir = try std.Io.Dir.openDirAbsolute(init.io, dir_path, .{});
-    defer dir.close(init.io);
-    const dfd: i32 = @intCast(dir.handle);
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const dfd = try t.rootfd();
 
     // Create files
     const nfiles = 32;
@@ -393,14 +381,9 @@ test "getdents64 with small buffer" {
         try utest.expectSuccess(fd);
         _ = linux.close(@intCast(fd));
     }
-    defer for (0..nfiles) |i| {
-        var nbuf: [8]u8 = undefined;
-        const name = std.mem.printSentinel(&nbuf, "g{d}", .{i}, 0) catch unreachable;
-        _ = linux.unlinkat(dfd, name, 0);
-    };
 
     // Iterate with a small buffer.
-    var iterdir = try std.Io.Dir.openDirAbsolute(init.io, dir_path, .{
+    var iterdir = try std.Io.Dir.openDirAbsolute(init.io, t.root, .{
         .iterate = true,
     });
     defer iterdir.close(init.io);
@@ -436,18 +419,9 @@ test "getdents64 with small buffer" {
 test "getdents64 re-reads from the start after lseek to 0" {
     const init = utest.getInit();
 
-    const dir_path = Test.base_dir ++ "gdseek";
-    _ = linux.unlinkat(linux.AT.FDCWD, dir_path, linux.AT.REMOVEDIR);
-    try utest.expectSuccess(linux.mkdirat(
-        linux.AT.FDCWD,
-        dir_path,
-        0o755,
-    ));
-    defer _ = linux.unlinkat(linux.AT.FDCWD, dir_path, linux.AT.REMOVEDIR);
-
-    var dir = try std.Io.Dir.openDirAbsolute(init.io, dir_path, .{});
-    defer dir.close(init.io);
-    const dfd: i32 = @intCast(dir.handle);
+    var t = try Test.init(.root);
+    defer t.deinit();
+    const dfd = try t.rootfd();
 
     // Create `nfiles` regular files in the directory.
     const nfiles = 32;
@@ -462,13 +436,8 @@ test "getdents64 re-reads from the start after lseek to 0" {
         try utest.expectSuccess(fd);
         _ = linux.close(@intCast(fd));
     }
-    defer for (0..nfiles) |i| {
-        var nbuf: [8]u8 = undefined;
-        const name = std.mem.printSentinel(&nbuf, "h{d}", .{i}, 0) catch unreachable;
-        _ = linux.unlinkat(dfd, name, 0);
-    };
 
-    var iterdir = try std.Io.Dir.openDirAbsolute(init.io, dir_path, .{
+    var iterdir = try std.Io.Dir.openDirAbsolute(init.io, t.root, .{
         .iterate = true,
     });
     defer iterdir.close(init.io);
